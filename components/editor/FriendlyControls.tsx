@@ -80,23 +80,23 @@ export const ControlColor: React.FC<ControlColorProps> = ({ etiqueta, valor, cam
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2.5">
-        <button
-          type="button"
-          onClick={() => entrada.current?.click()}
-          aria-label={`Elegir color: ${etiqueta.toLowerCase()}`}
+        {/* El cuadrado ES el selector de color del sistema (invisible encima del
+            color): así se abre con el clic directo. Antes era un botón que
+            intentaba abrir un selector escondido, y el navegador no lo abría. */}
+        <label
+          className="relative block w-9 h-9 shrink-0 rounded-lg border border-gray-200 overflow-hidden hover:border-pink-400 transition-colors cursor-pointer"
           title={`Elegir color: ${etiqueta.toLowerCase()}`}
-          className="w-9 h-9 rounded-lg border border-gray-200 shrink-0 cursor-pointer overflow-hidden hover:border-pink-400 transition-colors"
-          style={{ backgroundColor: esHex(valor) ? valor : '#ffffff' }}
-        />
-        {/* El selector de color real; se abre al tocar el cuadrado de arriba. */}
-        <input
-          ref={entrada}
-          type="color"
-          className="sr-only"
-          tabIndex={-1}
-          value={esHex(valor) ? valor : '#ffffff'}
-          onChange={(e) => alCambiar(e.target.value)}
-        />
+        >
+          <span className="block w-full h-full" style={{ backgroundColor: esHex(valor) ? valor : '#ffffff' }} />
+          <input
+            ref={entrada}
+            type="color"
+            aria-label={`Elegir color: ${etiqueta.toLowerCase()}`}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            value={esHex(valor) ? valor : '#ffffff'}
+            onChange={(e) => alCambiar(e.target.value)}
+          />
+        </label>
         <div className="flex-1 min-w-0">
           <p className="text-[11px] font-medium text-gray-600">{etiqueta}</p>
           <p className="text-[10px] text-gray-400">{estado}</p>
@@ -132,24 +132,26 @@ export const ColorDeInvitacion: React.FC<ColorDeInvitacionProps> = ({ etiqueta, 
   const elegido = esHex(valor) ? valor : '';
   return (
     <div className="flex items-center gap-2">
-      <button
-        type="button"
-        onClick={() => entrada.current?.click()}
-        aria-label={`Color ${etiqueta.toLowerCase()}`}
+      {/* El cuadrado es el selector de color del sistema (ver ControlColor). */}
+      <label
+        className="relative block w-8 h-8 shrink-0 rounded-lg border border-gray-200 overflow-hidden hover:border-pink-400 transition-colors cursor-pointer"
         title={`Cambiar el color ${etiqueta.toLowerCase()}`}
-        className="w-8 h-8 rounded-lg border border-gray-200 shrink-0 cursor-pointer overflow-hidden hover:border-pink-400 transition-colors"
-        style={elegido
-          ? { backgroundColor: elegido }
-          : { backgroundImage: 'repeating-linear-gradient(135deg, #f3f4f6 0 4px, #e5e7eb 4px 8px)' }}
-      />
-      <input
-        ref={entrada}
-        type="color"
-        className="sr-only"
-        tabIndex={-1}
-        value={elegido || '#888888'}
-        onChange={(e) => alCambiar(e.target.value)}
-      />
+      >
+        <span
+          className="block w-full h-full"
+          style={elegido
+            ? { backgroundColor: elegido }
+            : { backgroundImage: 'repeating-linear-gradient(135deg, #f3f4f6 0 4px, #e5e7eb 4px 8px)' }}
+        />
+        <input
+          ref={entrada}
+          type="color"
+          aria-label={`Color ${etiqueta.toLowerCase()}`}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          value={elegido || '#888888'}
+          onChange={(e) => alCambiar(e.target.value)}
+        />
+      </label>
       <span className="text-xs text-gray-600 truncate">{etiqueta}</span>
     </div>
   );

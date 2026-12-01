@@ -194,8 +194,7 @@ async function ejecutar() {
     // La ventana de colores del sistema no se puede manejar desde aquí: se
     // reproduce lo que suelta al elegir (el valor nuevo y sus eventos).
     const hubo = await page.evaluate(() => {
-      const sw = document.querySelector('button[aria-label="Elegir color: color del texto"]');
-      const inp = sw && sw.nextElementSibling;
+      const inp = document.querySelector('input[type="color"][aria-label="Elegir color: color del texto"]');
       if (!inp) return false;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, '#b8324f');
       inp.dispatchEvent(new Event('input', { bubbles: true }));

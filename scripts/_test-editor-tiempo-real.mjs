@@ -206,8 +206,7 @@ async function ejecutar() {
     // La ventana de colores del sistema no se puede manejar desde aquí: se
     // reproduce lo que suelta al elegir (el valor nuevo y sus eventos).
     const elegirColor = (etiqueta, hex) => page.evaluate(({ etiqueta, hex }) => {
-      const sw = document.querySelector(`button[aria-label="Color ${etiqueta}"]`);
-      const inp = sw && sw.nextElementSibling;
+      const inp = document.querySelector(`input[type="color"][aria-label="Color ${etiqueta}"]`);
       if (!inp) return null;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, hex);
       inp.dispatchEvent(new Event('input', { bubbles: true }));
@@ -219,8 +218,8 @@ async function ejecutar() {
     await dormir(250);
     check(colorElegido === '#2a9d8f' && (await cssEnVista()).includes('--primary-color: #2a9d8f'), `el color se aplica en la invitación al elegirlo${colorElegido && colorElegido !== '#2a9d8f' ? ' (el control quedó en ' + colorElegido + ')' : ''}`);
     const controlColor = await page.evaluate(() => {
-      const sw = document.querySelector('button[aria-label="Color principal"]');
-      return { valor: sw.nextElementSibling.value, muestra: sw.style.backgroundColor };
+      const inp = document.querySelector('input[type="color"][aria-label="Color principal"]');
+      return { valor: inp.value, muestra: inp.previousElementSibling.style.backgroundColor };
     });
     check(controlColor.valor === '#2a9d8f' && controlColor.muestra !== '', 'y el control conserva el color elegido (no se pone negro)');
     check((await vista()).viva && (await vista()).scrollY === 1500, '…sin recargar la vista previa');
@@ -341,15 +340,14 @@ async function ejecutar() {
   {
     // El tema pinta los títulos de azul; el título elegido se pide rojo.
     await page.evaluate(() => {
-      const inp = document.querySelector('button[aria-label="Color principal"]').nextElementSibling;
+      const inp = document.querySelector('input[type="color"][aria-label="Color principal"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, '#0000ff');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       inp.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await dormir(300);
     const rojo = await page.evaluate(() => {
-      const d = document.querySelector('.w-80 button[aria-label="Elegir color: color del texto"]');
-      const inp = d && d.nextElementSibling;
+      const inp = document.querySelector('.w-80 input[type="color"][aria-label="Elegir color: color del texto"]');
       if (!inp) return null;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, '#ff0000');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
