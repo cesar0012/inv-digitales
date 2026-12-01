@@ -957,10 +957,12 @@ export const EditorView: React.FC = () => {
     setHasUnsavedChanges(true);
   };
 
-  // El editor ocupa exactamente la pantalla: la página no se desplaza. Sin
-  // esto, algo podía mover la página entera hacia abajo y el encabezado
-  // (plumita, guardar) quedaba cortado arriba, sin forma de volver.
+  // SOLO cuando el editor ya está abierto (la invitación cargada), que ocupa
+  // exactamente la pantalla: así el encabezado (plumita, guardar) no queda
+  // cortado arriba. Los pasos previos del generador (el asistente, el
+  // formulario) son páginas normales que SÍ se recorren con el scroll.
   useEffect(() => {
+    if (!hasStarted) return;
     const html = document.documentElement;
     const cuerpo = document.body;
     const prevHtml = html.style.overflow;
@@ -972,7 +974,7 @@ export const EditorView: React.FC = () => {
       html.style.overflow = prevHtml;
       cuerpo.style.overflow = prevCuerpo;
     };
-  }, []);
+  }, [hasStarted]);
 
   const handleSaveInvitation = async () => {
     if (code.length === 0) return;
