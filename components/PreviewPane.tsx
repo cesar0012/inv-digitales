@@ -3,6 +3,7 @@ import { Monitor, Smartphone, Tablet, Eye, Maximize2, Minimize2 } from 'lucide-r
 import { SelectedElement } from '../types';
 import type { MetricasElemento } from './editor/friendlyStyles';
 import { aplicarEdicionEnElemento, buscarElemento, type EdicionElemento } from './editor/elementEdit';
+import type { UsoDeFuente } from './editor/fuentes';
 
 interface PreviewPaneProps {
   code: string;
@@ -34,6 +35,8 @@ export interface PreviewPaneHandle {
   aplicarEstilosDePaleta: (css: string, codigoBase: string, codigoNuevo: string | null) => void;
   /** Avisa que el documento que se ve ya refleja "codigoNuevo" (no hay que recargar). */
   marcarCodigoVivo: (codigoBase: string, codigoNuevo: string) => void;
+  /** Las reglas de fuente que solo existen al abrir la invitación (Tailwind las arma al vuelo desde las clases). */
+  reglasDeFuenteEnVivo: () => UsoDeFuente[];
 }
 
 // Dónde estaba la persona antes de una recarga. Se guarda también el primer
@@ -176,7 +179,10 @@ const conScriptsDeEdicion = (codigo: string, carga: number): string => codigo ? 
           console.log('[PREVIEW-COUNTDOWN] recibido targetDate=', targetDate, 'countdownEls=', document.querySelectorAll('[data-gemini-id^="countdown"]').length);
           var countdownEls = document.querySelectorAll('[data-gemini-id^="countdown"]');
           countdownEls.forEach(function(el) {
-            el.setAttribute('data-countdown-target', targetDate);
+            // Solo la cuenta: sus títulos también pueden empezar por "countdown".
+            if (el.hasAttribute('data-countdown-target') || el.querySelector('[data-countdown-number], [data-countdown-unit], .countdown-number, .countdown-value, .flip-number, .countdown-card-value, .timer-value')) {
+              el.setAttribute('data-countdown-target', targetDate);
+            }
           });
           if (typeof window.__countdownTarget !== 'undefined') {
             window.__countdownTarget = targetDate;
@@ -227,7 +233,7 @@ const conScriptsDeEdicion = (codigo: string, carga: number): string => codigo ? 
           var __conId = e.target.closest('[data-gemini-id]');
           var __esContenedor = !__conId || /^(SECTION|DIV|BODY|MAIN|FOOTER|HEADER|NAV|ASIDE)$/.test(__conId.tagName);
           var __texto = e.target.closest('a, img, h1, h2, h3, h4, h5, h6, p, span, li, time, figcaption, blockquote, strong, em, label, td, th');
-          const element = __esContenedor ? (__texto || __conId || e.target) : __conId;
+          let element = __esContenedor ? (__texto || __conId || e.target) : __conId;
           
           // No permitir edición de elementos con memory_usage="protected"
           // salvo backgrounds editables
@@ -247,17 +253,20 @@ const conScriptsDeEdicion = (codigo: string, carga: number): string => codigo ? 
           }
 
           // En la cuenta regresiva los NÚMEROS los pone el reloj y cambian
-          // solos: no se editan (confundiría). Los rótulos ("Días") sí.
-          if (element.closest('[data-gemini-id^="countdown"]') && /^\\s*\\d+\\s*$/.test(element.textContent || '')) {
-            const prevOutline = element.style.outline;
-            const prevOutlineOffset = element.style.outlineOffset;
-            element.style.outline = '2px solid #ef4444'; // red-500
-            element.style.outlineOffset = '2px';
-            setTimeout(() => {
-              element.style.outline = prevOutline;
-              element.style.outlineOffset = prevOutlineOffset;
-            }, 1500);
-            return;
+          // solos: no se editan como texto. Al tocarlos (o una caja de la
+          // cuenta) se abre la tarjeta de la cuenta, con su fecha y sus
+          // colores. Los títulos y los rótulos ("Días") sí se editan como texto.
+          var __cuenta = e.target.closest('[data-gemini-id^="countdown"]');
+          if (__cuenta) {
+            var __cuentaExterior = __cuenta;
+            for (var __a = __cuenta.parentElement ? __cuenta.parentElement.closest('[data-gemini-id^="countdown"]') : null; __a; __a = __a.parentElement ? __a.parentElement.closest('[data-gemini-id^="countdown"]') : null) {
+              __cuentaExterior = __a;
+            }
+            var __idPropio = element.getAttribute('data-gemini-id') || '';
+            var __esNumero = /^\\s*\\d+\\s*$/.test(element.textContent || '');
+            var __esCaja = element !== __cuentaExterior && /^countdown/.test(__idPropio)
+              && element.children.length > 0 && /^(SECTION|DIV|MAIN|ARTICLE|UL|OL|LI|HEADER|FOOTER)$/.test(element.tagName);
+            if (__esNumero || __esCaja) element = __cuentaExterior;
           }
           
           // Ensure element has a gemini-id for editing
@@ -427,10 +436,35 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
         lineHeight,
         letterSpacing: px(cs.letterSpacing),
         padding: [px(cs.paddingTop), px(cs.paddingRight), px(cs.paddingBottom), px(cs.paddingLeft)],
+        fondoDeImagen: !!cs.backgroundImage && cs.backgroundImage !== 'none',
       };
     } catch {
       return null;
     }
+  }, []);
+
+  // Las reglas "font-family" tal como las tiene el navegador al abrir la
+  // invitación. Sirven para las que no están escritas en el código (Tailwind
+  // las crea al vuelo). Las hojas de otros origen (Google Fonts) no se leen.
+  const reglasDeFuenteEnVivo = useCallback((): UsoDeFuente[] => {
+    const doc = iframeRef.current?.contentDocument;
+    if (!doc) return [];
+    const usos: UsoDeFuente[] = [];
+    const recorrer = (reglas: CSSRuleList): void => {
+      for (const regla of Array.from(reglas)) {
+        if (regla.type === 1) {
+          const deEstilo = regla as CSSStyleRule;
+          if (deEstilo.style.fontFamily) usos.push({ selector: deEstilo.selectorText, valor: deEstilo.style.fontFamily });
+        } else if ('cssRules' in regla) {
+          try { recorrer((regla as CSSGroupingRule).cssRules); } catch { /* bloque que no se puede leer */ }
+        }
+      }
+    };
+    for (const hoja of Array.from(doc.styleSheets) as StyleSheet[]) {
+      if (hoja.ownerNode instanceof HTMLStyleElement && hoja.ownerNode.hasAttribute('data-editor-fonts')) continue;
+      try { recorrer((hoja as CSSStyleSheet).cssRules); } catch { /* hoja de otro origen */ }
+    }
+    return usos;
   }, []);
 
   useImperativeHandle(ref, () => ({
@@ -441,6 +475,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
       }, '*');
     },
     measureElement,
+    reglasDeFuenteEnVivo,
     aplicarCambio: (cambio: (doc: Document) => void, codigoBase: string, codigoNuevo: string) => {
       // Solo si lo que se ve es el documento que se está editando y ya terminó
       // de cargar. En cualquier otro caso el código nuevo lo cargará el efecto.

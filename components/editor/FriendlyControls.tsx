@@ -58,6 +58,8 @@ export const SelectorPalabras: React.FC<SelectorPalabrasProps> = ({
 );
 
 const esHex = (v?: string): v is string => /^#[0-9a-fA-F]{6}$/.test(v || '');
+/** Lo que pinta el cuadro: el color como código, o tal como está escrito si trae transparencia. */
+const colorVisible = (v: string) => (/^#[0-9a-fA-F]{6}$/.test(v) ? v : /^rgba?\([\d\s.,%]+\)$/i.test(v.trim()) ? v.trim() : '#ffffff');
 
 interface ControlColorProps {
   etiqueta: string;
@@ -87,7 +89,7 @@ export const ControlColor: React.FC<ControlColorProps> = ({ etiqueta, valor, cam
           className="relative block w-9 h-9 shrink-0 rounded-lg border border-gray-200 overflow-hidden hover:border-pink-400 transition-colors cursor-pointer"
           title={`Elegir color: ${etiqueta.toLowerCase()}`}
         >
-          <span className="block w-full h-full" style={{ backgroundColor: esHex(valor) ? valor : '#ffffff' }} />
+          <span className="block w-full h-full" style={{ backgroundColor: colorVisible(valor) }} />
           <input
             ref={entrada}
             type="color"

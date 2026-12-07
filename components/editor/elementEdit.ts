@@ -19,6 +19,13 @@ export interface EdicionElemento {
    * muestra al abrir un elemento.
    */
   rutaTexto?: number[];
+  /**
+   * Colores de una cuenta regresiva: sus números y sus rótulos ("días").
+   * Con valor vacío vuelve al color del diseño.
+   */
+  coloresCuenta?: { numeros?: string; rotulos?: string };
+  /** Vuelve a mostrar el elemento si estaba oculto (una foto nueva). */
+  mostrar?: boolean;
 }
 
 const TEXT_LEAF_SELECTOR = 'h1, h2, h3, h4, h5, h6, p, span, li, time, figcaption, blockquote, strong, em, label, td, th';
@@ -118,7 +125,9 @@ const ponerAtributo = (el: HTMLElement, nombre: string, valor: string): void => 
  * el elemento (por ejemplo, la marca de selección en la vista previa) se queda.
  */
 export const aplicarEdicionEnElemento = (el: HTMLElement, edicion: EdicionElemento): void => {
-  const { content, attributes, styles, rutaTexto } = edicion;
+  const { content, attributes, styles, rutaTexto, coloresCuenta, mostrar } = edicion;
+
+  if (mostrar && el.getAttribute('data-gemini-hidden') === 'true') alternarOculto(el);
 
   if (content !== undefined && el.tagName !== 'IMG' && el.tagName !== 'IFRAME') {
     let objetivo: Node | null = null;
@@ -134,6 +143,12 @@ export const aplicarEdicionEnElemento = (el: HTMLElement, edicion: EdicionElemen
     for (const [nombre, valor] of Object.entries(attributes)) ponerAtributo(el, nombre, valor);
   }
 
+  if (coloresCuenta) {
+    const { numeros, rotulos } = partesDeCuenta(el);
+    if (coloresCuenta.numeros !== undefined) ponerColorDeParte(numeros, coloresCuenta.numeros);
+    if (coloresCuenta.rotulos !== undefined) ponerColorDeParte(rotulos, coloresCuenta.rotulos);
+  }
+
   if (styles) {
     for (const [propiedad, valor] of Object.entries(styles)) {
       if (propiedad === 'color') {
@@ -141,6 +156,10 @@ export const aplicarEdicionEnElemento = (el: HTMLElement, edicion: EdicionElemen
         // invitación (el tema vuelve a definir sus colores en cada elemento).
         // Se aplica al elemento y sus textos heredan, aunque por su cuenta
         // usaran un color del tema.
+        // El panel reenvía todos los valores en cada edición: si el color no
+        // cambia, no se toca. Así el diseño conserva su propia declaración y
+        // sus textos resaltados (por ejemplo una palabra en otro color).
+        if (colorHex(el.style.getPropertyValue('color')) === colorHex(valor)) continue;
         if (valor) {
           el.style.setProperty('color', valor, 'important');
           for (const hijo of Array.from(el.querySelectorAll('*'))) {
@@ -220,4 +239,128 @@ export const alternarOculto = (el: HTMLElement): void => {
     el.setAttribute('data-gemini-hidden', 'true');
     el.style.setProperty('display', 'none', 'important');
   }
+};
+
+// ---------------------------------------------------------------------------
+// Colores
+// ---------------------------------------------------------------------------
+/**
+ * Un color escrito como código de 6 dígitos (#1a6b3c). El navegador devuelve
+ * los colores en línea como "rgb(26, 107, 60)": así el panel siempre lo recibe
+ * en la misma forma en que lo escribió y puede mostrarlo en su cuadro. Lo que
+ * no es un color concreto se devuelve tal cual.
+ */
+export const colorHex = (valor: string | null | undefined): string => {
+  const v = (valor || '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+  let m = /^#([0-9a-f]{3})$/i.exec(v);
+  if (m) return '#' + m[1].toLowerCase().split('').map((c) => c + c).join('');
+  m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(v);
+  if (m && (m[4] === undefined || parseFloat(m[4]) >= 1)) {
+    return '#' + [m[1], m[2], m[3]].map((n) => Math.round(parseFloat(n)).toString(16).padStart(2, '0')).join('');
+  }
+  return v;
+};
+
+// ---------------------------------------------------------------------------
+// Cuenta regresiva
+// ---------------------------------------------------------------------------
+/** Los números de una cuenta regresiva: los que cambia el reloj. */
+export const SELECTOR_NUMEROS_DE_CUENTA = '[data-countdown-number], [data-countdown-unit], .countdown-number, .countdown-value, .flip-number, .countdown-card-value, .timer-value';
+
+/** La cuenta regresiva completa: su identificador empieza por "countdown" y trae la fecha o los números. */
+export const esCuentaRegresiva = (el: HTMLElement): boolean =>
+  (el.getAttribute('data-gemini-id') || '').startsWith('countdown')
+  && (el.hasAttribute('data-countdown-target') || !!el.querySelector(SELECTOR_NUMEROS_DE_CUENTA));
+
+/**
+ * Los números de la cuenta y, junto a cada uno, su rótulo ("días", "horas").
+ * Cada diseño acomoda la cuenta a su manera, así que el rótulo se busca primero
+ * junto a su número.
+ */
+export const partesDeCuenta = (el: HTMLElement): { numeros: HTMLElement[]; rotulos: HTMLElement[] } => {
+  // Solo las hojas: a veces "[data-countdown-unit]" envuelve al número.
+  const numeros = (Array.from(el.querySelectorAll(SELECTOR_NUMEROS_DE_CUENTA)) as HTMLElement[])
+    .filter((n) => !n.querySelector(SELECTOR_NUMEROS_DE_CUENTA));
+  const rotulos: HTMLElement[] = [];
+  const esRotulo = (c: Element | null): c is HTMLElement => {
+    if (!c || c === el || rotulos.includes(c as HTMLElement) || c.querySelector(SELECTOR_NUMEROS_DE_CUENTA)) return false;
+    const texto = (c.textContent || '').trim();
+    return texto.length > 0 && texto.length <= 24 && !/^\s*\d+\s*$/.test(texto);
+  };
+  for (const numero of numeros) {
+    const caja = numero.parentElement;
+    const candidatos: Element[] = [];
+    if (caja && caja !== el) {
+      // El rótulo dentro de la misma caja (la tarjeta o la fila del número)…
+      candidatos.push(...Array.from(caja.querySelectorAll('[data-countdown-label], .countdown-label, .unit-label, small, .label')));
+      // …o el texto que sigue al número dentro de esa caja.
+      for (let s = numero.nextElementSibling; s && candidatos.length < 6; s = s.nextElementSibling) candidatos.push(s);
+    }
+    // …o lo que viene después de la caja del número.
+    for (let s = caja && caja !== el ? caja.nextElementSibling : numero.nextElementSibling; s && s !== el && candidatos.length < 8; s = s.nextElementSibling) candidatos.push(s);
+    const rotulo = candidatos.find(esRotulo);
+    if (rotulo) rotulos.push(rotulo);
+  }
+  return { numeros, rotulos };
+};
+
+/** Dónde se guarda cómo tenía su color cada número o rótulo en el diseño. */
+const ATTR_COLOR_DE_CUENTA = 'data-editor-color-cuenta';
+
+/** El color puesto a esa parte de la cuenta (vacío si no es el mismo en todas) y si se cambió. */
+export const colorDeParte = (nodos: HTMLElement[]): { color: string; cambiado: boolean } => {
+  const primero = nodos.length ? nodos[0].style.getPropertyValue('color') : '';
+  const igual = nodos.length > 0 && nodos.every((n) => n.style.getPropertyValue('color') === primero);
+  return { color: igual ? colorHex(primero) : '', cambiado: nodos.some((n) => n.hasAttribute(ATTR_COLOR_DE_CUENTA)) };
+};
+
+/** Cambia el color de los números o de los rótulos; con vacío vuelve cada uno al color del diseño. */
+export const ponerColorDeParte = (nodos: HTMLElement[], color: string): void => {
+  for (const n of nodos) {
+    const previo = n.getAttribute(ATTR_COLOR_DE_CUENTA);
+    if (color) {
+      if (previo === null) n.setAttribute(ATTR_COLOR_DE_CUENTA, n.style.getPropertyValue('color'));
+      n.style.setProperty('color', color, 'important');
+    } else if (previo !== null) {
+      if (previo) n.style.setProperty('color', previo); else n.style.removeProperty('color');
+      n.removeAttribute(ATTR_COLOR_DE_CUENTA);
+    }
+  }
+};
+
+/** La fecha de la cuenta tal como está escrita ("2027-01-01T18:30"), sin cambiar de zona horaria. */
+export const fechaDeCuenta = (raw: string | null | undefined): string => {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec((raw || '').trim());
+  return m ? `${m[1]}T${m[2] || '00'}:${m[3] || '00'}` : '';
+};
+
+/** La fecha de la cuenta cuando el diseño solo la trae escrita dentro de un script. */
+export const fechaDeCuentaEnCodigo = (codigo: string): string => {
+  if (!codigo) return '';
+  const m = /countdown[_-]?target\s*[:=]\s*['"]?(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)/i.exec(codigo)
+    || /new\s+Date\s*\(\s*['"](\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)/i.exec(codigo);
+  return fechaDeCuenta(m ? m[1] : '');
+};
+
+const MESES_CORTOS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Cambia la fecha de la cuenta donde el diseño la tenga escrita dentro de un
+ * script ("countdown_target = '2027-01-01'" o "new Date('2027-01-01')").
+ * Solo se tocan los scripts que hablan de la cuenta: los demás conservan sus
+ * propias fechas.
+ */
+export const conFechaDeCuentaEnTexto = (texto: string, fecha: string): string => {
+  if (!texto || !fecha || !/countdown/i.test(texto)) return texto;
+  let out = texto
+    .replace(/(new\s+Date\s*\(\s*['"])(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?[^'"]*?)(['"]\s*\))/gi, `$1${fecha}$3`)
+    .replace(/(countdown[_-]?target\s*[:=]\s*['"]?)(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)/gi, `$1${fecha}`);
+  // "new Date('Jan 1, 2027 18:30:00')": el mes va escrito con letras.
+  const [dia, hora = '00:00'] = fechaDeCuenta(fecha).split('T');
+  const [anio, mes, numero] = dia.split('-').map(Number);
+  if (anio && mes && numero) {
+    out = out.replace(/(new\s+Date\s*\(\s*["'])([A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}\s+\d{2}:\d{2}:\d{2})(["']\s*\))/gi, `$1${MESES_CORTOS[mes - 1]} ${numero}, ${anio} ${hora}:00$3`);
+  }
+  return out;
 };

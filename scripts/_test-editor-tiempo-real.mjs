@@ -410,8 +410,9 @@ async function ejecutar() {
     };
   }, VISTA);
   check(!seccion.visible && seccion.viva, 'la sección desaparece de la invitación sin recargar la vista previa');
-  // De lo que hay dentro, la cuenta regresiva y su número no están en la lista.
-  const listables = seccion.dentro - 2;
+  // De lo que hay dentro, solo el número de la cuenta no está en la lista: la
+  // cuenta sí tiene su propia tarjeta (fecha y colores).
+  const listables = seccion.dentro - 1;
   check(listables >= 3 && seccion.ojos === listables, `el panel marca como ocultos los ${listables} elementos de la sección`);
   await page.evaluate(() => {
     const titulo = [...document.querySelectorAll('.w-80 span')].find((x) => x.textContent.trim().toLowerCase() === 'prueba' && x.className.includes('tracking-widest'));

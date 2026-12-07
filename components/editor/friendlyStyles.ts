@@ -23,7 +23,9 @@
 
 export type PropiedadEstilo =
   | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'padding'
-  | 'width' | 'height' | 'color' | 'backgroundColor' | 'fontWeight';
+  | 'width' | 'height' | 'color' | 'backgroundColor' | 'fontWeight'
+  /** El velo que oscurece o aclara una foto de fondo (sombra interior). */
+  | 'boxShadow';
 
 /** Medidas reales del elemento tal como está en el diseño (en píxeles). */
 export interface MetricasElemento {
@@ -31,6 +33,8 @@ export interface MetricasElemento {
   lineHeight: number;
   letterSpacing: number;
   padding: [number, number, number, number];
+  /** Trae una foto de fondo (aunque la ponga una regla del diseño, no un estilo en línea). */
+  fondoDeImagen?: boolean;
 }
 
 /** Medidas del diseño original, en proporción a la propia letra del elemento. */
@@ -117,6 +121,7 @@ const ESCALAS: Record<PropiedadEstilo, Escala> = {
   color:           { etiquetas: [], normal: -1 },
   backgroundColor: { etiquetas: [], normal: -1 },
   fontWeight:      { etiquetas: [], normal: -1 },
+  boxShadow:       { etiquetas: [], normal: -1 },
 };
 
 type Relativa = 'lineHeight' | 'letterSpacing' | 'padding';

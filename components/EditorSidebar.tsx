@@ -1,15 +1,16 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { ClipboardList, Palette, Heart, Pencil, Save, Home, Image as ImageIcon, Link as LinkIcon, Type, MousePointer2, ChevronDown, ChevronRight, AlignLeft, AlignCenter, AlignRight, AlignJustify, Map, Upload, Eye, EyeOff, Loader2, Calendar, Clock, Wand2 } from 'lucide-react';
+import { ClipboardList, Palette, Pencil, Save, Home, Image as ImageIcon, Link as LinkIcon, Type, MousePointer2, ChevronDown, ChevronRight, AlignLeft, AlignCenter, AlignRight, AlignJustify, Map, Upload, Eye, EyeOff, Loader2, Calendar, Clock, Wand2, Trash2, RotateCcw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { compressImage, SUPPORTED_IMAGE_TYPES, SUPPORTED_FORMATS_LABEL } from '../services/imageCompressionService';
-import { GOOGLE_FONT_OPTIONS, GOOGLE_HEADING_FONT_OPTIONS } from '../constants';
+import { GOOGLE_FONT_OPTIONS } from '../constants';
 import { SelectorPalabras, ControlColor, ColorDeInvitacion } from './editor/FriendlyControls';
 import {
   elegirNivel, nivelActual, nivelDisponible, etiquetasDe, esDelDiseno, fijarEstilo, restaurarDiseno,
   serializarRegistro, parsearRegistro, ATTR_REGISTRO, REGISTRO_VACIO,
   type PropiedadEstilo, type RegistroEditor, type MetricasElemento,
 } from './editor/friendlyStyles';
-import { textoEditable } from './editor/elementEdit';
+import { textoEditable, colorHex, esCuentaRegresiva, partesDeCuenta, colorDeParte, fechaDeCuenta, fechaDeCuentaEnCodigo } from './editor/elementEdit';
+import type { FuentesElegidas } from './editor/fuentes';
 
 // ============================================================
 // FEATURE FLAG: AI ITERATIONS
@@ -36,6 +37,15 @@ export interface EditableElement {
   isHidden: boolean;
   isBackground: boolean;
   editorStyles: RegistroEditor;
+  /** Cuando el elemento es la cuenta regresiva: su fecha y el color de sus partes. */
+  esCuenta?: {
+    fecha: string;
+    colorNumeros: string;
+    numerosCambiados: boolean;
+    colorRotulos: string;
+    rotulosCambiados: boolean;
+    conRotulos: boolean;
+  };
 }
 
 const extractBgImageUrl = (bgValue: string): string => {
@@ -112,8 +122,12 @@ const extractEditableText = (el: HTMLElement): string => {
 
 /** Si el elemento debe aparecer en la lista del panel. */
 const esElementoEditable = (htmlEl: HTMLElement): boolean => {
-  // Excluir countdowns
-  if (htmlEl.getAttribute('data-gemini-id')!.startsWith('countdown')) return false;
+  // La cuenta regresiva entra como una sola tarjeta (fecha, colores). Si está
+  // dentro de otra cuenta, basta la de afuera.
+  if (esCuentaRegresiva(htmlEl)) {
+    const exterior = htmlEl.parentElement?.closest('[data-gemini-id^="countdown"]');
+    return !(exterior && esCuentaRegresiva(exterior as HTMLElement));
+  }
   // Los números de la cuenta regresiva los pone el reloj: no se editan.
   if (htmlEl.closest('[data-gemini-id^="countdown"]') && /^\s*\d+\s*$/.test(htmlEl.textContent || '')) return false;
   // Excluir elementos con memory_usage="protected" salvo backgrounds editables
@@ -141,7 +155,7 @@ const esElementoEditable = (htmlEl: HTMLElement): boolean => {
  * "rutaTexto" es la posición del texto que se está editando (ver elementEdit):
  * mientras se escribe, el campo muestra ese texto aunque quede vacío.
  */
-export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | null): EditableElement => {
+export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | null, fechaDeScript?: string): EditableElement => {
   const geminiId = htmlEl.getAttribute('data-gemini-id')!;
 
   let isHidden = false;
@@ -235,6 +249,23 @@ export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | nu
     label = 'Imagen de fondo';
   }
 
+  // La cuenta regresiva se edita con fecha, hora y colores (no como texto).
+  let esCuenta: EditableElement['esCuenta'];
+  if (esCuentaRegresiva(htmlEl)) {
+    const { numeros, rotulos } = partesDeCuenta(htmlEl);
+    const deNumeros = colorDeParte(numeros);
+    const deRotulos = colorDeParte(rotulos);
+    esCuenta = {
+      fecha: fechaDeCuenta(htmlEl.getAttribute('data-countdown-target')) || fechaDeScript || '',
+      colorNumeros: deNumeros.color,
+      numerosCambiados: deNumeros.cambiado,
+      colorRotulos: deRotulos.color,
+      rotulosCambiados: deRotulos.cambiado,
+      conRotulos: rotulos.length > 0
+    };
+    label = 'Cuenta regresiva';
+  }
+
   return {
     geminiId,
     tagName: htmlEl.tagName,
@@ -256,8 +287,10 @@ export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | nu
       letterSpacing: htmlEl.style.letterSpacing || '',
       width: htmlEl.style.width || '',
       height: htmlEl.style.height || '',
-      color: htmlEl.style.color || '',
-      backgroundColor: htmlEl.style.backgroundColor || '',
+      // Siempre como código: el navegador los devuelve como "rgb(…)".
+      color: colorHex(htmlEl.style.getPropertyValue('color')),
+      backgroundColor: colorHex(htmlEl.style.getPropertyValue('background-color')),
+      boxShadow: htmlEl.style.boxShadow || '',
       zoom: (htmlEl.style as CSSStyleDeclaration & { zoom?: string }).zoom || ''
     },
     // Cambios hechos con los controles en palabras (para que "Normal"
@@ -267,7 +300,8 @@ export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | nu
     label,
     moduleName,
     isHidden,
-    isBackground
+    isBackground,
+    esCuenta
   };
 };
 
@@ -275,13 +309,43 @@ export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | nu
 const parseEditableElements = (code: string): EditableElement[] => {
   if (!code) return [];
   const doc = new DOMParser().parseFromString(code, 'text/html');
-  return Array.from(doc.querySelectorAll('[data-gemini-id]'))
-    .map((el) => el as HTMLElement)
+  // La fecha de la cuenta cuando el diseño solo la trae escrita en un script
+  // se busca una sola vez, y solo si hace falta.
+  let deScript: string | null = null;
+  return (Array.from(doc.querySelectorAll('[data-gemini-id]')) as HTMLElement[])
     .filter(esElementoEditable)
-    .map((el) => describirElemento(el));
+    .map((el) => {
+      if (!deScript && esCuentaRegresiva(el) && !fechaDeCuenta(el.getAttribute('data-countdown-target'))) deScript = fechaDeCuentaEnCodigo(code);
+      return describirElemento(el, undefined, deScript || undefined);
+    });
 };
 
-const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, measureElement }: { element: EditableElement, onUpdate: any, isSelected: boolean, onToggleVisibility?: () => void, measureElement?: (geminiId: string) => MetricasElemento | null }) => {
+const esArchivo = (valor: string) => /^data:/i.test(valor || '');
+// Una foto cargada no se enseña como código.
+const nombreDeImagen = (valor: string) => (esArchivo(valor) ? 'Imagen cargada' : valor || '');
+
+const fechaLegible = (iso: string): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso || '');
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  return `${d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })} · ${d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' })}`;
+};
+
+// El velo sobre una foto de fondo: una sombra interior del color elegido pinta
+// encima de la foto y por debajo del texto, así el texto se lee bien.
+const VELOS_DE_FONDO = ['rgba(0, 0, 0, 0.35)', 'rgba(0, 0, 0, 0.6)', 'rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0.78)'];
+const OPCIONES_DE_FONDO = ['Como en el diseño', 'Más oscura', 'Muy oscura', 'Más clara', 'Muy clara'];
+const sombraDeVelo = (color: string) => `inset 0 0 0 9999px ${color}`;
+/** Qué opción del velo está puesta (0 = ninguna; null = otra sombra). */
+const nivelDeFondo = (sombra: string, reg: RegistroEditor): number | null => {
+  if (esDelDiseno('boxShadow', reg)) return 0;
+  // El navegador reescribe la sombra (orden y "0px"): se compara el color.
+  const color = ((sombra || '').match(/#[0-9a-f]{3,8}|rgba?\([^)]*\)/i) || [''])[0].replace(/\s+/g, '');
+  const i = VELOS_DE_FONDO.findIndex((c) => c.replace(/\s+/g, '') === color);
+  return i === -1 ? null : i + 1;
+};
+
+const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, measureElement, onUpdateCountdown }: { element: EditableElement, onUpdate: any, isSelected: boolean, onToggleVisibility?: () => void, measureElement?: (geminiId: string) => MetricasElemento | null, onUpdateCountdown?: (targetDate: string) => void }) => {
   const [isExpanded, setIsExpanded] = useState(isSelected);
   const [content, setContent] = useState(element.content);
   const [src, setSrc] = useState(element.src);
@@ -291,6 +355,14 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
   const [reg, setReg] = useState<RegistroEditor>(element.editorStyles || REGISTRO_VACIO);
   const [animationClass, setAnimationClass] = useState(element.animationClass);
   const [isCompressing, setIsCompressing] = useState(false);
+  // La cuenta regresiva se edita con fecha, hora y colores (no como texto).
+  const esCuenta = !!element.esCuenta;
+  const [fechaCuenta, setFechaCuenta] = useState(element.esCuenta?.fecha || '');
+  // Si el elemento trae foto de fondo puesta por una regla del diseño (no en
+  // línea), se descubre al medirlo en la vista previa.
+  const [conFondo, setConFondo] = useState(!!element.bgImage);
+  // Una foto que estuvo y se quitó: se siguen ofreciendo los controles de fondo.
+  const [huboFondo, setHuboFondo] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bgFileInputRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -405,11 +477,19 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
     setStyles(element.styles);
     setReg(element.editorStyles || REGISTRO_VACIO);
     setAnimationClass(element.animationClass);
+    if (element.esCuenta?.fecha) setFechaCuenta(element.esCuenta.fecha);
     // Es otro elemento (o se recargó la invitación): se vuelve a medir al desplegar.
     metricasRef.current = null;
     // Actualizar el snapshot para futuras comparaciones.
     lastSentRef.current = incomingSig;
   }, [element]);
+
+  // Al desplegar se mira si el elemento trae foto de fondo puesta por el
+  // diseño (una regla suya, no un estilo en línea): solo se sabe ya dibujado.
+  useEffect(() => {
+    if (!isExpanded || conFondo) return;
+    if (measureElement?.(element.geminiId)?.fondoDeImagen) setConFondo(true);
+  }, [isExpanded, conFondo, element.geminiId, measureElement]);
 
   // Al desplegar el panel se mide el elemento en la vista previa. Sirve como
   // punto de partida del diseño para las opciones que todavía no se han tocado.
@@ -558,7 +638,41 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
     }
   };
 
+  // Quitar una foto: el espacio queda vacío y el elemento se oculta (con el ojo
+  // se puede volver a mostrar; al subir otra, aparece solo). Sin esto solo se
+  // podía cambiar por otra imagen.
+  const quitarImagen = () => {
+    setSrc('');
+    triggerUpdate(content, '', href, styles);
+    if (!element.isHidden) onToggleVisibility?.();
+  };
+  // Quitar la foto de fondo: el elemento se queda, con su color de fondo.
+  const quitarFondo = () => {
+    setBgImage('');
+    setHuboFondo(true);
+    triggerUpdate(content, src, href, styles, animationClass, '');
+  };
+
+  // Fecha y hora de la cuenta regresiva: se aplican al elegirlas.
+  const ponerFechaCuenta = (parte: 'fecha' | 'hora', valor: string) => {
+    const [dias, hora = '00:00'] = fechaCuenta.split('T');
+    const nueva = parte === 'fecha' ? `${valor}T${hora}` : `${dias}T${valor}`;
+    if (parte === 'fecha' ? !valor : !dias) return;
+    setFechaCuenta(nueva);
+    onUpdateCountdown?.(`${nueva}:00`);
+  };
+
+  // Lo que va bajo el nombre en la tarjeta: el texto, la fecha de la cuenta o
+  // de dónde sale la imagen.
+  const resumen = () => {
+    if (esCuenta) return fechaLegible(fechaCuenta) || 'Sin fecha';
+    if (isText && element.textContent) return element.textContent.substring(0, 30);
+    if (isBgImage) return nombreDeImagen(element.bgImage).substring(0, 30) || (element.isBackground ? 'Imagen de fondo' : 'Sin URL');
+    return nombreDeImagen(element.src).substring(0, 30) || 'Sin URL';
+  };
+
   const renderIcon = () => {
+    if (esCuenta) return <Clock className="w-4 h-4 text-pink-500" />;
     if (element.tagName === 'IMG') return <ImageIcon className="w-4 h-4 text-pink-500" />;
     if (element.tagName === 'IFRAME') return <Map className="w-4 h-4 text-pink-500" />;
     if (element.tagName === 'A') return <LinkIcon className="w-4 h-4 text-pink-500" />;
@@ -566,14 +680,17 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
     return <Type className="w-4 h-4 text-pink-500" />;
   };
 
-  const isText = !['IMG', 'IFRAME'].includes(element.tagName) && !element.isBackground;
+  // La cuenta regresiva no es un texto: se edita con fecha y colores.
+  const isText = !['IMG', 'IFRAME'].includes(element.tagName) && !element.isBackground && !esCuenta;
   const isImage = element.tagName === 'IMG';
   const isIframe = element.tagName === 'IFRAME';
   const isLink = element.tagName === 'A';
-  const isBgImage = !!element.bgImage || element.isBackground;
+  // Si tuvo foto de fondo, se siguen ofreciendo sus controles aunque se quite.
+  const isBgImage = !!element.bgImage || element.isBackground || huboFondo;
 
   return (
-    <div ref={editorRef} className={`border rounded-xl mb-2 overflow-hidden transition-all ${isSelected ? 'border-pink-400 shadow-md shadow-pink-100' : 'border-pink-100 hover:border-pink-200'} ${element.isHidden ? 'opacity-50' : ''}`}>
+    // "data-elemento" identifica la tarjeta para las pruebas (el identificador es el del elemento).
+    <div ref={editorRef} data-elemento={element.geminiId} className={`border rounded-xl mb-2 overflow-hidden transition-all ${isSelected ? 'border-pink-400 shadow-md shadow-pink-100' : 'border-pink-100 hover:border-pink-200'} ${element.isHidden ? 'opacity-50' : ''}`}>
       <div className="w-full flex items-center justify-between p-3 bg-white hover:bg-pink-50/50 transition-colors">
         <button
           onClick={() => setIsExpanded(!isExpanded)}
@@ -585,7 +702,7 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
           <div className="flex flex-col items-start overflow-hidden">
             <span className="text-sm font-semibold text-gray-700">{element.label}</span>
             <span className="text-xs text-gray-400 truncate w-48 text-left">
-              {isText && element.textContent ? element.textContent.substring(0, 30) : isBgImage ? (element.bgImage.substring(0, 30) || (element.isBackground ? 'Imagen de fondo' : 'Sin URL')) : element.src.substring(0, 30) || 'Sin URL'}
+              {resumen()}
             </span>
           </div>
         </button>
@@ -614,6 +731,36 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
 
       {isExpanded && (
         <div className="p-4 bg-white border-t border-pink-50 space-y-4">
+
+          {/* Cuenta regresiva: fecha y hora (se aplican al elegirlas) */}
+          {esCuenta && (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-gray-500" htmlFor={`cuenta-fecha-${element.geminiId}`}>Fecha del evento</label>
+                  <input
+                    id={`cuenta-fecha-${element.geminiId}`}
+                    type="date"
+                    value={fechaCuenta.split('T')[0] || ''}
+                    onChange={(e) => ponerFechaCuenta('fecha', e.target.value)}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-gray-500" htmlFor={`cuenta-hora-${element.geminiId}`}>Hora del evento</label>
+                  <input
+                    id={`cuenta-hora-${element.geminiId}`}
+                    type="time"
+                    value={fechaCuenta.split('T')[1] || ''}
+                    onChange={(e) => ponerFechaCuenta('hora', e.target.value)}
+                    disabled={!fechaCuenta}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400 disabled:opacity-50"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] text-gray-400 leading-snug">La cuenta termina ese día, a esa hora. El título y los rótulos ("días", "horas") se cambian tocándolos en la invitación.</p>
+            </div>
+          )}
           
           {/* Content / URL Inputs */}
           {isText && (
@@ -645,9 +792,12 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-gray-500">Enlace de la imagen (opcional)</label>
+                {/* Una foto cargada no se enseña como código: el campo queda libre
+                    para pegar un enlace, que reemplaza la foto. */}
                 <input
                   type="text"
-                  value={src}
+                  value={esArchivo(src) ? '' : src}
+                  placeholder={esArchivo(src) ? 'Foto cargada. Para usar un enlace, pégalo aquí.' : ''}
                   onChange={(e) => { setSrc(e.target.value); aplicarAlPausar(); }}
                   onBlur={aplicarAhora}
                   className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400"
@@ -672,6 +822,16 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
                 )}
               </button>
               <p className="text-xs text-gray-400 text-center">{SUPPORTED_FORMATS_LABEL}</p>
+              {src && (
+                <button
+                  type="button"
+                  onClick={quitarImagen}
+                  className="w-full py-2 text-red-500 hover:text-red-600 hover:bg-red-50 border border-red-100 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-2"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Quitar imagen
+                </button>
+              )}
               {src && <img src={src} alt="Preview" className="w-full h-32 object-cover rounded-lg border border-gray-200" />}
             </div>
           )}
@@ -728,9 +888,10 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
                 <label className="text-xs font-medium text-gray-500">Enlace de la imagen de fondo (opcional)</label>
                 <input
                   type="text"
-                value={bgImage}
-                onChange={(e) => { setBgImage(e.target.value); aplicarAlPausar(); }}
-                onBlur={aplicarAhora}
+                  value={esArchivo(bgImage) ? '' : bgImage}
+                  placeholder={esArchivo(bgImage) ? 'Foto cargada. Para usar un enlace, pégalo aquí.' : ''}
+                  onChange={(e) => { setBgImage(e.target.value); aplicarAlPausar(); }}
+                  onBlur={aplicarAhora}
                   className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400"
                 />
               </div>
@@ -753,7 +914,19 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
                 )}
               </button>
               <p className="text-xs text-gray-400 text-center">{SUPPORTED_FORMATS_LABEL}</p>
-              {bgImage && <img src={bgImage} alt="Preview" className="w-full h-32 object-cover rounded-lg border border-gray-200" />}
+              {bgImage && (
+                <>
+                  <button
+                    type="button"
+                    onClick={quitarFondo}
+                    className="w-full py-2 text-red-500 hover:text-red-600 hover:bg-red-50 border border-red-100 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Quitar imagen de fondo
+                  </button>
+                  <img src={bgImage} alt="Preview" className="w-full h-32 object-cover rounded-lg border border-gray-200" />
+                </>
+              )}
             </div>
           )}
 
@@ -831,6 +1004,18 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
               {...selector('padding')}
             />
 
+            {/* Con una foto de fondo, el color de fondo queda tapado por ella:
+                lo que hace legible el texto es este velo. */}
+            {(conFondo || !!bgImage || !!element.bgImage) && (
+              <SelectorPalabras
+                etiqueta="Foto de fondo"
+                ayuda="Oscurece o aclara la foto para que el texto se lea bien."
+                opciones={OPCIONES_DE_FONDO}
+                activo={nivelDeFondo(styles.boxShadow || '', reg)}
+                alElegir={(i) => (i === 0 ? restaurar('boxShadow') : poner('boxShadow', sombraDeVelo(VELOS_DE_FONDO[i - 1])))}
+              />
+            )}
+
             {isText && (
               <ControlColor
                 etiqueta="Color del texto"
@@ -839,6 +1024,28 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
                 alCambiar={(v) => poner('color', v)}
                 alRestaurar={() => restaurar('color')}
               />
+            )}
+
+            {/* La cuenta regresiva: el color de sus números y de sus rótulos. */}
+            {element.esCuenta && (
+              <>
+                <ControlColor
+                  etiqueta="Color de los números"
+                  valor={element.esCuenta.colorNumeros}
+                  cambiado={element.esCuenta.numerosCambiados}
+                  alCambiar={(v) => onUpdate(element.geminiId, undefined, undefined, undefined, { numeros: v })}
+                  alRestaurar={() => onUpdate(element.geminiId, undefined, undefined, undefined, { numeros: '' })}
+                />
+                {element.esCuenta.conRotulos && (
+                  <ControlColor
+                    etiqueta="Color de los rótulos"
+                    valor={element.esCuenta.colorRotulos}
+                    cambiado={element.esCuenta.rotulosCambiados}
+                    alCambiar={(v) => onUpdate(element.geminiId, undefined, undefined, undefined, { rotulos: v })}
+                    alRestaurar={() => onUpdate(element.geminiId, undefined, undefined, undefined, { rotulos: '' })}
+                  />
+                )}
+              </>
             )}
             <ControlColor
               etiqueta="Color de fondo"
@@ -917,7 +1124,7 @@ interface EditorSidebarProps {
   listaEditada?: { codigo: string; elementos: EditableElement[] } | null;
   onResetColorVars?: () => void;
   selectedElementId: string | null;
-  onUpdateElement: (geminiId: string, newContent?: string, newAttributes?: Record<string, string>, newStyles?: Record<string, string>) => void;
+  onUpdateElement: (geminiId: string, newContent?: string, newAttributes?: Record<string, string>, newStyles?: Record<string, string>, coloresCuenta?: { numeros?: string; rotulos?: string }) => void;
   onUpdateCountdown?: (targetDate: string) => void;
   onClearSelection: () => void;
   isSelectionMode: boolean;
@@ -934,9 +1141,10 @@ interface EditorSidebarProps {
   onToggleModuleSelectionMode: () => void;
   selectedModuleName: string | null;
   onClearModuleSelection: () => void;
-  fontBase?: string;
-  fontHeading?: string;
-  onFontChange?: (which: 'base' | 'heading', value: string) => void;
+  /** Tipografía elegida (vacío = como en el diseño) y la que trae el diseño en cada papel. */
+  fuentes: FuentesElegidas;
+  fuentesDelDiseno: { textos: string; titulos: string };
+  onFontChange: (fuentes: FuentesElegidas) => void;
   colorVars?: Record<string, string>;
   onUpdateColorVars?: (key: string, value: string) => void;
   onOpenEventData?: () => void;
@@ -946,9 +1154,10 @@ interface EditorSidebarProps {
 }
 
 // ============================================================
-// TYPOGRAPHY CARD — Selector de Google Fonts (textos y títulos)
-// Aparece SIEMPRE al inicio de la barra lateral del editor.
-// Las fuentes se aplican a toda la invitación vía Post-RAG Theming.
+// TARJETA DE TIPOGRAFÍA — Fuente de títulos y de textos
+// Aparece SIEMPRE al inicio de la barra lateral del editor. Cambiar una
+// fuente solo redeclara reglas de fuente (ver editor/fuentes.ts): el resto
+// del diseño no se toca, y "Como en el diseño" lo devuelve tal cual.
 // ============================================================
 const ensureGoogleFontsLoaded = (families: string[]) => {
   const valid = families.map(f => (f || '').trim()).filter(Boolean);
@@ -971,13 +1180,42 @@ const ensureGoogleFontsLoaded = (families: string[]) => {
 };
 
 const TypographyCard: React.FC<{
-  fontBase?: string;
-  fontHeading?: string;
-  onFontChange?: (which: 'base' | 'heading', value: string) => void;
-}> = ({ fontBase = '', fontHeading = '', onFontChange }) => {
+  fuentes: FuentesElegidas;
+  /** La fuente que trae el diseño en cada papel, para contarlo. */
+  delDiseno: { textos: string; titulos: string };
+  onCambiar: (fuentes: FuentesElegidas) => void;
+}> = ({ fuentes, delDiseno, onCambiar }) => {
   useEffect(() => {
-    ensureGoogleFontsLoaded([fontBase, fontHeading].filter(Boolean) as string[]);
-  }, [fontBase, fontHeading]);
+    ensureGoogleFontsLoaded([fuentes.textos, fuentes.titulos].filter(Boolean) as string[]);
+  }, [fuentes.textos, fuentes.titulos]);
+
+  const opcionesDe = (papel: 'textos' | 'titulos') => [
+    { value: '', label: `Como en el diseño${delDiseno[papel] ? ` (${delDiseno[papel]})` : ''}` },
+    ...GOOGLE_FONT_OPTIONS.map((f) => ({ value: f.value, label: f.label })),
+  ];
+
+  const selector = (papel: 'textos' | 'titulos', etiqueta: string) => {
+    const elegida = fuentes[papel];
+    const generica = papel === 'titulos' ? 'serif' : 'sans-serif';
+    return (
+      <div className="space-y-1">
+        <label className="text-[10px] text-gray-500 uppercase font-medium" htmlFor={`tipografia-${papel}`}>{etiqueta}</label>
+        <select
+          id={`tipografia-${papel}`}
+          value={elegida}
+          onChange={(e) => onCambiar({ ...fuentes, [papel]: e.target.value })}
+          style={elegida ? { fontFamily: `'${elegida}', ${generica}` } : undefined}
+          className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400 cursor-pointer"
+        >
+          {opcionesDe(papel).map((f) => (
+            <option key={f.label} value={f.value} style={f.value ? { fontFamily: `'${f.value}', sans-serif` } : undefined}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  };
 
   return (
     <div className="mb-4 border border-pink-200 rounded-xl overflow-hidden bg-white shadow-sm shrink-0">
@@ -986,144 +1224,34 @@ const TypographyCard: React.FC<{
         <span className="text-xs font-bold text-pink-600 uppercase tracking-widest">Tipografía</span>
       </div>
       <div className="p-3 space-y-3">
-        <div className="space-y-1">
-          <label className="text-[10px] text-gray-500 uppercase font-medium">Fuente de textos</label>
-          <select
-            value={fontBase}
-            onChange={(e) => onFontChange?.('base', e.target.value)}
-            disabled={!onFontChange}
-            style={{ fontFamily: `'${fontBase}', sans-serif` }}
-            className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400 cursor-pointer disabled:opacity-50"
-          >
-            {GOOGLE_FONT_OPTIONS.map((f) => (
-              <option key={f.value} value={f.value} style={{ fontFamily: `'${f.value}', sans-serif` }}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="space-y-1">
-          <label className="text-[10px] text-gray-500 uppercase font-medium">Fuente de títulos</label>
-          <select
-            value={fontHeading}
-            onChange={(e) => onFontChange?.('heading', e.target.value)}
-            disabled={!onFontChange}
-            style={{ fontFamily: `'${fontHeading || fontBase}', serif` }}
-            className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400 cursor-pointer disabled:opacity-50"
-          >
-            {GOOGLE_HEADING_FONT_OPTIONS.map((f) => (
-              <option key={f.value} value={f.value} style={{ fontFamily: `'${f.value || fontBase}', serif` }}>
-                {f.value ? f.label : 'Igual que la fuente de textos'}
-              </option>
-            ))}
-          </select>
-        </div>
+        {selector('titulos', 'Fuente de títulos')}
+        {selector('textos', 'Fuente de textos')}
         <div className="flex items-center gap-3 pt-1 border-t border-gray-100">
           <span
             className="text-xl leading-none text-gray-800 truncate"
-            style={{ fontFamily: `'${fontHeading || fontBase}', serif` }}
+            style={{ fontFamily: fuentes.titulos || fuentes.textos ? `'${fuentes.titulos || fuentes.textos}', serif` : undefined }}
             title="Vista previa de títulos"
           >
             Aa
           </span>
           <span
             className="text-sm leading-none text-gray-600 truncate"
-            style={{ fontFamily: `'${fontBase}', sans-serif` }}
+            style={fuentes.textos ? { fontFamily: `'${fuentes.textos}', sans-serif` } : undefined}
             title="Vista previa de textos"
           >
             Texto de ejemplo 123
           </span>
         </div>
-      </div>
-    </div>
-  );
-};
-
-const CountdownEditor = ({ code, onUpdateCountdown }: { code: string, onUpdateCountdown?: (targetDate: string) => void }) => {
-  const [countdownDate, setCountdownDate] = useState('');
-  const [countdownTime, setCountdownTime] = useState('');
-  const [detected, setDetected] = useState(false);
-
-  useEffect(() => {
-    if (!code) return;
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(code, 'text/html');
-    const countdownEl = doc.querySelector('[data-gemini-id^="countdown"]');
-    if (countdownEl) {
-      setDetected(true);
-      const targetAttr = countdownEl.getAttribute('data-countdown-target');
-      if (targetAttr) {
-        try {
-          const d = new Date(targetAttr);
-          if (!isNaN(d.getTime())) {
-            setCountdownDate(d.toISOString().split('T')[0]);
-            setCountdownTime(d.toTimeString().substring(0, 5));
-          }
-        } catch {}
-      }
-      let scriptMatch = code.match(/countdown[_-]?target\s*[:=]\s*['"]?(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)/i);
-      if (!scriptMatch) {
-        const newDateMatch = code.match(/new\s+Date\s*\(\s*['"](\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)/i);
-        if (newDateMatch) scriptMatch = newDateMatch;
-      }
-      if (!scriptMatch) {
-        const monthMatch = code.match(/new\s+Date\s*\(\s*['"]([A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}\s+\d{2}:\d{2}(?::\d{2})?)/i);
-        if (monthMatch) scriptMatch = monthMatch;
-      }
-      if (scriptMatch && !countdownDate) {
-        try {
-          const d = new Date(scriptMatch[1]);
-          if (!isNaN(d.getTime())) {
-            setCountdownDate(d.toISOString().split('T')[0]);
-            setCountdownTime(scriptMatch[1].includes('T') ? scriptMatch[1].split('T')[1].substring(0, 5) : d.toTimeString().substring(0, 5));
-          }
-        } catch {}
-      }
-    } else {
-      setDetected(false);
-    }
-  }, [code]);
-
-  const handleApply = () => {
-    if (!countdownDate || !onUpdateCountdown) return;
-    const dateTime = countdownTime ? `${countdownDate}T${countdownTime}:00` : `${countdownDate}T00:00:00`;
-    onUpdateCountdown(dateTime);
-  };
-
-  if (!detected) return null;
-
-  return (
-    <div className="border border-purple-200 rounded-xl overflow-hidden bg-white shadow-sm">
-      <div className="flex items-center gap-2 px-3 py-2.5 bg-purple-50/50 cursor-pointer">
-        <Clock className="w-4 h-4 text-purple-500" />
-        <span className="text-xs font-bold text-purple-600 uppercase tracking-widest">Countdown</span>
-      </div>
-      <div className="p-4 bg-white border-t border-purple-50 space-y-3">
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-gray-500">Fecha del evento</label>
-          <input
-            type="date"
-            value={countdownDate}
-            onChange={(e) => setCountdownDate(e.target.value)}
-            className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-purple-400 focus:ring-1 focus:ring-purple-400"
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-gray-500">Hora del evento</label>
-          <input
-            type="time"
-            value={countdownTime}
-            onChange={(e) => setCountdownTime(e.target.value)}
-            className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-purple-400 focus:ring-1 focus:ring-purple-400"
-          />
-        </div>
-        <button
-          onClick={handleApply}
-          disabled={!countdownDate}
-          className="w-full py-2 bg-purple-500 hover:bg-purple-600 disabled:bg-purple-300 text-white rounded-lg text-sm font-semibold transition-colors"
-        >
-          Actualizar Countdown
-        </button>
+        {(fuentes.textos || fuentes.titulos) && (
+          <button
+            type="button"
+            onClick={() => onCambiar({ textos: '', titulos: '' })}
+            className="w-full py-1.5 text-xs text-gray-500 hover:text-gray-700 border border-gray-200 rounded-md hover:bg-gray-50 transition-colors flex items-center justify-center gap-1.5"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Volver a las fuentes del diseño
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1153,8 +1281,8 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   onToggleModuleSelectionMode,
   selectedModuleName,
   onClearModuleSelection,
-  fontBase,
-  fontHeading,
+  fuentes,
+  fuentesDelDiseno,
   onFontChange,
   colorVars = {},
   onUpdateColorVars,
@@ -1233,17 +1361,25 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           >
             <Home className="w-4 h-4" />
           </button>
-          <Heart className="w-5 h-5 text-pink-500 fill-pink-500/20" />
           <span className="font-semibold text-gray-800 tracking-tight">Módulos</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5 shrink-0">
           {hasCode && onSaveInvitation && (
+            // Guardar se ve y se lee: dice "Guardar" cuando hay cambios por
+            // guardar y "Guardado" cuando todo está al día. Antes era solo un
+            // ícono pequeño, igual en ambos casos.
             <button
               onClick={() => onSaveInvitation()}
-              className="p-2 rounded-lg transition-colors bg-green-500 text-white hover:bg-green-600"
+              className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                hasUnsavedChanges
+                  ? 'bg-pink-500 text-white hover:bg-pink-600 shadow-sm shadow-pink-300'
+                  : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'
+              }`}
               title="Guardar Invitación"
+              aria-label={hasUnsavedChanges ? 'Guardar cambios' : 'Invitación guardada'}
             >
               <Save className="w-4 h-4" />
+              <span>{hasUnsavedChanges ? 'Guardar' : 'Guardado'}</span>
             </button>
           )}
           <button
@@ -1259,7 +1395,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
             aria-pressed={isSelectionMode}
           >
             <Pencil className={`w-4 h-4 ${!isSelectionMode ? 'animate-pulse' : ''}`} />
-            <span>{isSelectionMode ? 'Editando ✓' : 'Editar textos'}</span>
+            <span className="hidden md:inline">{isSelectionMode ? 'Editando ✓' : 'Editar textos'}</span>
             {!isSelectionMode && (
               <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-pink-400 rounded-full animate-ping" aria-hidden="true" />
             )}
@@ -1320,11 +1456,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           </div>
         )}
 
-        <TypographyCard
-          fontBase={fontBase}
-          fontHeading={fontHeading}
-          onFontChange={onFontChange}
-        />
+        <TypographyCard fuentes={fuentes} delDiseno={fuentesDelDiseno} onCambiar={onFontChange} />
 
         {elements.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center space-y-4 opacity-70">
@@ -1362,13 +1494,11 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                     isSelected={selectedElementId === el.geminiId}
                     onToggleVisibility={() => onToggleElementVisibility(el.geminiId)}
                     measureElement={measureElement}
+                    onUpdateCountdown={onUpdateCountdown}
                   />
                 ))}
               </div>
             ))}
-              
-            {/* La cuenta regresiva solo cambia cuando la invitación cambia por completo. */}
-            <CountdownEditor code={lista.completo} onUpdateCountdown={onUpdateCountdown} />
 
             {/* ============================================================ */}
             {/* DESIGN MODIFIER SECTION - AI ITERATIONS (per-module) */}

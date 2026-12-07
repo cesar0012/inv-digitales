@@ -13,10 +13,11 @@ import { resolveSchema, missingRequired, applyDeterministicData, adaptContextoEv
 import type { MetricasElemento } from './editor/friendlyStyles';
 import {
   aplicarEdicionEnElemento, alternarOculto, buscarElemento, cambiarElementoEnCodigo,
-  nodoEnRuta, nodosAAlternar, rutaDelTexto,
+  conFechaDeCuentaEnTexto, esCuentaRegresiva, nodoEnRuta, nodosAAlternar, rutaDelTexto,
   type EdicionElemento, type Visibilidad
 } from './editor/elementEdit';
-import { consumeCredit, saveInvitation, updateInvitationContent, getInvitationContent, getDefaultFonts, applyInvitationFonts, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
+import { analizarFuentes, cssDeFuentes, conFuentes, leerFuentes, ponerFuentesEnDocumento, type FuentesElegidas } from './editor/fuentes';
+import { consumeCredit, saveInvitation, updateInvitationContent, getInvitationContent, getDefaultFonts, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
 import { injectMetadata, extractMetadata, buildMetadataFromHTML } from '../services/metadataService';
 import { useAuth } from '../contexts/AuthContext';
 import { getLocalImages, hasLocalImages, buildLocalImageContext, getEventFolder } from '../services/localImageService';
@@ -35,40 +36,8 @@ const GENERATING_TEXTS = [
   'Finalizando invitación...',
 ];
 
-// Fallback local (solo si el re-theming server-side falla): actualiza el
-// <link> de Google Fonts y las variables :root --font-base/--font-heading.
-// No unifica font-family literales (eso lo hace el subsistema Post-RAG en el
-// servidor), pero mantiene la selección funcional ante errores de red.
-const applyFontsFallbackLocal = (html: string, fontBase: string, fontHeading: string): string => {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(html, 'text/html');
-  const head = doc.head || doc.documentElement;
-
-  const baseStack = `'${fontBase}', sans-serif`;
-  const headingStack = fontHeading ? `'${fontHeading}', serif` : null;
-
-  const families = [fontBase, ...(fontHeading && fontHeading !== fontBase ? [fontHeading] : [])];
-  const href = `https://fonts.googleapis.com/css2?family=${families.map(f => encodeURIComponent(f).replace(/%20/g, '+')).join('&family=')}&display=swap`;
-
-  let link = head.querySelector('link[data-editor-fonts]') as HTMLLinkElement | null;
-  if (!link) {
-    link = doc.createElement('link');
-    link.setAttribute('data-editor-fonts', 'true');
-    link.setAttribute('rel', 'stylesheet');
-    head.appendChild(link);
-  }
-  link.setAttribute('href', href);
-
-  let styleEl = head.querySelector('style[data-editor-font-vars]') as HTMLStyleElement | null;
-  if (!styleEl) {
-    styleEl = doc.createElement('style');
-    styleEl.setAttribute('data-editor-font-vars', 'true');
-    head.appendChild(styleEl);
-  }
-  styleEl.textContent = `:root { --font-base: ${baseStack}; ${headingStack ? `--font-heading: ${headingStack};` : ''} }`;
-
-  return '<!DOCTYPE html>' + doc.documentElement.outerHTML;
-};
+// Cambiar la tipografía ya no re-tematiza la invitación: es una capa aparte
+// que solo redeclara reglas de fuente (ver editor/fuentes.ts).
 
 export const EditorView: React.FC = () => {
   const { filename } = useParams<{ filename?: string }>();
@@ -194,12 +163,17 @@ export const EditorView: React.FC = () => {
   // Elementos que acaba de cambiar el panel: la barra lateral actualiza solo
   // esos en vez de volver a interpretar la invitación completa.
   const [listaEditada, setListaEditada] = useState<{ codigo: string; elementos: EditableElement[] } | null>(null);
+  // Tipografía elegida en el panel (vacío = como en el diseño) y la que trae
+  // el diseño en cada papel, para contarlo en el panel.
+  const [fuentes, setFuentes] = useState<FuentesElegidas>({ textos: '', titulos: '' });
+  const [fuentesDelDiseno, setFuentesDelDiseno] = useState<{ textos: string; titulos: string }>({ textos: '', titulos: '' });
 
   // Si el código cambió por fuera de fijarCodigo, el documento guardado ya no sirve.
   useEffect(() => {
     if (activePage && activePage.code !== codigoRef.current) {
       codigoRef.current = activePage.code;
       docCacheRef.current = null;
+      setFuentes(leerFuentes(activePage.code));
     }
   }, [activePage]);
 
@@ -227,6 +201,10 @@ export const EditorView: React.FC = () => {
     textoEditadoRef.current = null;
     setPages([newPage]);
     setActivePageId(newPage.id);
+    // Tipografía ya elegida para esta invitación (vacío si es nueva) y la que
+    // trae el diseño, para contarlo en la tarjeta.
+    setFuentes(leerFuentes(newPage.code));
+    setFuentesDelDiseno(analizarFuentes(newPage.code).delDiseno);
     // Se interpreta el documento en cuanto el navegador esté desocupado: así el
     // primer cambio (y la primera letra) no esperan.
     const interpretar = () => documentoActual();
@@ -439,11 +417,12 @@ export const EditorView: React.FC = () => {
 
   /** Carga el HTML tal cual en el editor (sin inyección de datos). */
   const loadRawIntoEditor = (rawCode: string) => {
+    const codigo = normalizeEditableIds(rawCode);
     const newPage: ProjectPage = {
       id: 'home-' + Date.now(),
       name: 'Inicio',
       path: 'index.html',
-      code: normalizeEditableIds(rawCode),
+      code: codigo,
       isCreated: true
     };
     cargarPagina(newPage);
@@ -676,39 +655,23 @@ export const EditorView: React.FC = () => {
     }
   };
 
-  // Cambio de tipografía desde el editor: re-tematiza TODO el HTML con las
-  // nuevas Google Fonts (textos/títulos) vía el subsistema Post-RAG en el
-  // servidor. Ante fallo, aplica un fallback local (link + variables :root).
-  const handleUpdateFont = async (which: 'base' | 'heading', value: string) => {
+  // Cambio de tipografía desde el editor: una capa aparte que solo redeclara
+  // las reglas de fuente del diseño (ver editor/fuentes.ts). Nada más de la
+  // invitación cambia, y la vista previa se actualiza sin recargarse.
+  const handleFuentes = (nuevas: FuentesElegidas) => {
     if (!activePage) return;
-
-    const nextBase = which === 'base' ? value : (editorConfig.fontBase || globalFontsRef.current.fontBase || 'Playfair Display');
-    const nextHeading = which === 'heading' ? value : (editorConfig.fontHeading || '');
-
-    if (nextBase === editorConfig.fontBase && nextHeading === (editorConfig.fontHeading || '')) {
-      return;
-    }
-
-    setIsGenerating(true);
-    setGeneratingMessage('Aplicando tipografía...');
-
-    try {
-      const result = await applyInvitationFonts(activePage.code, nextBase, nextHeading, token);
-      fijarCodigo(result.html);
-    } catch (error: any) {
-      console.warn('[FONTS] Re-theming server falló, aplicando fallback local:', error?.message);
-      try {
-        const updatedCode = applyFontsFallbackLocal(activePage.code, nextBase, nextHeading);
-        fijarCodigo(updatedCode);
-      } catch (fallbackError) {
-        console.error('[FONTS] Fallback local también falló:', fallbackError);
-        alert('No se pudo cambiar la tipografía. Intenta de nuevo.');
-      }
-    } finally {
-      setEditorConfig(prev => ({ ...prev, fontBase: nextBase, fontHeading: nextHeading }));
-      setHasUnsavedChanges(true);
-      setIsGenerating(false);
-    }
+    const base = codigoRef.current;
+    const { usos, variables, delDiseno } = analizarFuentes(base, previewRef.current?.reglasDeFuenteEnVivo?.() ?? null);
+    setFuentesDelDiseno(delDiseno);
+    const css = cssDeFuentes(usos, nuevas, variables);
+    const nuevo = conFuentes(base, css, nuevas);
+    fijarCodigo(nuevo);
+    const familias = [nuevas.textos, nuevas.titulos].filter(Boolean);
+    previewRef.current?.aplicarCambio((vivo) => ponerFuentesEnDocumento(vivo, css, nuevas), base, nuevo);
+    setFuentes(nuevas);
+    // Los cambios con IA siguen la elección.
+    setEditorConfig(prev => ({ ...prev, fontBase: nuevas.textos || prev.fontBase, fontHeading: nuevas.titulos || '' }));
+    setHasUnsavedChanges(true);
   };
 
   const handleIterateModule = async (
@@ -822,7 +785,7 @@ export const EditorView: React.FC = () => {
   // (el código de la invitación) y el que la persona está viendo. En los dos se
   // cambia solo ese elemento: reinterpretar la invitación completa en cada
   // cambio, o en cada letra, trabaría el navegador con archivos de varios MB.
-  const handleUpdateElement = (geminiId: string, newContent?: string, newAttributes?: Record<string, string>, newStyles?: Record<string, string>) => {
+  const handleUpdateElement = (geminiId: string, newContent?: string, newAttributes?: Record<string, string>, newStyles?: Record<string, string>, coloresCuenta?: { numeros?: string; rotulos?: string }) => {
     if (!activePage || !geminiId) return;
 
     const base = codigoRef.current;
@@ -842,6 +805,11 @@ export const EditorView: React.FC = () => {
       content: newContent,
       attributes: newAttributes,
       styles: newStyles,
+      coloresCuenta,
+      // Una foto nueva devuelve el elemento a la invitación si estaba oculto
+      // (al quitar una imagen se oculta, para que no quede un cuadro roto). Va
+      // dentro de la edición para que ocurra igual en la vista previa.
+      mostrar: !!(newAttributes?.src && el.tagName === 'IMG'),
       rutaTexto: textoEditadoRef.current?.geminiId === geminiId ? textoEditadoRef.current.ruta : undefined
     };
 
@@ -924,35 +892,26 @@ export const EditorView: React.FC = () => {
     const doc = documentoActual();
     if (!doc) return;
 
+    // Lo mismo en el documento que se guarda y en el que se ve: la fecha en la
+    // cuenta y, si el diseño la trae escrita en un script, también allí.
     const ponerFecha = (en: Document) => {
-      en.querySelectorAll('[data-gemini-id^="countdown"]').forEach((el) => el.setAttribute('data-countdown-target', targetDate));
+      en.querySelectorAll('[data-gemini-id^="countdown"]').forEach((el) => {
+        if (esCuentaRegresiva(el as HTMLElement)) el.setAttribute('data-countdown-target', targetDate);
+      });
+      en.querySelectorAll('script').forEach((s) => { s.textContent = conFechaDeCuentaEnTexto(s.textContent || '', targetDate); });
     };
     ponerFecha(doc);
+    const updatedCode = doc.documentElement.outerHTML;
 
-    let updatedCode = doc.documentElement.outerHTML;
-
-    const dateInNewDate = /(new\s+Date\s*\(\s*['"])(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?[^'"]*?)(['"]\s*\))/gi;
-    updatedCode = updatedCode.replace(dateInNewDate, `$1${targetDate}$3`);
-
-    const varAssignment = /(countdown[_-]?target\s*[:=]\s*['"]?)(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)/gi;
-    updatedCode = updatedCode.replace(varAssignment, `$1${targetDate}`);
-
-    const monthFormat = /(new\s+Date\s*\(\s*["'])([A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}\s+\d{2}:\d{2}:\d{2})(["']\s*\))/gi;
-    updatedCode = updatedCode.replace(monthFormat, (match, prefix, _oldDate, suffix) => {
-      const d = new Date(targetDate);
-      const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-      const formatted = `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}`;
-      return `${prefix}${formatted}${suffix}`;
-    });
-
-    // Los reemplazos de arriba cambian también los scripts, así que el documento
-    // guardado ya no corresponde al código: se volverá a interpretar cuando haga falta.
-    fijarCodigo(updatedCode);
+    // El documento interpretado ya trae los mismos cambios que el código.
+    fijarCodigo(updatedCode, doc);
 
     // La vista previa no se recarga: la cuenta se actualiza en el documento que
     // la persona está viendo.
     previewRef.current?.aplicarCambio(ponerFecha, base, updatedCode);
     previewRef.current?.sendCountdownUpdate(targetDate);
+    // La tarjeta de la cuenta vuelve a leer su fecha.
+    setListaEditada({ codigo: updatedCode, elementos: (Array.from(doc.querySelectorAll('[data-gemini-id]')) as HTMLElement[]).filter(esCuentaRegresiva).map((el) => describirElemento(el)) });
 
     setHasUnsavedChanges(true);
   };
@@ -1235,9 +1194,9 @@ export const EditorView: React.FC = () => {
           }}
           selectedModuleName={selectedModuleName}
           onClearModuleSelection={() => setSelectedModuleName(null)}
-          fontBase={editorConfig.fontBase}
-          fontHeading={editorConfig.fontHeading}
-          onFontChange={handleUpdateFont}
+          fuentes={fuentes}
+          fuentesDelDiseno={fuentesDelDiseno}
+          onFontChange={handleFuentes}
           colorVars={colorVars}
           onUpdateColorVars={handleUpdateColorVars}
           onOpenEventData={() => setShowEventDataModal(true)}
