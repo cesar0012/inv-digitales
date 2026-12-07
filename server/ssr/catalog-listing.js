@@ -47,8 +47,8 @@ const css = () => {
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 const gradientPlaceholder = (c1, c2) => {
-  const a = /^#([0-9a-f]{6})$/i.test(String(c1 || '')) ? c1 : '#fbeff0';
-  const b = /^#([0-9a-f]{6})$/i.test(String(c2 || '')) ? c2 : '#b8324f';
+  const a = /^#([0-9a-f]{6})$/i.test(String(c1 || '')) ? c1 : '#F0E5D9';
+  const b = /^#([0-9a-f]{6})$/i.test(String(c2 || '')) ? c2 : '#A1576A';
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 5'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/></linearGradient></defs><rect width='4' height='5' fill='url(%23g)'/></svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, '%27').replace(/%22/g, '"')}`;
 };
@@ -58,6 +58,17 @@ const precioDesde = () => {
   const precios = PLANES_PUBLICOS.map((p) => p.price).filter((n) => typeof n === 'number');
   const min = precios.length ? Math.min(...precios) : null;
   return min != null ? { txt: `Desde $${min} USD`, nota: 'Pago único por evento' } : null;
+};
+
+// El primer plan que incluye crear el diseño con IA. Se calcula de los planes
+// (antes el precio iba escrito a mano) y se nombra aparte del "desde" de los
+// diseños del catálogo: juntos parecían contradecirse ("desde $30" / "desde $55").
+const precioDeIA = () => {
+  const precios = PLANES_PUBLICOS
+    .filter((p) => /\bIA\b/.test(`${p.name} ${(p.bullets || []).join(' ')}`))
+    .map((p) => p.price)
+    .filter((n) => typeof n === 'number');
+  return precios.length ? Math.min(...precios) : null;
 };
 
 /**
@@ -106,6 +117,7 @@ export function renderCatalogListing(items, ctx = {}) {
   };
 
   const precio = precioDesde();
+  const precioIA = precioDeIA();
 
   const cards = items.map((item, idx) => {
     const og = hasOgScreenshot(item.slug)
@@ -181,6 +193,9 @@ ${exploreOthers.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)
 <html lang="es">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(pageTitle)}</title>
   <meta name="description" content="${esc(pageDesc)}">
@@ -215,7 +230,7 @@ ${exploreOthers.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)
   <header class="cat-header">
     <div class="wrap cat-header__row">
       <a class="cat-header__logo" href="${DIGITAL_HOME}" aria-label="Invitaciones Modernas — inicio">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 21s-7.5-4.9-10-9.3C.3 8.6 2.2 5 5.7 5c2 0 3.4 1 4.3 2.4h4C14.9 6 16.3 5 18.3 5c3.5 0 5.4 3.6 3.7 6.7C19.5 16.1 12 21 12 21z" fill="url(#hg)" stroke="#b8324f" stroke-width="1.2"/><defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f472b6"/><stop offset="1" stop-color="#fb7185"/></linearGradient></defs></svg>
+        <img src="/icon-192.png" alt="" width="24" height="24">
         <span>Invitaciones Modernas</span>
       </a>
       <nav class="cat-header__nav" aria-label="Principal">
@@ -241,8 +256,11 @@ ${crumbs}
             : 'Diseños listos para bodas y XV años. Cada invitación se personaliza en minutos con tus datos y se comparte por WhatsApp.'}</p>
         </div>
         ${precio ? `<p class="cat-precio" style="margin:0 0 24px"><strong>${esc(precio.txt)}</strong> · ${esc(precio.nota)}</p>` : ''}
+        <!-- Dos caminos, cada uno con su precio claro: elegir un diseño de este
+             catálogo (el "desde" de arriba) o crearlo con IA (plan aparte). -->
         <div class="cta-row" style="justify-content:center">
-          <a class="btn btn-primary" href="${DIGITAL_PRECIOS}" data-hva="cta_click" data-hva-cta="generate_ai" data-hva-location="catalog_hero">Diseñar con IA desde $55</a>
+          <a class="btn btn-primary" href="#disenos" data-hva="cta_click" data-hva-cta="pick_design" data-hva-location="catalog_hero">${isCategory ? `Ver diseños de ${esc(eventLabel.toLowerCase())}` : 'Elegir un diseño'}</a>
+          ${precioIA != null ? `<a class="btn btn-ghost" href="${DIGITAL_PRECIOS}" data-hva="cta_click" data-hva-cta="generate_ai" data-hva-location="catalog_hero">O créalo con IA · desde $${precioIA} USD</a>` : ''}
         </div>
       </div>
     </section>
@@ -258,7 +276,7 @@ ${crumbs}
       </div>
     </section>
 
-    <section class="alt" aria-labelledby="grid-h" style="padding-top:0">
+    <section class="alt" id="disenos" aria-labelledby="grid-h" style="padding-top:0">
       <div class="wrap">
         <h2 id="grid-h" style="text-align:center">${isCategory ? `Diseños de ${esc(eventLabel.toLowerCase())}` : 'Diseños disponibles'}</h2>
         <div class="rule" style="margin:0 auto 20px"></div>
@@ -274,7 +292,7 @@ ${exploreHtml}
         <h2 id="final-h">¿No encuentras el diseño perfecto?</h2>
         <p>Describe tu fiesta y la IA crea una invitación única con las secciones que necesites.</p>
         <div class="cta-row" style="justify-content:center">
-          <a class="btn btn-primary" href="${DIGITAL_PRECIOS}" data-hva="cta_click" data-hva-cta="generate_ai" data-hva-location="catalog_final">Diseñar con IA desde $55</a>
+          <a class="btn btn-primary" href="${DIGITAL_PRECIOS}" data-hva="cta_click" data-hva-cta="generate_ai" data-hva-location="catalog_final">${precioIA != null ? `Crear mi invitación con IA · desde $${precioIA} USD` : 'Crear mi invitación con IA'}</a>
         </div>
       </div>
     </section>

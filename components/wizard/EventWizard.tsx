@@ -236,12 +236,51 @@ const Steps: React.FC<{ step: Step }> = ({ step }) => {
   );
 };
 
-const SUGERENCIAS = [
-  'Elegante y romántico, con flores doradas y tonos pastel',
-  'Moderno y minimalista, mucho espacio en blanco y tipografía fina',
-  'Boho con terracota, hojas de palma y madera',
-  'Clásico con azul marino, dorado y detalles de lazo'
-];
+// Sugerencias de estilo según el tipo de evento: ayudan a quien no sabe qué
+// escribir. Antes eran cuatro frases iguales para cualquier evento (bodas y
+// quinceañeras veían lo mismo). Si el evento no está en la lista, se usan las generales.
+const ESTILOS_GENERALES = {
+  es: ['Elegante y romántico, con flores doradas y tonos pastel', 'Moderno y minimalista, mucho espacio en blanco y tipografía fina', 'Boho con terracota, hojas de palma y madera', 'Clásico con azul marino, dorado y detalles de lazo'],
+  en: ['Elegant and romantic, with golden flowers and pastel tones', 'Modern and minimalist, lots of white space and fine typography', 'Boho with terracotta, palm leaves and wood', 'Classic with navy blue, gold and ribbon details']
+};
+const ESTILOS_BODA = {
+  es: ['Elegante y romántico, con flores y tonos empolvados', 'Rústico y cálido, con madera, hojas verdes y terracota', 'Clásico con blanco, dorado y letra caligráfica', 'Moderno y minimalista, mucho espacio en blanco'],
+  en: ['Elegant and romantic, with flowers and dusty tones', 'Rustic and warm, with wood, green leaves and terracotta', 'Classic with white, gold and calligraphy', 'Modern and minimalist, lots of white space']
+};
+const ESTILOS_XV = {
+  es: ['De princesa, con rosa, dorado y brillos', 'Elegante y moderno, con azul marino y dorado', 'Boho con terracota, hojas de palma y madera', 'Fabuloso, con morado, plata y destellos'],
+  en: ['Princess style, with pink, gold and sparkles', 'Elegant and modern, with navy blue and gold', 'Boho with terracotta, palm leaves and wood', 'Fabulous, with purple, silver and glitter']
+};
+const ESTILOS_RELIGIOSO = {
+  es: ['Tierno y sereno, con blanco, celeste y una paloma', 'Clásico y delicado, con marfil, dorado y flores blancas', 'Sencillo y luminoso, con acuarela suave'],
+  en: ['Sweet and serene, with white, light blue and a dove', 'Classic and delicate, with ivory, gold and white flowers', 'Simple and bright, with soft watercolor']
+};
+const ESTILOS_NINO = {
+  es: ['Divertido y colorido, con animales o superhéroes', 'Alegre, con globos, confeti y colores vivos', 'Deportivo, con cancha y balones de su equipo favorito'],
+  en: ['Fun and colorful, with animals or superheroes', 'Cheerful, with balloons, confetti and bright colors', 'Sporty, with a court and balls from their favorite team']
+};
+const ESTILOS_NINA = {
+  es: ['Mágico y rosa, con unicornios o princesas', 'Colorido y alegre, con arcoíris, globos y confeti', 'Dulce, con pasteles, flores y tonos pastel'],
+  en: ['Magical and pink, with unicorns or princesses', 'Colorful and cheerful, with rainbows, balloons and confetti', 'Sweet, with cakes, flowers and pastel tones']
+};
+const ESTILOS_BABY = {
+  es: ['Dulce y tierno, con tonos pastel y detalles de bebé', 'Elegante y delicado, con flores suaves y dorado', 'Amoroso, con animalitos y colores neutros', 'Moderno y minimalista, con mucho blanco y una nota de color'],
+  en: ['Sweet and tender, with pastel tones and baby details', 'Elegant and delicate, with soft flowers and gold', 'Loving, with little animals and neutral colors', 'Modern and minimalist, with lots of white and a touch of color']
+};
+const SUGERENCIAS_POR_EVENTO: Record<string, { es: string[]; en: string[] }> = {
+  'boda-tradicional': ESTILOS_BODA, 'boda-americana': ESTILOS_BODA, 'boda': ESTILOS_BODA, 'boda-gay-h': ESTILOS_BODA, 'boda-gay-m': ESTILOS_BODA,
+  'xv-anos': ESTILOS_XV, 'quinceanera': ESTILOS_XV,
+  'bautizo': ESTILOS_RELIGIOSO, 'comunion': ESTILOS_RELIGIOSO, 'confirmacion': ESTILOS_RELIGIOSO,
+  'cumpleanos-nino': ESTILOS_NINO, 'cumpleanos-nina': ESTILOS_NINA, 'cumpleanos': ESTILOS_GENERALES,
+  'baby-shower': ESTILOS_BABY, 'baby_shower': ESTILOS_BABY,
+  'otro': ESTILOS_GENERALES
+};
+
+/** Las sugerencias de estilo para un tipo de evento (sin acentos ni mayúsculas en la clave). */
+export const sugerenciasDeEstilo = (eventId: string, lang: 'es' | 'en'): string[] => {
+  const clave = (eventId || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return (SUGERENCIAS_POR_EVENTO[clave] || ESTILOS_GENERALES)[lang];
+};
 
 export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvailable, onCreated, onUseClassic }) => {
   const { lang, t } = useLanguage();
@@ -604,11 +643,11 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                 onChange={(e) => setBrief(e.target.value)}
                 rows={5}
                 maxLength={1200}
-                placeholder="Ej. Elegante y romántico con toques dorados, flores suaves, tipografía fina…"
+                placeholder={lang === 'en' ? 'E.g. Elegant and romantic with gold accents, soft flowers, fine typography…' : 'Ej. Elegante y romántico con toques dorados, flores suaves, tipografía fina…'}
                 className="w-full px-4 py-3 border border-gray-200 rounded-xl text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-pink-200 resize-y"
               />
               <div className="flex flex-wrap gap-2">
-                {SUGERENCIAS.map((s) => (
+                {sugerenciasDeEstilo(eventType, lang).map((s) => (
                   <button key={s} type="button" onClick={() => setBrief(s)} className="px-3 py-1.5 text-xs bg-pink-50 border border-pink-200 rounded-full text-pink-700 hover:bg-pink-100 transition-colors">{s}</button>
                 ))}
               </div>

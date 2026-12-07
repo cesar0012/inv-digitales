@@ -1,0 +1,86 @@
+// Prueba de las páginas públicas del generador (catálogo, página de producto y
+// la aplicación): icono de la marca, redacción clara de los precios e identidad
+// visual (crema, rosa, negro y gris; Playfair Display e Inter). Levanta sola un
+// servidor de prueba con una copia temporal de la base de datos.
+// Requiere `npm run build` previo.
+//
+//   node scripts/_test-paginas-publicas.mjs
+import puppeteer from 'puppeteer';
+import { readFileSync } from 'fs';
+import { iniciarServidorDePrueba } from './_test-helpers/servidor-de-prueba.mjs';
+
+const servidor = await iniciarServidorDePrueba();
+const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'], protocolTimeout: 60000 });
+let fallos = 0;
+const check = (ok, nombre) => { if (!ok) fallos++; console.log(`  ${ok ? '✓' : '✗ FALLO'} ${nombre}`); };
+
+async function ejecutar() {
+  const base = servidor.baseUrl;
+  const icono = /rel="icon" href="[^"]*favicon\.ico"/;
+
+  console.log('\nIcono de la marca');
+  const fav = await fetch(`${base}/favicon.ico`);
+  check(fav.ok && /image/.test(fav.headers.get('content-type') || ''), `favicon.ico se sirve como imagen (${fav.status} ${fav.headers.get('content-type')})`);
+  const toque = await fetch(`${base}/apple-touch-icon.png`);
+  check(toque.ok && /image/.test(toque.headers.get('content-type') || ''), 'el icono para agregar a inicio se sirve como imagen');
+  // La compilación local escribe las direcciones con localhost: por eso no se compara la ruta exacta.
+  check(icono.test(readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')), 'la aplicación declara su icono');
+
+  console.log('\nCatálogo');
+  const cat = await fetch(`${base}/catalogo/`);
+  const html = await cat.text();
+  check(cat.ok, `responde (${cat.status})`);
+  check(!/Diseñar con IA desde \$55/.test(html), 'ya no aparece "desde $55" escrito a mano junto al "desde $30"');
+  check(/Desde \$30 USD/.test(html) && /O créalo con IA · desde \$55 USD/.test(html), 'los dos caminos tienen su precio claro: diseños desde $30, con IA desde $55');
+  check(/Elegir un diseño/.test(html) && /id="disenos"/.test(html), 'el botón principal lleva a los diseños del catálogo');
+  check(icono.test(html) && /\/icon-192\.png" alt="" width="24"/.test(html), 'declara el icono y usa el monograma de la marca');
+  check(!/<linearGradient id="hg"/.test(html), 'ya no usa el corazón degradado genérico como logo');
+  const css = await (await fetch(`${base}/catalogo/`)).text();
+  check(/--accent:\s*#A1576A/i.test(css) && /--bg-alt:\s*#F0E5D9/i.test(css) && /"Playfair Display"/.test(css) && /"Inter"/.test(css), 'la hoja de estilos usa la paleta y las fuentes de la marca');
+  for (const f of ['inter-latin-var.woff2', 'playfair-display-latin-var.woff2']) {
+    const r = await fetch(`${base}/fonts/${f}`);
+    check(r.ok, `la fuente de la marca se sirve desde el servidor (${f})`);
+  }
+
+  console.log('\nPágina de producto');
+  const producto = /href="(\/catalogo\/[^"#]+)"/.exec(html.replace(/href="\/catalogo\/"/g, ''));
+  if (!producto) {
+    console.log('  (esta base no tiene páginas de producto: sin comprobar)');
+  } else {
+    const r = await fetch(new URL(producto[1], base).toString());
+    const h = await r.text();
+    check(r.ok && icono.test(h), `responde y declara el icono (${producto[1]})`);
+    check(!/#b8324f|#fbeff0/i.test(h), 'no le quedan colores de la identidad anterior');
+  }
+
+  console.log('\nCómo se ve el catálogo');
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1366, height: 900 });
+  await page.goto(`${base}/catalogo/`, { waitUntil: 'networkidle2', timeout: 60000 });
+  const medidas = await page.evaluate(() => {
+    const cs = getComputedStyle(document.body);
+    return {
+      fondo: cs.backgroundColor,
+      texto: cs.color,
+      fuente: cs.fontFamily.split(',')[0].replace(/["']/g, ''),
+      titulo: getComputedStyle(document.querySelector('h1')).fontFamily.split(',')[0].replace(/["']/g, ''),
+      boton: getComputedStyle(document.querySelector('.hero .btn-primary')).backgroundImage,
+    };
+  });
+  check(medidas.fondo === 'rgb(250, 246, 241)' && medidas.texto === 'rgb(94, 94, 94)', `fondo crema y texto gris (${medidas.fondo}, ${medidas.texto})`);
+  check(medidas.titulo === 'Playfair Display' && medidas.fuente === 'Inter', `títulos en Playfair Display y texto en Inter (${medidas.titulo}, ${medidas.fuente})`);
+  check(medidas.boton === 'none', 'los botones son de un solo color, sin degradado');
+  await page.close();
+}
+
+try {
+  await ejecutar();
+} catch (error) {
+  fallos++;
+  console.error('\nLa prueba se interrumpió:', error?.message || error);
+} finally {
+  await browser.close();
+  await servidor.detener();
+}
+console.log(fallos ? `\n${fallos} FALLO${fallos === 1 ? '' : 'S'}` : '\nTODO OK');
+process.exit(fallos ? 1 : 0);

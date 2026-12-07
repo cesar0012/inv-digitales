@@ -1,38 +1,37 @@
 /* Invitaciones Modernas — CSS compartido entre página de producto, categoría y
-   catálogo. Copiado EXACTO de product-page-reference/product-page-reference.html
-   (<style> del reference, líneas 139-300) + @font-face self-hosted (guía §11:
-   "Self-host the page font. Marcellus/Jost match the invitation designs").
+   catálogo.
+
+   Identidad de la marca (la misma del sitio de precios, digital.invitacionesmodernas.com):
+   crema, rosa, negro y gris; títulos en Playfair Display y texto en Inter.
+   Antes estas páginas usaban otra paleta (carmín con coral, fondo rosado) y
+   otras fuentes, y se veían como un sitio distinto.
 
    Fuentes servidas desde /fonts (server/ssr/fonts, registro express en index.js). */
 
 @font-face{
-  font-family:"Marcellus";font-style:normal;font-weight:400;font-display:swap;
-  src:url("/fonts/marcellus-latin.woff2") format("woff2");
+  font-family:"Playfair Display";font-style:normal;font-weight:400 900;font-display:swap;
+  src:url("/fonts/playfair-display-latin-var.woff2") format("woff2");
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 @font-face{
-  font-family:"Jost";font-style:normal;font-weight:400;font-display:swap;
-  src:url("/fonts/jost-latin-var.woff2") format("woff2");
-  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-@font-face{
-  font-family:"Jost";font-style:normal;font-weight:500;font-display:swap;
-  src:url("/fonts/jost-latin-var.woff2") format("woff2");
+  font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;
+  src:url("/fonts/inter-latin-var.woff2") format("woff2");
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 
 :root{
-  /* --accent comes from the design's primary color (data-slot design.colors.accent_hex) */
-  --accent:#b8324f; --accent-2:#e8735f; --gold:#b08a3e;
-  --ink:#2a1a22; --ink-soft:#5b4a52; --line:#ecdfe2;
-  --bg:#fffaf8; --bg-alt:#fbeff0; --card:#ffffff;
-  --display:"Marcellus","Cormorant Garamond",Georgia,"Times New Roman",serif;
-  --text:"Jost",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-  --radius:18px; --wrap:1080px;
+  /* Los mismos tonos del sitio de la marca. --accent es el rosa de botones y
+     enlaces; --gold, el rosa profundo de etiquetas y filetes. */
+  --accent:#A1576A; --accent-2:#B76E79; --gold:#8E4A58;
+  --ink:#2D2D2D; --ink-soft:#5E5E5E; --line:#E6D9CD;
+  --bg:#FAF6F1; --bg-alt:#F0E5D9; --card:#FFFFFF;
+  --display:"Playfair Display",Georgia,"Times New Roman",serif;
+  --text:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --radius:15px; --wrap:1080px;
 }
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:400 1.0625rem/1.7 var(--text)}
+body{margin:0;background:var(--bg);color:var(--ink-soft);font:400 1.0625rem/1.7 var(--text)}
 img{max-width:100%;height:auto;display:block}
 a{color:var(--accent)}
 a:focus-visible,summary:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
@@ -48,12 +47,16 @@ section{padding:clamp(48px,7vw,84px) 0}
 .lead{font-size:1.15rem;color:var(--ink-soft)}
 .eyebrow{display:inline-block;font-size:.8rem;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin-bottom:12px}
 .rule{width:56px;height:2px;background:linear-gradient(90deg,var(--gold),transparent);margin:0 0 20px}
+/* Precio "Desde $X USD · pago único" del héroe del catálogo */
+.cat-precio{font-size:1.05rem;color:var(--ink-soft)}
+.cat-precio strong{color:var(--ink);font-weight:600}
 
-/* Buttons: min 44px touch target */
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:12px 26px;border-radius:999px;font-weight:500;text-decoration:none;border:2px solid transparent;transition:transform .15s ease,box-shadow .15s ease}
-.btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff}
-.btn-primary:hover{box-shadow:0 8px 24px rgba(184,50,79,.28);transform:translateY(-1px)}
+/* Buttons: min 44px touch target. Rosa sólido, como en el sitio de la marca. */
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:12px 26px;border-radius:999px;font-weight:500;text-decoration:none;border:2px solid transparent;transition:transform .15s ease,box-shadow .15s ease,background-color .15s ease}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-primary:hover{background:var(--gold);box-shadow:0 8px 24px rgba(142,74,88,.28);transform:translateY(-1px)}
 .btn-ghost{border-color:var(--accent);color:var(--accent);background:transparent}
+.btn-ghost:hover{background:var(--accent);color:#fff}
 .btn-link{color:var(--ink);text-decoration:underline;text-underline-offset:4px;min-height:44px;display:inline-flex;align-items:center}
 .cta-row{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:center;margin-top:24px}
 .reassure{font-size:.9rem;color:var(--ink-soft);margin-top:14px}
@@ -68,12 +71,12 @@ section{padding:clamp(48px,7vw,84px) 0}
 .hero{padding-top:12px}
 .hero-grid{display:grid;gap:36px;align-items:center}
 @media(min-width:880px){.hero-grid{grid-template-columns:1.05fr .95fr}}
-.hero-media{border-radius:var(--radius);overflow:hidden;box-shadow:0 24px 60px rgba(42,26,34,.14);background:var(--bg-alt)}
+.hero-media{border-radius:var(--radius);overflow:hidden;box-shadow:0 24px 60px rgba(45,45,45,.14);background:var(--bg-alt)}
 /* Hero con vista VIVA: la invitación real en un marco de teléfono (el demo
    carga dentro del hero; la imagen estática queda solo como og:image) */
 .hero-media--live{display:grid;place-items:center;padding:clamp(20px,4vw,40px) 0;aspect-ratio:auto;background:linear-gradient(160deg,var(--bg-alt),var(--card))}
-.hero-phone{width:min(290px,72%);aspect-ratio:390/760;border:9px solid #1f1418;border-radius:38px;overflow:hidden;background:#fff;box-shadow:0 22px 48px rgba(42,26,34,.28);position:relative}
-.hero-phone::after{content:"";position:absolute;top:8px;left:50%;transform:translateX(-50%);width:64px;height:14px;border-radius:8px;background:#1f1418;opacity:.85}
+.hero-phone{width:min(290px,72%);aspect-ratio:390/760;border:9px solid #2D2D2D;border-radius:38px;overflow:hidden;background:#fff;box-shadow:0 22px 48px rgba(45,45,45,.28);position:relative}
+.hero-phone::after{content:"";position:absolute;top:8px;left:50%;transform:translateX(-50%);width:64px;height:14px;border-radius:8px;background:#2D2D2D;opacity:.85}
 .hero-phone iframe{width:100%;height:100%;border:0;display:block}
 .chips{list-style:none;display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:20px 0 0}
 .chips li{font-size:.85rem;background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 14px}
@@ -93,12 +96,12 @@ section{padding:clamp(48px,7vw,84px) 0}
 
 /* Demo */
 .demo{border:1px solid var(--line);border-radius:var(--radius);background:var(--card);overflow:hidden}
-.demo>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px;min-height:64px;padding:16px;font-weight:500;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent-2))}
+.demo>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px;min-height:64px;padding:16px;font-weight:500;color:#fff;background:var(--accent)}
 .demo>summary::-webkit-details-marker{display:none}
 .demo>summary::after{content:"＋";font-size:1.1rem}
 .demo[open]>summary::after{content:"－"}
 .demo-body{padding:24px;display:grid;justify-items:center;gap:14px}
-.phone{width:min(390px,100%);aspect-ratio:390/760;border:10px solid #1f1418;border-radius:40px;overflow:hidden;background:#fff}
+.phone{width:min(390px,100%);aspect-ratio:390/760;border:10px solid #2D2D2D;border-radius:40px;overflow:hidden;background:#fff}
 .phone iframe{width:100%;height:100%;border:0;display:block}
 
 /* Included sections */
@@ -118,6 +121,7 @@ section{padding:clamp(48px,7vw,84px) 0}
 .steps{counter-reset:s;list-style:none;margin:0;padding:0;display:grid;gap:14px}
 .steps li{counter-increment:s;position:relative;padding:16px 18px 16px 64px;background:var(--card);border:1px solid var(--line);border-radius:14px}
 .steps li::before{content:counter(s);position:absolute;left:18px;top:14px;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#fff;font-weight:500}
+.steps li strong{color:var(--ink);font-weight:600}
 .ticks{list-style:none;padding:0;margin:0 0 1em}
 .ticks li{position:relative;padding-left:28px;margin-bottom:8px}
 .ticks li::before{content:"✓";position:absolute;left:0;color:var(--accent);font-weight:700}
@@ -134,7 +138,7 @@ section{padding:clamp(48px,7vw,84px) 0}
 button{font:inherit;cursor:pointer}
 @media(min-width:880px){.plans{grid-template-columns:repeat(3,1fr)}}
 .plan{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:28px 24px;display:flex;flex-direction:column}
-.plan.is-featured{border:2px solid var(--accent);box-shadow:0 18px 40px rgba(184,50,79,.12)}
+.plan.is-featured{border:2px solid var(--accent);box-shadow:0 18px 40px rgba(161,87,106,.16)}
 .badge{position:absolute;top:-12px;left:24px;background:var(--accent);color:#fff;font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;padding:4px 12px;border-radius:999px}
 .price{font-family:var(--display);font-size:2rem;margin:4px 0 12px}
 .price small{font-family:var(--text);font-size:.9rem;color:var(--ink-soft)}
@@ -147,7 +151,7 @@ button{font:inherit;cursor:pointer}
 .ai-form{display:grid;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px}
 @media(min-width:760px){.ai-form{grid-template-columns:1fr 1fr}.ai-form .full{grid-column:1/-1}}
 .ai-form label{display:grid;gap:6px;font-weight:500;font-size:.95rem}
-.ai-form input,.ai-form select,.ai-form textarea{font:inherit;padding:12px 14px;border:1px solid #d9c9ce;border-radius:12px;background:#fff;min-height:48px}
+.ai-form input,.ai-form select,.ai-form textarea{font:inherit;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;min-height:48px}
 .ai-form textarea{min-height:110px;resize:vertical}
 
 /* Similar cards */
@@ -168,12 +172,14 @@ button{font:inherit;cursor:pointer}
 .card-price{font-weight:500;color:var(--ink);margin-top:8px}
 .card-price small{color:var(--ink-soft);font-weight:400}
 .card-cta{margin-top:12px;font-size:.9rem;min-height:44px;position:relative;z-index:1}
-.card:hover{box-shadow:0 14px 32px rgba(42,26,34,.1)}
+.card:hover{box-shadow:0 14px 32px rgba(45,45,45,.1)}
 
 /* Header del catálogo (C3) — marco del sitio digital con retorno */
 .cat-header{position:sticky;top:0;z-index:40;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .cat-header__row{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:56px}
 .cat-header__logo{display:flex;align-items:center;gap:8px;font-family:var(--display);font-size:1.02rem;color:var(--ink);text-decoration:none;white-space:nowrap}
+/* El monograma de la marca (mismo archivo del icono de la pestaña) */
+.cat-header__logo img{width:24px;height:24px;border-radius:6px;flex:none}
 .cat-header__nav{display:none;gap:22px}
 .cat-header__nav a{color:var(--ink-soft);text-decoration:none;font-size:.95rem}
 .cat-header__nav a:hover,.cat-header__nav a[aria-current="page"]{color:var(--accent)}
@@ -202,8 +208,8 @@ button{font:inherit;cursor:pointer}
 .faq details[open] summary::after{content:"－"}
 .faq details p{color:var(--ink-soft);margin:0 0 18px}
 
-/* Final CTA + footer */
-.final{text-align:center;background:linear-gradient(160deg,#2a1a22,#4a2333);color:#fff}
+/* Final CTA + footer — franja en negro de la marca */
+.final{text-align:center;background:#2D2D2D;color:#fff}
 .final h2{color:#fff}
 .final p{color:rgba(255,255,255,.82);max-width:620px;margin-left:auto;margin-right:auto}
 .final .cta-row{justify-content:center}

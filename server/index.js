@@ -4321,7 +4321,7 @@ if (process.env.NODE_ENV === 'production') {
   // con status 200 (soft-404) y WhatsApp/validadores veían "og:image roto".
   app.use('/storage/og', express.static(path.join(DATA_DIR, 'storage', 'og')));
   app.get('/storage/og/*', (req, res) => res.status(404).end());
-  // Fuentes self-hosted de las páginas SSR (Marcellus/Jost — guía §11)
+  // Fuentes self-hosted de las páginas SSR (Playfair Display e Inter, las de la marca)
   app.use('/fonts', express.static(join(__dirname, 'ssr', 'fonts'), { maxAge: '30d', immutable: true }));
 
   // GET /sitemap.xml — sitemap dinámico con las páginas de producto públicas

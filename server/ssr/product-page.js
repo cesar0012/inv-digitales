@@ -74,8 +74,8 @@ const humanDate = (s) => { const m = String(s || '').match(/(\d{4})-(\d{2})-(\d{
 
 // gradiente SVG como placeholder de imagen de tarjeta (mismo patrón del reference)
 const gradientPlaceholder = (c1, c2) => {
-  const a = /^#([0-9a-f]{6})$/i.test(String(c1 || '')) ? c1 : '#fbeff0';
-  const b = /^#([0-9a-f]{6})$/i.test(String(c2 || '')) ? c2 : '#b8324f';
+  const a = /^#([0-9a-f]{6})$/i.test(String(c1 || '')) ? c1 : '#F0E5D9';
+  const b = /^#([0-9a-f]{6})$/i.test(String(c2 || '')) ? c2 : '#A1576A';
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 5'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/></linearGradient></defs><rect width='4' height='5' fill='url(%23g)'/></svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, '%27').replace(/%22/g, '"')}`;
 };
@@ -360,7 +360,7 @@ export function renderProductPage(item, ctx = {}) {
   const ogImage = hasOgScreenshot(item.slug)
     ? `${publicUrl}/storage/og/${ogScreenshotFile(item.slug)}`
     : '';
-  const heroImg = ogImage || gradientPlaceholder(c1 || '#fbeff0', c2 || '#b8324f');
+  const heroImg = ogImage || gradientPlaceholder(c1 || '#F0E5D9', c2 || '#A1576A');
   const heroAlt = zona?.alt || `Invitación digital de ${eventoLow}${themeLabel ? ` con tema de ${themeLabel.toLowerCase()}` : ''}${colorsLabel ? ` en tonos ${colorsLabel}` : ''} vista en un celular`;
 
   // URL helpers
@@ -448,6 +448,9 @@ ${exploreEvents.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)
 <html lang="es">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="viewport" content="width=device-width, initial-scale=1">
 
   <title data-slot="seo.title">${esc(title)}</title>
@@ -459,7 +462,7 @@ ${exploreEvents.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)
   <link rel="alternate" hreflang="en" href="${esc(publicUrl)}/en/catalogo/${esc(item.slug)}">
   <link rel="alternate" hreflang="x-default" href="${esc(publicUrl)}/catalogo/${esc(item.slug)}">
   <meta name="robots" content="index, follow, max-image-preview:large">
-  <meta name="theme-color" content="${esc(c1 || '#b8324f')}">
+  <meta name="theme-color" content="${esc(c1 || '#A1576A')}">
 
   <meta property="og:type" content="product">
   <meta property="og:locale" content="es_MX">
@@ -895,6 +898,9 @@ export function renderCatalogNotFound(ctx = {}) {
 <html lang="es">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Invitación no encontrada | ${BRAND_NAME}</title>
   <meta name="robots" content="noindex, follow">
