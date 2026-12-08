@@ -10,7 +10,7 @@ interface PrivateRouteProps {
 const Espera: React.FC<{ texto: string }> = ({ texto }) => (
   <div className="min-h-screen w-full bg-gradient-to-br from-pink-50 via-white to-rose-50 flex items-center justify-center">
     <div className="flex flex-col items-center gap-4">
-      <Loader2 className="w-10 h-10 text-pink-500 animate-spin" />
+      <Loader2 className="w-10 h-10 text-pink-600 animate-spin" />
       <p className="text-gray-600">{texto}</p>
     </div>
   </div>

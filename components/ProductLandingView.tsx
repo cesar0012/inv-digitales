@@ -255,7 +255,7 @@ export const ProductLandingView: React.FC = () => {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-rose-50 flex items-center justify-center">
         <div className="flex flex-col items-center gap-4">
-          <Loader2 className="w-10 h-10 text-rose-500 animate-spin" />
+          <Loader2 className="w-10 h-10 text-rose-600 animate-spin" />
           <p className="text-gray-500 font-light tracking-wide">Cargando invitación...</p>
         </div>
       </div>
@@ -275,7 +275,7 @@ export const ProductLandingView: React.FC = () => {
           </p>
           <Link
             to="/catalogo"
-            className="inline-flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-white px-6 py-3 rounded-xl font-medium transition-colors shadow-lg shadow-rose-200"
+            className="inline-flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white px-6 py-3 rounded-xl font-medium transition-colors shadow-lg shadow-rose-200"
           >
             Ver todo el catálogo
             <ArrowRight className="w-4 h-4" />
@@ -307,7 +307,7 @@ export const ProductLandingView: React.FC = () => {
           )}
           <Link
             to="/catalogo"
-            className="inline-flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-white px-6 py-3 rounded-xl font-medium transition-colors shadow-lg shadow-rose-200"
+            className="inline-flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white px-6 py-3 rounded-xl font-medium transition-colors shadow-lg shadow-rose-200"
           >
             Ver todo el catálogo
             <ArrowRight className="w-4 h-4" />
@@ -637,7 +637,7 @@ export const ProductLandingView: React.FC = () => {
           <div className="max-w-5xl mx-auto px-6">
             <div className="text-center mb-12">
               <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-rose-50 mb-4">
-                <Search className="w-7 h-7 text-rose-500" />
+                <Search className="w-7 h-7 text-rose-600" />
               </div>
               <h2 className="text-2xl md:text-3xl font-bold text-gray-800 mb-4">
                 {section9Title || 'Otras invitaciones que te pueden gustar'}

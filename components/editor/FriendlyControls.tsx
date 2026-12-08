@@ -42,10 +42,10 @@ export const SelectorPalabras: React.FC<SelectorPalabrasProps> = ({
             onClick={() => alElegir(i)}
             className={`min-h-[36px] px-1 py-1.5 rounded-lg border text-[11px] leading-tight text-center transition-colors ${
               activa
-                ? 'bg-pink-500 border-pink-500 text-white font-semibold'
+                ? 'bg-pink-600 border-pink-500 text-white font-semibold'
                 : sinEfecto
                   ? 'bg-gray-50 border-gray-100 text-gray-300 cursor-not-allowed'
-                  : 'bg-gray-50 border-gray-200 text-gray-600 hover:border-pink-300 hover:text-pink-600'
+                  : 'bg-gray-50 border-gray-200 text-gray-600 hover:border-pink-300 hover:text-pink-700'
             }`}
           >
             {texto}

@@ -104,7 +104,7 @@ export const CatalogoView: React.FC = () => {
   if (loading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-pink-50 via-white to-rose-50 flex items-center justify-center">
-        <Loader2 className="w-8 h-8 text-pink-500 animate-spin" />
+        <Loader2 className="w-8 h-8 text-pink-600 animate-spin" />
       </div>
     );
   }
@@ -113,7 +113,7 @@ export const CatalogoView: React.FC = () => {
     <div className="min-h-screen bg-gradient-to-br from-pink-50 via-white to-rose-50 p-6">
       <div className="max-w-7xl mx-auto">
         <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-800 mb-2">Catálogo de Invitaciones</h1>
+          <h1 className="font-display text-3xl md:text-4xl font-semibold text-gray-800 mb-2">Catálogo de Invitaciones</h1>
           <p className="text-gray-600">Explora nuestras invitaciones y personaliza la que más te gustes</p>
         </div>
 
@@ -155,7 +155,7 @@ export const CatalogoView: React.FC = () => {
                   <div className="flex gap-2">
                     <button
                       onClick={() => handleVerCompleta(inv)}
-                      className="flex-1 flex items-center justify-center gap-1 bg-pink-500 hover:bg-pink-600 text-white py-2 px-3 rounded-lg text-sm transition-colors"
+                      className="flex-1 flex items-center justify-center gap-1 bg-pink-600 hover:bg-pink-700 text-white py-2 px-3 rounded-lg text-sm transition-colors"
                     >
                       <Eye className="w-4 h-4" />
                       Ver
@@ -180,7 +180,7 @@ export const CatalogoView: React.FC = () => {
               <div className="flex gap-2">
                 <button
                   onClick={() => handlePersonalizar(selectedInvitacion)}
-                  className="flex items-center gap-2 bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded-lg transition-colors"
+                  className="flex items-center gap-2 bg-pink-600 hover:bg-pink-700 text-white px-4 py-2 rounded-lg transition-colors"
                 >
                   <Edit3 className="w-4 h-4" />
                   Personalizar

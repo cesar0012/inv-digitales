@@ -54,7 +54,7 @@ export const EditorOnboarding: React.FC<{
     {
       titulo: 'Edita cualquier texto de tu invitación',
       texto: 'Haz clic en este botón del lápiz y después haz clic en cualquier texto de la invitación para cambiarlo directamente.',
-      icono: <Pencil className="w-8 h-8 text-pink-500" />
+      icono: <Pencil className="w-8 h-8 text-pink-600" />
     }
   ];
   const s = steps[step] || steps[0];
@@ -106,7 +106,7 @@ export const EditorOnboarding: React.FC<{
           <div className="flex gap-2">
             <button
               onClick={() => cerrar(true)}
-              className="flex-1 px-3 py-2.5 bg-gradient-to-r from-pink-500 to-rose-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 hover:from-pink-600 hover:to-rose-600 shadow-lg shadow-pink-500/25 transition-all"
+              className="flex-1 px-3 py-2.5 bg-pink-600 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-pink-700 shadow-lg shadow-pink-500/25 transition-all"
             >
               <Pencil className="w-3.5 h-3.5" /> Activar edición
             </button>

@@ -41,7 +41,7 @@ export const AdminView: React.FC = () => {
           <div className="flex items-center gap-4">
             <button
               onClick={() => navigate('/')}
-              className="flex items-center gap-2 px-4 py-2 bg-white/80 hover:bg-white border border-pink-200 rounded-xl text-gray-600 hover:text-pink-600 transition-all shadow-sm"
+              className="flex items-center gap-2 px-4 py-2 bg-white/80 hover:bg-white border border-pink-200 rounded-xl text-gray-600 hover:text-pink-700 transition-all shadow-sm"
             >
               <Home className="w-4 h-4" />
               <span className="text-sm font-medium">Dashboard</span>
@@ -67,8 +67,8 @@ export const AdminView: React.FC = () => {
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-medium text-sm transition-all ${
                   activeTab === tab.id
-                    ? 'bg-gradient-to-r from-pink-500 to-rose-500 text-white shadow-lg shadow-pink-500/25'
-                    : 'bg-white/60 text-gray-600 hover:bg-white hover:text-pink-600'
+                    ? 'bg-pink-600 text-white shadow-lg shadow-pink-500/25'
+                    : 'bg-white/60 text-gray-600 hover:bg-white hover:text-pink-700'
                 }`}
               >
                 <Icon className="w-4 h-4" />

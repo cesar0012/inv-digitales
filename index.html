@@ -9,16 +9,42 @@
     <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <script>
+      // Identidad de la marca (los mismos tonos del sitio de precios): crema,
+      // rosa, negro y gris. Las pantallas ya estaban escritas con los nombres
+      // pink/rose/fuchsia; en lugar de reescribir cada clase, esos nombres
+      // pasan a significar el rosa de la marca. Morado e índigo (uso interno
+      // del administrador) pasan a un ciruela apagado que acompaña al rosa.
+      const ROSA = {
+        50: '#FAF6F1', 100: '#F6EAEA', 200: '#EBD3D6', 300: '#D9AFB5', 400: '#C98A94',
+        500: '#B76E79', 600: '#A1576A', 700: '#8E4A58', 800: '#703845', 900: '#552833', 950: '#3A1A23'
+      };
+      const CIRUELA = {
+        50: '#F8F4F7', 100: '#F0E7EF', 200: '#DFCBDD', 300: '#C9A8C8', 400: '#AF85B2',
+        500: '#96689B', 600: '#7C4F82', 700: '#633C6A', 800: '#4B2C51', 900: '#35203A', 950: '#221327'
+      };
+      // Gris neutro (el gris azulado por defecto no es el de la marca).
+      const GRIS = {
+        50: '#FAF8F6', 100: '#F2EFEC', 200: '#E4E0DC', 300: '#CFCCC8', 400: '#A3A09C',
+        500: '#5E5E5E', 600: '#4A4846', 700: '#383634', 800: '#2D2D2D', 900: '#1E1E1E', 950: '#141414'
+      };
       tailwind.config = {
         theme: {
           extend: {
             fontFamily: {
-              sans: ['Inter', 'sans-serif'],
+              sans: ['Inter', 'system-ui', 'sans-serif'],
+              display: ['"Playfair Display"', 'Georgia', 'serif'],
               mono: ['JetBrains Mono', 'monospace'],
             },
             colors: {
+              pink: ROSA,
+              rose: ROSA,
+              fuchsia: ROSA,
+              purple: CIRUELA,
+              violet: CIRUELA,
+              indigo: CIRUELA,
+              gray: GRIS,
               gemini: {
                 50: '#f0f9ff',
                 100: '#e0f2fe',
@@ -33,9 +59,26 @@
       }
     </script>
     <style>
+      /* Las fuentes de la marca se sirven desde el propio servidor. */
+      @font-face {
+        font-family: 'Inter';
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url('/fonts/inter-latin-var.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Playfair Display';
+        font-style: normal;
+        font-weight: 400 900;
+        font-display: swap;
+        src: url('/fonts/playfair-display-latin-var.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
       body {
-        background-color: #fdf2f8; /* pink-50 */
-        color: #1f2937; /* gray-800 */
+        background-color: #FAF6F1; /* crema de la marca */
+        color: #2D2D2D; /* negro suave de la marca */
       }
       /* Custom scrollbar for modern feel */
       ::-webkit-scrollbar {
@@ -43,14 +86,14 @@
         height: 8px;
       }
       ::-webkit-scrollbar-track {
-        background: #fce7f3; /* pink-100 */
+        background: #F3ECE4;
       }
       ::-webkit-scrollbar-thumb {
-        background: #f9a8d4; /* pink-300 */
+        background: #D9B4B9;
         border-radius: 4px;
       }
       ::-webkit-scrollbar-thumb:hover {
-        background: #f472b6; /* pink-400 */
+        background: #B76E79;
       }
       /* ============================================================
          .landing-prose — tipografía para el HTML generado por IA en las
@@ -101,7 +144,7 @@
         position: absolute;
         left: 0;
         top: 0;
-        color: var(--lp-accent, #e11d48);
+        color: var(--lp-accent, #A1576A);
         font-weight: 700;
       }
       .landing-prose ol {
@@ -119,7 +162,7 @@
         font-style: italic;
       }
       .landing-prose a {
-        color: var(--lp-accent, #e11d48);
+        color: var(--lp-accent, #A1576A);
         text-decoration: underline;
       }
       /* Variante centrada para secciones con layout centrado (hero, cta, etc.) */

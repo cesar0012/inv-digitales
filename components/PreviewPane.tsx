@@ -642,21 +642,21 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
           <div className="flex items-center gap-1 bg-pink-50 p-1 rounded-lg border border-pink-100">
             <button
               onClick={() => setViewport('desktop')}
-              className={`p-1.5 rounded-md transition-colors ${viewport === 'desktop' ? 'bg-white text-pink-600 shadow-sm' : 'text-gray-500 hover:text-pink-500 hover:bg-pink-100/50'}`}
+              className={`p-1.5 rounded-md transition-colors ${viewport === 'desktop' ? 'bg-white text-pink-600 shadow-sm' : 'text-gray-500 hover:text-pink-700 hover:bg-pink-100/50'}`}
               title="Ver como en computadora"
             >
               <Monitor className="w-4 h-4" />
             </button>
             <button
               onClick={() => setViewport('tablet')}
-              className={`p-1.5 rounded-md transition-colors ${viewport === 'tablet' ? 'bg-white text-pink-600 shadow-sm' : 'text-gray-500 hover:text-pink-500 hover:bg-pink-100/50'}`}
+              className={`p-1.5 rounded-md transition-colors ${viewport === 'tablet' ? 'bg-white text-pink-600 shadow-sm' : 'text-gray-500 hover:text-pink-700 hover:bg-pink-100/50'}`}
               title="Ver como en tableta"
             >
               <Tablet className="w-4 h-4" />
             </button>
             <button
               onClick={() => setViewport('mobile')}
-              className={`p-1.5 rounded-md transition-colors ${viewport === 'mobile' ? 'bg-white text-pink-600 shadow-sm' : 'text-gray-500 hover:text-pink-500 hover:bg-pink-100/50'}`}
+              className={`p-1.5 rounded-md transition-colors ${viewport === 'mobile' ? 'bg-white text-pink-600 shadow-sm' : 'text-gray-500 hover:text-pink-700 hover:bg-pink-100/50'}`}
               title="Ver como en celular"
             >
               <Smartphone className="w-4 h-4" />
@@ -668,7 +668,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
           {/* Fullscreen Toggle */}
           <button
             onClick={onToggleFullscreen}
-            className="p-1.5 text-gray-500 hover:text-pink-600 hover:bg-pink-50 rounded-md transition-colors"
+            className="p-1.5 text-gray-500 hover:text-pink-700 hover:bg-pink-50 rounded-md transition-colors"
             title={isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}

@@ -97,7 +97,7 @@ export const AdminLogin: React.FC = () => {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 bg-gradient-to-r from-pink-500 to-rose-500 text-white font-medium rounded-xl hover:from-pink-600 hover:to-rose-600 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full py-3 bg-pink-600 text-white font-medium rounded-xl hover:bg-pink-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? 'Ingresando...' : 'Iniciar Sesión'}
             </button>

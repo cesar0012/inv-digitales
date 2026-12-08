@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { compressImage, SUPPORTED_IMAGE_TYPES, SUPPORTED_FORMATS_LABEL } from '../services/imageCompressionService';
 import { GOOGLE_FONT_OPTIONS } from '../constants';
 import { SelectorPalabras, ControlColor, ColorDeInvitacion } from './editor/FriendlyControls';
+import { PAPELES_DE_COLOR } from './editor/paleta';
 import {
   elegirNivel, nivelActual, nivelDisponible, etiquetasDe, esDelDiseno, fijarEstilo, restaurarDiseno,
   serializarRegistro, parsearRegistro, ATTR_REGISTRO, REGISTRO_VACIO,
@@ -672,12 +673,12 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
   };
 
   const renderIcon = () => {
-    if (esCuenta) return <Clock className="w-4 h-4 text-pink-500" />;
-    if (element.tagName === 'IMG') return <ImageIcon className="w-4 h-4 text-pink-500" />;
-    if (element.tagName === 'IFRAME') return <Map className="w-4 h-4 text-pink-500" />;
-    if (element.tagName === 'A') return <LinkIcon className="w-4 h-4 text-pink-500" />;
-    if (element.bgImage || element.isBackground) return <ImageIcon className="w-4 h-4 text-pink-500" />;
-    return <Type className="w-4 h-4 text-pink-500" />;
+    if (esCuenta) return <Clock className="w-4 h-4 text-pink-600" />;
+    if (element.tagName === 'IMG') return <ImageIcon className="w-4 h-4 text-pink-600" />;
+    if (element.tagName === 'IFRAME') return <Map className="w-4 h-4 text-pink-600" />;
+    if (element.tagName === 'A') return <LinkIcon className="w-4 h-4 text-pink-600" />;
+    if (element.bgImage || element.isBackground) return <ImageIcon className="w-4 h-4 text-pink-600" />;
+    return <Type className="w-4 h-4 text-pink-600" />;
   };
 
   // La cuenta regresiva no es un texto: se edita con fecha y colores.
@@ -710,7 +711,7 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
           {onToggleVisibility && (
             <button
               onClick={(e) => { e.stopPropagation(); onToggleVisibility(); }}
-              className={`p-1.5 rounded-md transition-colors ${element.isHidden ? 'text-gray-400 hover:text-gray-600 bg-gray-100' : 'text-gray-400 hover:text-pink-500 hover:bg-pink-100'}`}
+              className={`p-1.5 rounded-md transition-colors ${element.isHidden ? 'text-gray-400 hover:text-gray-600 bg-gray-100' : 'text-gray-400 hover:text-pink-700 hover:bg-pink-100'}`}
               title={element.isHidden ? "Mostrar elemento" : "Ocultar elemento"}
             >
               {element.isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -719,7 +720,7 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
           {/* La flecha despliega o contrae (antes era solo un dibujo). */}
           <button
             onClick={(e) => { e.stopPropagation(); setIsExpanded(!isExpanded); }}
-            className="p-1 rounded-md text-gray-400 hover:text-pink-500 hover:bg-pink-100 transition-colors"
+            className="p-1 rounded-md text-gray-400 hover:text-pink-700 hover:bg-pink-100 transition-colors"
             title={isExpanded ? "Contraer" : "Desplegar"}
             aria-label={isExpanded ? `Contraer ${element.label}` : `Desplegar ${element.label}`}
             aria-expanded={isExpanded}
@@ -859,7 +860,7 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
                       setSrc(newSrc);
                       triggerUpdate(content, newSrc, href, styles, animationClass, bgImage);
                     }}
-                    className="w-full py-2 bg-pink-500 text-white hover:bg-pink-600 rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-2"
+                    className="w-full py-2 bg-pink-600 text-white hover:bg-pink-700 rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-2"
                   >
                     <Map className="w-4 h-4" />
                     Actualizar mapa
@@ -953,7 +954,7 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
                         aria-label={titulo}
                         aria-pressed={styles.textAlign === value}
                         onClick={() => handleStyleChange('textAlign', value)}
-                        className={`p-1.5 rounded-md transition-colors ${styles.textAlign === value ? 'bg-white shadow-sm text-pink-500' : 'text-gray-500 hover:text-gray-700'}`}
+                        className={`p-1.5 rounded-md transition-colors ${styles.textAlign === value ? 'bg-white shadow-sm text-pink-600' : 'text-gray-500 hover:text-gray-700'}`}
                       >
                         <Icon className="w-4 h-4" />
                       </button>
@@ -1105,7 +1106,7 @@ const SectionHeader = ({
       <span className="text-xs font-bold text-pink-600 uppercase tracking-widest">{groupName}</span>
       <button
         onClick={onToggleVisibility}
-        className={`p-1 rounded-md transition-colors ${isHidden ? 'text-gray-400 hover:text-gray-600 bg-gray-100' : 'text-pink-500 hover:text-pink-600 bg-pink-100/50'}`}
+        className={`p-1 rounded-md transition-colors ${isHidden ? 'text-gray-400 hover:text-gray-600 bg-gray-100' : 'text-pink-600 hover:text-pink-700 bg-pink-100/50'}`}
         title={isHidden ? "Mostrar sección" : "Ocultar sección"}
       >
         {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -1146,6 +1147,9 @@ interface EditorSidebarProps {
   fuentesDelDiseno: { textos: string; titulos: string };
   onFontChange: (fuentes: FuentesElegidas) => void;
   colorVars?: Record<string, string>;
+  /** Los papeles de color que usa el diseño y con qué color pinta cada uno
+   *  (para verlo antes de elegir otro). Sin pasar: se muestran todos. */
+  coloresDelDiseno?: Record<string, string>;
   onUpdateColorVars?: (key: string, value: string) => void;
   onOpenEventData?: () => void;
   pencilBtnRef?: React.RefObject<HTMLElement>;
@@ -1220,7 +1224,7 @@ const TypographyCard: React.FC<{
   return (
     <div className="mb-4 border border-pink-200 rounded-xl overflow-hidden bg-white shadow-sm shrink-0">
       <div className="flex items-center gap-2 px-3 py-2.5 bg-pink-50/70">
-        <Type className="w-4 h-4 text-pink-500" />
+        <Type className="w-4 h-4 text-pink-600" />
         <span className="text-xs font-bold text-pink-600 uppercase tracking-widest">Tipografía</span>
       </div>
       <div className="p-3 space-y-3">
@@ -1285,6 +1289,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   fuentesDelDiseno,
   onFontChange,
   colorVars = {},
+  coloresDelDiseno = undefined,
   onUpdateColorVars,
   onOpenEventData
 }) => {
@@ -1356,7 +1361,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
               navigate('/');
             }
           }}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-pink-500 hover:bg-pink-100 transition-colors"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-pink-700 hover:bg-pink-100 transition-colors"
             title="Ir al Dashboard"
           >
             <Home className="w-4 h-4" />
@@ -1372,7 +1377,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
               onClick={() => onSaveInvitation()}
               className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
                 hasUnsavedChanges
-                  ? 'bg-pink-500 text-white hover:bg-pink-600 shadow-sm shadow-pink-300'
+                  ? 'bg-pink-600 text-white hover:bg-pink-700 shadow-sm shadow-pink-300'
                   : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'
               }`}
               title="Guardar Invitación"
@@ -1387,7 +1392,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
             onClick={onToggleSelectionMode}
             className={`relative flex items-center gap-1.5 rounded-xl transition-all font-medium text-xs ${
               isSelectionMode
-                ? 'bg-gradient-to-r from-pink-500 to-rose-500 text-white shadow-lg shadow-pink-500/25 px-3 py-2 ring-2 ring-pink-300'
+                ? 'bg-pink-600 text-white shadow-lg shadow-pink-500/25 px-3 py-2 ring-2 ring-pink-300'
                 : 'bg-gradient-to-r from-pink-50 to-rose-50 text-pink-600 hover:from-pink-100 hover:to-rose-100 px-3 py-2 border border-pink-200'
             }`}
             title={isSelectionMode ? 'Modo edición ACTIVO: haz clic en cualquier texto para cambiarlo' : 'Haz clic aquí y después en cualquier texto de la invitación para editarlo'}
@@ -1418,28 +1423,23 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           </div>
         )}
 
-        {onUpdateColorVars && (
+        {/* Solo si la invitación usa al menos uno de estos colores: en las demás
+            elegirlos no cambiaría nada. */}
+        {onUpdateColorVars && (!coloresDelDiseno || Object.keys(coloresDelDiseno).length > 0 || Object.keys(colorVars).length > 0) && (
           <div className="px-3 pt-4">
             <div className="bg-white border border-gray-200 rounded-xl p-3 space-y-2.5">
               <div className="flex items-center gap-2">
-                <Palette className="w-4 h-4 text-pink-500" />
+                <Palette className="w-4 h-4 text-pink-600" />
                 <h4 className="text-xs font-semibold text-gray-600">Colores de la invitación</h4>
               </div>
               <p className="text-[10px] text-gray-400 leading-snug">Cambian los colores de toda la invitación.</p>
               {/* Solo se elige el color con el selector visual; nada de códigos. */}
               <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                {[
-                  { key: 'primary', label: 'Principal' },
-                  { key: 'accent', label: 'Realce' },
-                  { key: 'text', label: 'Texto' },
-                  { key: 'bg', label: 'Fondo' },
-                  { key: 'secondary', label: 'Segundo' },
-                  { key: 'surface', label: 'Tarjetas' },
-                ].map(({ key, label }) => (
+                {PAPELES_DE_COLOR.filter(({ key }) => !coloresDelDiseno || key in coloresDelDiseno).map(({ key, label }) => (
                   <ColorDeInvitacion
                     key={key}
                     etiqueta={label}
-                    valor={colorVars[key]}
+                    valor={colorVars[key] || coloresDelDiseno[key]}
                     alCambiar={(hex) => onUpdateColorVars(key, hex)}
                   />
                 ))}
@@ -1506,7 +1506,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
             {AI_ITERATIONS_ENABLED && (
             <div className="mt-8 border-t border-pink-200 pt-6">
               <h3 className="text-sm font-bold text-gray-800 mb-2 flex items-center gap-2">
-                <span className="w-6 h-6 rounded-full bg-pink-100 flex items-center justify-center text-pink-500"><Wand2 className="w-3.5 h-3.5" /></span>
+                <span className="w-6 h-6 rounded-full bg-pink-100 flex items-center justify-center text-pink-600"><Wand2 className="w-3.5 h-3.5" /></span>
                 Agregar / Modificar Módulo
               </h3>
               <div className="mb-4 text-xs text-gray-500">
@@ -1558,7 +1558,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   <button
                     onClick={handleAddSubmit}
                     disabled={!moduleDescription.trim() || iterationAvailable < 1}
-                    className="w-full py-2.5 bg-pink-500 hover:bg-pink-600 disabled:bg-pink-300 text-white rounded-lg text-sm font-semibold transition-colors shadow-md shadow-pink-500/20"
+                    className="w-full py-2.5 bg-pink-600 hover:bg-pink-700 disabled:bg-pink-300 text-white rounded-lg text-sm font-semibold transition-colors shadow-md shadow-pink-500/20"
                   >
                     {iterationAvailable < 1 ? 'Sin iteraciones disponibles' : 'Generar Módulo'}
                   </button>
@@ -1574,7 +1574,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                       disabled={iterationAvailable < 1}
                       className={`w-full py-2 px-3 rounded-lg text-sm font-medium transition-colors border ${
                         isModuleSelectionMode
-                          ? 'bg-pink-500 text-white border-pink-500'
+                          ? 'bg-pink-600 text-white border-pink-600'
                           : selectedModuleName
                           ? 'bg-white text-pink-600 border-pink-300 hover:bg-pink-50'
                           : 'bg-white text-gray-600 border-pink-200 hover:bg-pink-50 disabled:opacity-50 disabled:cursor-not-allowed'
@@ -1608,7 +1608,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   <button
                     onClick={handleModifySubmit}
                     disabled={!designDescription.trim() || iterationAvailable < 1 || !selectedModuleName}
-                    className="w-full py-2.5 bg-pink-500 hover:bg-pink-600 disabled:bg-pink-300 text-white rounded-lg text-sm font-semibold transition-colors shadow-md shadow-pink-500/20"
+                    className="w-full py-2.5 bg-pink-600 hover:bg-pink-700 disabled:bg-pink-300 text-white rounded-lg text-sm font-semibold transition-colors shadow-md shadow-pink-500/20"
                   >
                     {iterationAvailable < 1
                       ? 'Sin iteraciones disponibles'

@@ -52,7 +52,7 @@ export const InvitationPreviewModal: React.FC<InvitationPreviewModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               onClick={onShare}
-              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-pink-500 to-rose-500 text-white rounded-xl font-medium hover:from-pink-600 hover:to-rose-600 transition-all shadow-lg shadow-pink-500/25"
+              className="flex items-center gap-2 px-4 py-2 bg-pink-600 text-white rounded-xl font-medium hover:bg-pink-700 transition-all shadow-lg shadow-pink-500/25"
             >
               <Share2 className="w-4 h-4" />
               <span>Compartir</span>

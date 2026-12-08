@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Eye, Home, Loader2, Palette, Sparkles, X, AlertCircle, Wand2, Image as ImagePlus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Eye, Home, Loader2, Palette, RotateCcw, Sparkles, X, AlertCircle, Wand2, Image as ImagePlus, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   ComposeReport,
@@ -225,10 +225,10 @@ const Steps: React.FC<{ step: Step }> = ({ step }) => {
     <ol className="flex items-center gap-2 text-sm" aria-label="Pasos">
       {items.map(([s, label], i) => (
         <li key={s} className="flex items-center gap-2">
-          <span className={`w-7 h-7 rounded-full flex items-center justify-center font-semibold ${i < idx ? 'bg-pink-500 text-white' : i === idx ? 'bg-pink-100 text-pink-700 ring-2 ring-pink-400' : 'bg-gray-100 text-gray-400'}`} aria-current={i === idx ? 'step' : undefined}>
+          <span className={`w-7 h-7 rounded-full flex items-center justify-center font-semibold ${i < idx ? 'bg-pink-600 text-white' : i === idx ? 'bg-pink-100 text-pink-700 ring-2 ring-pink-400' : 'bg-gray-100 text-gray-400'}`} aria-current={i === idx ? 'step' : undefined}>
             {i < idx ? <Check className="w-4 h-4" /> : i + 1}
           </span>
-          <span className={i === idx ? 'text-gray-800 font-medium' : 'text-gray-400 hidden sm:inline'}>{label}</span>
+          <span className={`whitespace-nowrap ${i === idx ? 'text-gray-800 font-medium' : 'text-gray-400 hidden sm:inline'}`}>{label}</span>
           {i < items.length - 1 && <span className="w-6 h-px bg-gray-300" aria-hidden="true" />}
         </li>
       ))}
@@ -537,7 +537,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
 
   const colorPicker = (
     <section className="bg-white/80 rounded-3xl border border-pink-200 shadow-sm p-5 flex flex-col gap-3" aria-labelledby="t-colors">
-      <h3 id="t-colors" className="text-lg font-bold text-gray-800 flex items-center gap-2"><Palette className="w-5 h-5 text-pink-500" /> Colores</h3>
+      <h3 id="t-colors" className="text-lg font-bold text-gray-800 flex items-center gap-2"><Palette className="w-5 h-5 text-pink-600" /> Colores</h3>
       <label className="flex items-center gap-2 text-sm"><input type="radio" name="colors" checked={!colors.custom} onChange={() => setColors({ ...colors, custom: false })} className="accent-pink-500" /> Que el diseño los elija</label>
       <label className="flex items-center gap-2 text-sm"><input type="radio" name="colors" checked={colors.custom} onChange={() => setColors({ ...colors, custom: true })} className="accent-pink-500" /> Personalizar</label>
       {colors.custom && (
@@ -556,7 +556,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
         <span className="font-semibold text-gray-700">
           {generating ? 'Diseñando…' : 'Vista previa · tu diseño'}
         </span>
-        {(generating || previewLoading) && <Loader2 className="w-4 h-4 animate-spin text-pink-500" aria-label="Trabajando" />}
+        {(generating || previewLoading) && <Loader2 className="w-4 h-4 animate-spin text-pink-600" aria-label="Trabajando" />}
       </div>
 
       {generating ? (
@@ -599,10 +599,12 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   return (
     <div className="min-h-screen w-full bg-pink-50 text-gray-800">
       <header className="sticky top-0 z-30 bg-pink-50/90 backdrop-blur border-b border-pink-100">
+        {/* En celular los textos de los extremos se omiten (solo ícono), para que
+            el indicador de pasos no se apriete ni se corte. */}
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <button type="button" onClick={() => navigate('/')} className="flex items-center gap-2 px-3 py-2 bg-white border border-pink-200 rounded-xl text-sm text-gray-600 hover:text-pink-600"><Home className="w-4 h-4" /> Dashboard</button>
+          <button type="button" onClick={() => navigate('/')} className="flex items-center gap-2 px-3 py-2 bg-white border border-pink-200 rounded-xl text-sm text-gray-600 hover:text-pink-700 shrink-0"><Home className="w-4 h-4" /><span className="hidden sm:inline">Dashboard</span></button>
           <Steps step={step} />
-          <button type="button" onClick={startOver} className="text-sm text-gray-500 hover:text-pink-600">Empezar de nuevo</button>
+          <button type="button" onClick={startOver} aria-label="Empezar de nuevo" title="Empezar de nuevo" className="flex items-center gap-2 text-sm text-gray-500 hover:text-pink-700 shrink-0"><RotateCcw className="w-4 h-4" /><span className="hidden sm:inline">Empezar de nuevo</span></button>
         </div>
       </header>
 
@@ -616,7 +618,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
 
         {step === 'event' && (
           <section aria-labelledby="t-event">
-            <h1 id="t-event" className="text-3xl font-bold text-gray-800 mb-1">{lang === 'en' ? 'What are you celebrating?' : '¿Qué vas a celebrar?'}</h1>
+            <h1 id="t-event" className="font-display text-3xl font-semibold text-gray-800 mb-1">{lang === 'en' ? 'What are you celebrating?' : '¿Qué vas a celebrar?'}</h1>
             <p className="text-gray-500 mb-6">{lang === 'en' ? 'Choose the event type. Then tell us the style and we build your invitation.' : 'Elige el tipo de evento. Después nos cuentas el estilo y armamos tu invitación.'}</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {eventTypes.map((ev) => (
@@ -626,14 +628,14 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                 </button>
               ))}
             </div>
-            <button type="button" onClick={onUseClassic} className="mt-8 text-sm text-gray-500 underline hover:text-pink-600">{lang === 'en' ? 'I prefer the full classic mode' : 'Prefiero el modo clásico completo'}</button>
+            <button type="button" onClick={onUseClassic} className="mt-8 text-sm text-gray-500 underline hover:text-pink-700">{lang === 'en' ? 'I prefer the full classic mode' : 'Prefiero el modo clásico completo'}</button>
           </section>
         )}
 
         {step === 'brief' && pack && (
           <section aria-labelledby="t-brief" className="max-w-3xl">
-            <button type="button" onClick={() => setStep('event')} className="flex items-center gap-1 text-sm text-gray-500 hover:text-pink-600 mb-3"><ArrowLeft className="w-4 h-4" /> {lang === 'en' ? 'Change event' : 'Cambiar evento'}</button>
-            <h1 id="t-brief" className="text-3xl font-bold text-gray-800 mb-1">{lang === 'en' ? 'Tell us how you want it' : 'Cuéntanos cómo la quieres'}</h1>
+            <button type="button" onClick={() => setStep('event')} className="flex items-center gap-1 text-sm text-gray-500 hover:text-pink-700 mb-3"><ArrowLeft className="w-4 h-4" /> {lang === 'en' ? 'Change event' : 'Cambiar evento'}</button>
+            <h1 id="t-brief" className="font-display text-3xl font-semibold text-gray-800 mb-1">{lang === 'en' ? 'Tell us how you want it' : 'Cuéntanos cómo la quieres'}</h1>
             <p className="text-gray-500 mb-6">{lang === 'en' ? 'Describe the style and continue — the design generates while you fill in your data.' : 'Describe el estilo y continúa — el diseño se genera mientras llenas tus datos.'}</p>
             <div className="bg-white rounded-3xl border border-pink-200 shadow-sm p-5 flex flex-col gap-4">
               <label htmlFor="brief" className="text-sm font-semibold text-gray-700">{lang === 'en' ? `Your ${eventLabel(pack.label, lang)} invitation` : `Tu invitación de ${pack.label}`}</label>
@@ -655,7 +657,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
             </div>
             <div className="mt-4">{colorPicker}</div>
             <div className="sticky bottom-0 mt-6 py-4 bg-pink-50/95 flex justify-end">
-              <button type="button" disabled={!brief.trim()} onClick={startGeneration} className="px-8 py-3 bg-gradient-to-r from-pink-500 to-rose-500 disabled:opacity-40 text-white rounded-xl font-semibold shadow-lg flex items-center gap-2">
+              <button type="button" disabled={!brief.trim()} onClick={startGeneration} className="px-8 py-3 bg-pink-600 disabled:opacity-40 text-white rounded-xl font-semibold shadow-lg flex items-center gap-2">
                 <Wand2 className="w-5 h-5" /> {lang === 'en' ? 'Continue with my details' : 'Continuar con mis datos'}
               </button>
             </div>
@@ -664,12 +666,12 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
 
         {step === 'details' && pack && (
           <section aria-labelledby="t-details">
-            <button type="button" onClick={() => { setStep('brief'); setGenError(null); if (genPromiseRef.current) { genPromiseRef.current = null; genResultRef.current = null; setGenerating(false); setBaseHtml(null); setPreview(null); } }} className="flex items-center gap-1 text-sm text-gray-500 hover:text-pink-600 mb-3">
+            <button type="button" onClick={() => { setStep('brief'); setGenError(null); if (genPromiseRef.current) { genPromiseRef.current = null; genResultRef.current = null; setGenerating(false); setBaseHtml(null); setPreview(null); } }} className="flex items-center gap-1 text-sm text-gray-500 hover:text-pink-700 mb-3">
               <ArrowLeft className="w-4 h-4" /> {lang === 'en' ? 'Back to style description' : 'Volver a describir el estilo'}
             </button>
-            <h1 id="t-details" className="text-3xl font-bold text-gray-800 mb-1">
+            <h1 id="t-details" className="font-display text-3xl font-semibold text-gray-800 mb-1">
               {lang === 'en' ? `Details of your ${eventLabel(pack.label.split(' /')[0], lang)}` : `Datos de tu ${pack.label.split(' /')[0]}`}
-              {generating && <span className="ml-3 text-sm font-normal text-pink-500 inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> {lang === 'en' ? 'design in progress' : 'diseño en curso'}</span>}
+              {generating && <span className="ml-3 text-sm font-normal text-pink-600 inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> {lang === 'en' ? 'design in progress' : 'diseño en curso'}</span>}
             </h1>
             <p className="text-gray-500 mb-6">{lang === 'en' ? `Fill in what applies${generating ? ' — the design is generating in parallel' : ' — the preview updates as you type'}.` : `Llena lo que aplique${generating ? ' — el diseño se está generando en paralelo' : ' — la vista previa se actualiza mientras escribes'}.`}</p>
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-6 items-start">
@@ -678,7 +680,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                 {colorPicker}
                 {/* Fotos personales: slots etiquetados por sección de la invitación */}
                 <section className="bg-white/80 rounded-3xl border border-pink-200 shadow-sm p-5 flex flex-col gap-3" aria-labelledby="t-fotos">
-                  <h3 id="t-fotos" className="text-lg font-bold text-gray-800 flex items-center gap-2"><ImagePlus className="w-5 h-5 text-pink-500" /> {lang === 'en' ? 'Photos for your invitation' : 'Fotos de tu invitación'}</h3>
+                  <h3 id="t-fotos" className="text-lg font-bold text-gray-800 flex items-center gap-2"><ImagePlus className="w-5 h-5 text-pink-600" /> {lang === 'en' ? 'Photos for your invitation' : 'Fotos de tu invitación'}</h3>
                   {generating ? (
                     <p className="text-xs text-gray-400 italic">{lang === 'en' ? 'Photo slots appear as soon as the design is ready.' : 'Los espacios aparecerán en cuanto el diseño esté listo.'}</p>
                   ) : slots.length === 0 ? (
@@ -693,7 +695,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                           return (
                             <div key={slot.idx} className={`flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${foto ? 'border-emerald-200 bg-emerald-50/40' : 'border-dashed border-pink-200 bg-pink-50/20'}`}>
                               <div className="w-12 h-12 rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center shrink-0 border border-gray-200">
-                                {cargando ? <Loader2 className="w-5 h-5 animate-spin text-pink-500" /> :
+                                {cargando ? <Loader2 className="w-5 h-5 animate-spin text-pink-600" /> :
                                  foto ? <img src={foto} alt={`Foto ${slot.etiqueta}`} className="w-full h-full object-cover" /> :
                                  <ImagePlus className="w-4 h-4 text-gray-300" />}
                               </div>
@@ -716,7 +718,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                         })}
                       </div>
                       <button type="button" onClick={() => { fotosTargetSlot.current = null; fotosInputRef.current?.click(); }}
-                        className="self-start flex items-center gap-2 px-4 py-2 rounded-xl border-2 border-dashed border-pink-300 text-pink-500 hover:bg-pink-50 text-sm font-medium transition-colors">
+                        className="self-start flex items-center gap-2 px-4 py-2 rounded-xl border-2 border-dashed border-pink-300 text-pink-600 hover:bg-pink-50 text-sm font-medium transition-colors">
                         <ImagePlus className="w-4 h-4" /> {lang === 'en' ? 'Upload several at once' : 'Subir varias a la vez'}
                       </button>
                       <input ref={fotosInputRef} type="file" accept="image/*" multiple className="hidden"
@@ -745,7 +747,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                 type="button"
                 onClick={finish}
                 disabled={finishing || (!generating && !preview) || (!!genError)}
-                className="w-full sm:w-auto px-8 py-3 bg-gradient-to-r from-pink-500 to-rose-500 disabled:opacity-40 text-white rounded-xl font-semibold shadow-lg flex items-center justify-center gap-2"
+                className="w-full sm:w-auto px-8 py-3 bg-pink-600 disabled:opacity-40 text-white rounded-xl font-semibold shadow-lg flex items-center justify-center gap-2"
               >
                 {finishing ? <Loader2 className="w-5 h-5 animate-spin" /> : generating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}
                 {finishing ? (lang === 'en' ? 'Opening…' : 'Abriendo…') : generating ? (lang === 'en' ? 'Waiting for the design…' : 'Esperando el diseño…') : (lang === 'en' ? 'Open in the editor' : 'Abrir en el editor')}

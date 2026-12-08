@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Attachment, EditorConfig } from '../types';
 import { compressImage, SUPPORTED_IMAGE_TYPES, SUPPORTED_FORMATS_LABEL, readFileAsDataURL } from '../services/imageCompressionService';
 import { EVENT_TYPES, EVENT_DEFAULT_COLORS, VISUAL_STYLES, MOODS, EVENT_STYLE_SUGGESTIONS } from '../constants';
+import { archivoPublico } from '../services/publicUrl';
 
 interface VisualRackItemPublic {
   id: number;
@@ -259,7 +260,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
       <div className="fixed top-4 left-4 z-50 flex flex-col gap-2">
         <button
           onClick={() => navigate('/')}
-          className="flex items-center gap-2 px-4 py-2.5 bg-white/90 hover:bg-white border border-pink-200 rounded-xl text-gray-600 hover:text-pink-600 transition-all shadow-lg hover:shadow-xl backdrop-blur-sm"
+          className="flex items-center gap-2 px-4 py-2.5 bg-white/90 hover:bg-white border border-pink-200 rounded-xl text-gray-600 hover:text-pink-700 transition-all shadow-lg hover:shadow-xl backdrop-blur-sm"
         >
           <Home className="w-4 h-4" />
           <span className="text-sm font-medium">Dashboard</span>
@@ -281,10 +282,9 @@ export const InitialView: React.FC<InitialViewProps> = ({
       <div className="relative z-10 w-full max-w-3xl flex flex-col items-center transition-all duration-300 py-12 pt-20">
         
         <div className="mb-8 flex flex-col items-center gap-4">
-          <div className="w-16 h-16 bg-gradient-to-br from-pink-400 to-rose-400 rounded-2xl flex items-center justify-center shadow-2xl shadow-pink-500/20 rotate-3 border border-pink-300/50">
-            <Heart className="w-9 h-9 text-white fill-pink-300/50" strokeWidth={1.5} />
-          </div>
-          <h1 className="text-4xl md:text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-b from-gray-800 to-gray-600 tracking-tight text-center">
+          {/* El monograma de la marca (el mismo de la pestaña y del sitio de precios). */}
+          <img src={archivoPublico('icon-192.png')} alt="" width="64" height="64" className="w-16 h-16 rounded-2xl shadow-lg shadow-pink-500/15" />
+          <h1 className="font-display text-4xl md:text-5xl font-semibold text-gray-800 tracking-tight text-center">
             Invitaciones Digitales
           </h1>
         </div>
@@ -304,7 +304,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
 
           <div className="flex flex-col gap-2 relative" ref={eventTypeRef}>
             <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-              <Settings className="w-4 h-4 text-pink-500" />
+              <Settings className="w-4 h-4 text-pink-600" />
               Tipo de Evento <span className="text-red-400">*</span>
             </label>
             <button 
@@ -349,7 +349,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex flex-col gap-2">
               <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-pink-500" />
+                <Calendar className="w-4 h-4 text-pink-600" />
                 Fecha del Evento
               </label>
               <input
@@ -361,7 +361,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
             </div>
             <div className="flex flex-col gap-2">
               <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-                <Clock className="w-4 h-4 text-pink-500" />
+                <Clock className="w-4 h-4 text-pink-600" />
                 Hora del Evento
               </label>
               <input
@@ -375,7 +375,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
 
           <div className="flex flex-col gap-2">
             <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-              <Type className="w-4 h-4 text-pink-500" />
+              <Type className="w-4 h-4 text-pink-600" />
               Tema de la Invitación
             </label>
             <input
@@ -391,7 +391,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex flex-col gap-2 relative" ref={visualStyleRef}>
               <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-                <Palette className="w-4 h-4 text-pink-500" />
+                <Palette className="w-4 h-4 text-pink-600" />
                 Estilo Visual
               </label>
               <button
@@ -427,7 +427,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
 
             <div className="flex flex-col gap-2 relative" ref={moodRef}>
               <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-                <Heart className="w-4 h-4 text-pink-500" />
+                <Heart className="w-4 h-4 text-pink-600" />
                 Tono / Ambiente
               </label>
               <button
@@ -465,7 +465,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
 
           <div className="flex flex-col gap-2">
             <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-              <FileText className="w-4 h-4 text-pink-500" />
+              <FileText className="w-4 h-4 text-pink-600" />
               Detalles del Evento <span className="text-red-400">*</span>
             </label>
             <textarea
@@ -482,7 +482,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
 
           <div className="flex flex-col gap-4">
             <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-              <Palette className="w-4 h-4 text-pink-500" />
+              <Palette className="w-4 h-4 text-pink-600" />
               Paleta de Colores
             </label>
             
@@ -516,7 +516,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
 
           <div className="flex flex-col gap-2">
             <label className="text-sm font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-              <ImagePlus className="w-4 h-4 text-pink-500" />
+              <ImagePlus className="w-4 h-4 text-pink-600" />
               Imagen de Inspiración (Opcional)
             </label>
             <div
@@ -581,7 +581,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
                   <X className="w-4 h-4" />
                 </button>
                 <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-white/90 backdrop-blur-sm rounded-lg px-3 py-1.5 shadow-sm">
-                  <ImageIcon className="w-3.5 h-3.5 text-pink-500" />
+                  <ImageIcon className="w-3.5 h-3.5 text-pink-600" />
                   <span className="text-xs font-medium text-gray-700">Referencia visual</span>
                 </div>
               </div>
@@ -627,7 +627,7 @@ export const InitialView: React.FC<InitialViewProps> = ({
           <div className="flex flex-col sm:flex-row items-center justify-end gap-4 pt-2">
             <button 
               onClick={handleSend}
-              className="w-full sm:w-auto px-8 py-3.5 bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 text-white rounded-xl font-semibold text-lg transition-all shadow-lg shadow-pink-500/30 flex items-center justify-center gap-3 hover:scale-[1.02] active:scale-[0.98]"
+              className="w-full sm:w-auto px-8 py-3.5 bg-pink-600 hover:bg-pink-700 text-white rounded-xl font-semibold text-lg transition-all shadow-lg shadow-pink-500/30 flex items-center justify-center gap-3 hover:scale-[1.02] active:scale-[0.98]"
             >
               Generar Invitación
               <Send className="w-5 h-5" />

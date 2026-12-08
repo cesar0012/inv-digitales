@@ -1,4 +1,6 @@
 interface ImportMetaEnv {
+  /** Dirección base de la app; para los archivos públicos usar services/publicUrl.ts. */
+  readonly BASE_URL: string;
   readonly VITE_API_BASE_URL: string;
   readonly VITE_DASHBOARD_URL: string;
   readonly VITE_DEV_MODE: string;

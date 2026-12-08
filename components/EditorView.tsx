@@ -17,6 +17,7 @@ import {
   type EdicionElemento, type Visibilidad
 } from './editor/elementEdit';
 import { analizarFuentes, cssDeFuentes, conFuentes, leerFuentes, ponerFuentesEnDocumento, type FuentesElegidas } from './editor/fuentes';
+import { coloresDeDisenoEnCodigo } from './editor/paleta';
 import { consumeCredit, saveInvitation, updateInvitationContent, getInvitationContent, getDefaultFonts, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
 import { injectMetadata, extractMetadata, buildMetadataFromHTML } from '../services/metadataService';
 import { useAuth } from '../contexts/AuthContext';
@@ -167,6 +168,9 @@ export const EditorView: React.FC = () => {
   // el diseño en cada papel, para contarlo en el panel.
   const [fuentes, setFuentes] = useState<FuentesElegidas>({ textos: '', titulos: '' });
   const [fuentesDelDiseno, setFuentesDelDiseno] = useState<{ textos: string; titulos: string }>({ textos: '', titulos: '' });
+  // Con qué colores pinta el diseño cada papel, para mostrarlos en los cuadros
+  // de la paleta antes de que la persona elija otros.
+  const [coloresDeDiseno, setColoresDeDiseno] = useState<Record<string, string>>({});
 
   // Si el código cambió por fuera de fijarCodigo, el documento guardado ya no sirve.
   useEffect(() => {
@@ -205,6 +209,7 @@ export const EditorView: React.FC = () => {
     // trae el diseño, para contarlo en la tarjeta.
     setFuentes(leerFuentes(newPage.code));
     setFuentesDelDiseno(analizarFuentes(newPage.code).delDiseno);
+    setColoresDeDiseno(coloresDeDisenoEnCodigo(newPage.code));
     // Se interpreta el documento en cuanto el navegador esté desocupado: así el
     // primer cambio (y la primera letra) no esperan.
     const interpretar = () => documentoActual();
@@ -1078,7 +1083,7 @@ export const EditorView: React.FC = () => {
             {isGenInvitation && !formHidden && !applyingData && dataSchema && (
               <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-pink-100 p-5 md:p-6">
                 <div className="flex items-center gap-2 mb-1">
-                  <ClipboardList className="w-5 h-5 text-pink-500" />
+                  <ClipboardList className="w-5 h-5 text-pink-600" />
                   <h3 className="text-lg font-bold text-gray-800">Datos de tu {dataSchema.label}</h3>
                 </div>
                 <p className="text-xs text-gray-500 mb-4">
@@ -1132,7 +1137,7 @@ export const EditorView: React.FC = () => {
                 <button
                   onClick={handleSubmitEventData}
                   disabled={applyingData || (generationFinished && missingFields.length > 0)}
-                  className="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-pink-500 to-rose-500 text-white font-semibold hover:from-pink-600 hover:to-rose-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2"
+                  className="mt-4 w-full py-3 rounded-xl bg-pink-600 text-white font-semibold hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2"
                 >
                   {applyingData && <Loader2 className="w-4 h-4 animate-spin" />}
                   {!applyingData && generationFinished && missingFields.length === 0 && <Send className="w-4 h-4" />}
@@ -1198,6 +1203,7 @@ export const EditorView: React.FC = () => {
           fuentesDelDiseno={fuentesDelDiseno}
           onFontChange={handleFuentes}
           colorVars={colorVars}
+          coloresDelDiseno={coloresDeDiseno}
           onUpdateColorVars={handleUpdateColorVars}
           onOpenEventData={() => setShowEventDataModal(true)}
         />
@@ -1208,7 +1214,7 @@ export const EditorView: React.FC = () => {
           <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl my-8 p-6">
             <div className="flex items-start justify-between mb-1">
               <div className="flex items-center gap-2">
-                <ClipboardList className="w-5 h-5 text-pink-500" />
+                <ClipboardList className="w-5 h-5 text-pink-600" />
                 <h3 className="text-lg font-bold text-gray-800">Completar datos del evento</h3>
               </div>
               <button onClick={() => setShowEventDataModal(false)} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
@@ -1237,7 +1243,7 @@ export const EditorView: React.FC = () => {
             <button
               onClick={handleApplyModalData}
               disabled={applyingModalData}
-              className="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-pink-500 to-rose-500 text-white font-semibold hover:from-pink-600 hover:to-rose-600 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
+              className="mt-4 w-full py-3 rounded-xl bg-pink-600 text-white font-semibold hover:bg-pink-700 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
             >
               {applyingModalData && <Loader2 className="w-4 h-4 animate-spin" />}
               {applyingModalData ? 'Colocando datos...' : 'Aplicar datos a la invitación'}
@@ -1335,7 +1341,7 @@ export const EditorView: React.FC = () => {
             <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
               <button
                 onClick={() => setShowUnsavedModal(false)}
-                className="px-4 py-2 bg-pink-500 hover:bg-pink-600 text-white rounded-xl font-medium transition-colors text-sm shadow-sm"
+                className="px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white rounded-xl font-medium transition-colors text-sm shadow-sm"
               >
                 Quedarse
               </button>

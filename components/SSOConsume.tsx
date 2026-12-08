@@ -47,7 +47,7 @@ export const SSOConsume: React.FC = () => {
         {status === 'loading' && (
           <>
             <div className="w-16 h-16 bg-pink-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-              <Loader2 className="w-8 h-8 text-pink-500 animate-spin" />
+              <Loader2 className="w-8 h-8 text-pink-600 animate-spin" />
             </div>
             <h2 className="text-xl font-semibold text-gray-800 mb-2">Procesando autenticación...</h2>
             <p className="text-gray-500">Verificando código SSO</p>
@@ -74,7 +74,7 @@ export const SSOConsume: React.FC = () => {
             {/* Nadie inicia sesión desde el generador: se le manda al sitio de Laravel. */}
             <a
               href={SITIO_LARAVEL + '/'}
-              className="inline-block px-6 py-2 bg-gradient-to-r from-pink-500 to-rose-500 text-white rounded-xl font-medium"
+              className="inline-block px-6 py-2 bg-pink-600 text-white rounded-xl font-medium"
             >
               Volver a invitacionesmodernas.com
             </a>
