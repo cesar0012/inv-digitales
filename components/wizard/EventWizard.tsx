@@ -75,7 +75,7 @@ const limiteDeFotos = (tipo: string, data: Record<string, unknown>): number => {
 // reemplazables" aunque la invitación estuviera llena de fotos.
 const SRC_REEMPLAZABLE = /^(?:\/img\/|data:image\/|https?:\/\/loremflickr\.com\/)/i;
 
-const detectarSlots = (html: string): FotoSlot[] => {
+const detectarSlots = (html: string, lang: string): FotoSlot[] => {
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const slots: FotoSlot[] = [];
@@ -84,7 +84,7 @@ const detectarSlots = (html: string): FotoSlot[] => {
     for (const sec of secciones) {
       const gid = sec.getAttribute('data-gemini-id') || '';
       const tipo = gid.split('-')[0];
-      const etiqueta = ETIQUETAS_MODULO[tipo] || tipo;
+      const etiqueta = (lang === 'en' ? MODULE_NAMES_EN : ETIQUETAS_MODULO)[tipo] || tipo;
       // <img> con src reemplazable (stock /img/…, base64 o loremflickr)
       sec.querySelectorAll('img').forEach((img) => {
         const src = img.getAttribute('src') || '';
@@ -93,7 +93,7 @@ const detectarSlots = (html: string): FotoSlot[] => {
       // background-image en style inline (loremflickr o data:)
       sec.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
         const style = el.getAttribute('style') || '';
-        if (/loremflickr|url\(['"]?data:image/i.test(style)) slots.push({ idx: idx++, tipo, etiqueta: etiqueta + ' (fondo)', url: '' });
+        if (/loremflickr|url\(['"]?data:image/i.test(style)) slots.push({ idx: idx++, tipo, etiqueta: `${etiqueta}${lang === 'en' ? ' (background)' : ' (fondo)'}`, url: '' });
       });
     }
     // también en <style> (background-image en CSS)
@@ -101,7 +101,7 @@ const detectarSlots = (html: string): FotoSlot[] => {
     styleTags.forEach((st) => {
       const css = st.textContent || '';
       const matches = css.match(/loremflickr\.com[^'"')]+|url\(['"]?data:image\/[^'"')]+/g) || [];
-      matches.forEach(() => slots.push({ idx: idx++, tipo: 'css', etiqueta: 'Fondo de sección', url: '' }));
+      matches.forEach(() => slots.push({ idx: idx++, tipo: 'css', etiqueta: lang === 'en' ? 'Section background' : 'Fondo de sección', url: '' }));
     });
     return slots;
   } catch {
@@ -220,12 +220,20 @@ const MODULE_NAMES_EN: Record<string, string> = {
   ubicacion: 'Location', itinerario: 'Program', vestimenta: 'Dress code', regalos: 'Gifts', galeria: 'Gallery', confirmacion: 'RSVP'
 };
 
+/** Motivos por los que el servidor omite una sección, en inglés. */
+const MOTIVO_EN: Record<string, string> = {
+  'Tu plan no incluye confirmación de asistencia (RSVP).': 'Your plan does not include RSVP.',
+  'Sin datos para esta sección.': 'No details for this section.',
+  'No se pidió.': 'Not requested.',
+  'El diseño no tiene esta sección.': 'The design has no such section.',
+  'El diseño no tiene espacio para estos datos.': 'The design has no room for these details.'
+};
 const Steps: React.FC<{ step: Step }> = ({ step }) => {
   const { t } = useLanguage();
   const items: [Step, string][] = [['event', t('wiz.step1')], ['brief', t('wiz.step2')], ['details', t('wiz.step3')]];
   const idx = items.findIndex(([s]) => s === step);
   return (
-    <ol className="flex items-center gap-2 text-sm" aria-label="Pasos">
+    <ol className="flex items-center gap-2 text-sm" aria-label={t('wiz.steps')}>
       {items.map(([s, label], i) => (
         <li key={s} className="flex items-center gap-2">
           <span className={`w-7 h-7 rounded-full flex items-center justify-center font-semibold ${i < idx ? 'bg-pink-600 text-white' : i === idx ? 'bg-pink-100 text-pink-700 ring-2 ring-pink-400' : 'bg-gray-100 text-gray-400'}`} aria-current={i === idx ? 'step' : undefined}>
@@ -288,6 +296,8 @@ export const sugerenciasDeEstilo = (eventId: string, lang: 'es' | 'en'): string[
 export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvailable, onCreated, onUseClassic }) => {
   const { lang, t } = useLanguage();
   const navigate = useNavigate();
+  /** Un texto en el idioma elegido. */
+  const tx = (es: string, en: string) => (lang === 'en' ? en : es);
   const key = storageKey(purchaseId);
   const saved = useMemo(() => load(key), [key]);
 
@@ -431,7 +441,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   const startGeneration = () => {
     if (!brief.trim() || !eventType || !pack) return;
     if (generationAvailable !== null && generationAvailable < 1) {
-      setError('No tienes créditos de generación disponibles en este plan.');
+      setError(tx('No tienes créditos de generación disponibles en este plan.', 'This plan has no design credits left.'));
       return;
     }
     setGenerating(true);
@@ -458,12 +468,12 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     genPromiseRef.current = (async () => {
       try {
         const html = await generateWebProject(prompt, imageSource, [], editorConfig, undefined, purchaseId || undefined);
-        if (!html || html.length < 200) throw new Error('La generación devolvió una invitación vacía.');
+        if (!html || html.length < 200) throw new Error(tx('La generación devolvió una invitación vacía.', 'The design came back empty.'));
         genResultRef.current = html;
         setBaseHtml(html); // dispara el preview automáticamente
         return html;
       } catch (e) {
-        const msg = (e as Error).message || 'No se pudo generar el diseño base.';
+        const msg = (e as Error).message || tx('No se pudo generar el diseño base.', 'The base design could not be generated.');
         setGenError(msg);
         return null;
       } finally {
@@ -475,7 +485,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   /** Detecta los slots cuando la base llega. */
   useEffect(() => {
     if (!baseHtml) { setTodosLosSlots([]); setFotos([]); return; }
-    const detectados = detectarSlots(baseHtml);
+    const detectados = detectarSlots(baseHtml, lang);
     setTodosLosSlots(detectados);
     setFotos(new Array(detectados.length).fill(null));
   }, [baseHtml]);
@@ -519,7 +529,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
         if (html && fotos.some(Boolean)) html = reemplazarSlots(html, fotos);
       }
       if (!html) {
-        throw new Error(genError || 'El diseño no pudo generarse. Vuelve a "Tu estilo" e intenta de nuevo.');
+        throw new Error(genError || tx('El diseño no pudo generarse. Vuelve a "Tu estilo" e intenta de nuevo.', 'The design could not be generated. Go back to "Your style" and try again.'));
       }
       const r = await fillProvidedInvitation({ html, eventType, data, preferences, purchaseId, language: lang }, token);
       save(key, null);
@@ -533,7 +543,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       });
     } catch (e) {
       const err = e as Error & { missing?: { key: string; label: string }[] };
-      setError(err.missing?.length ? `Faltan datos: ${err.missing.map((m) => m.label).join(', ')}` : err.message);
+      setError(err.missing?.length ? `${tx('Faltan datos: ', 'Missing details: ')}${err.missing.map((m) => m.label).join(', ')}` : err.message);
     } finally {
       setFinishing(false);
     }
@@ -541,13 +551,13 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
 
   const colorPicker = (
     <section className="bg-white/80 rounded-3xl border border-pink-200 shadow-sm p-5 flex flex-col gap-3" aria-labelledby="t-colors">
-      <h3 id="t-colors" className="text-lg font-bold text-gray-800 flex items-center gap-2"><Palette className="w-5 h-5 text-pink-600" /> Colores</h3>
-      <label className="flex items-center gap-2 text-sm"><input type="radio" name="colors" checked={!colors.custom} onChange={() => setColors({ ...colors, custom: false })} className="accent-pink-500" /> Que el diseño los elija</label>
-      <label className="flex items-center gap-2 text-sm"><input type="radio" name="colors" checked={colors.custom} onChange={() => setColors({ ...colors, custom: true })} className="accent-pink-500" /> Personalizar</label>
+      <h3 id="t-colors" className="text-lg font-bold text-gray-800 flex items-center gap-2"><Palette className="w-5 h-5 text-pink-600" /> {tx('Colores', 'Colors')}</h3>
+      <label className="flex items-center gap-2 text-sm"><input type="radio" name="colors" checked={!colors.custom} onChange={() => setColors({ ...colors, custom: false })} className="accent-pink-500" /> {tx('Que el diseño los elija', 'Let the design choose')}</label>
+      <label className="flex items-center gap-2 text-sm"><input type="radio" name="colors" checked={colors.custom} onChange={() => setColors({ ...colors, custom: true })} className="accent-pink-500" /> {tx('Personalizar', 'Customize')}</label>
       {colors.custom && (
         <div className="flex gap-4">
-          <label className="flex items-center gap-2 text-sm">Principal <input type="color" value={colors.primary} onChange={(e) => setColors({ ...colors, primary: e.target.value })} /></label>
-          <label className="flex items-center gap-2 text-sm">Acento <input type="color" value={colors.secondary} onChange={(e) => setColors({ ...colors, secondary: e.target.value })} /></label>
+          <label className="flex items-center gap-2 text-sm">{tx('Principal', 'Main')} <input type="color" value={colors.primary} onChange={(e) => setColors({ ...colors, primary: e.target.value })} /></label>
+          <label className="flex items-center gap-2 text-sm">{tx('Acento', 'Accent')} <input type="color" value={colors.secondary} onChange={(e) => setColors({ ...colors, secondary: e.target.value })} /></label>
         </div>
       )}
     </section>
@@ -558,7 +568,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     <div className="flex flex-col h-full bg-white rounded-3xl border border-pink-200 shadow-sm overflow-hidden">
       <div className="flex items-center justify-between px-4 py-2 border-b border-pink-100 text-sm">
         <span className="font-semibold text-gray-700">
-          {generating ? 'Diseñando…' : 'Vista previa · tu diseño'}
+          {generating ? tx('Diseñando…', 'Designing…') : tx('Vista previa · tu diseño', 'Preview · your design')}
         </span>
         {(generating || previewLoading) && <Loader2 className="w-4 h-4 animate-spin text-pink-600" aria-label="Trabajando" />}
       </div>
@@ -566,9 +576,9 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       {generating ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 min-h-[380px]">
           <div className="w-14 h-14 border-4 border-pink-200 border-t-pink-500 rounded-full animate-spin" />
-          <p className="text-pink-600 font-medium">Tu invitación se está diseñando</p>
+          <p className="text-pink-600 font-medium">{tx('Tu invitación se está diseñando', 'Your invitation is being designed')}</p>
           <p className="text-xs text-gray-500 max-w-[220px] text-center leading-relaxed">
-            Ve llenando tus datos — en cuanto el diseño esté listo aparecerá aquí con todo lo que ya escribiste.
+            {tx('Ve llenando tus datos — en cuanto el diseño esté listo aparecerá aquí con todo lo que ya escribiste.', 'Fill in your details — as soon as the design is ready it will appear here with everything you have written.')}
           </p>
           <div className="mt-2 w-32 h-1.5 bg-pink-100 rounded-full overflow-hidden">
             <div className="h-full bg-gradient-to-r from-pink-400 to-pink-600 rounded-full animate-pulse" style={{ width: '60%' }} />
@@ -579,20 +589,20 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
           <AlertCircle className="w-10 h-10 text-red-400" />
           <p className="text-red-600 text-sm font-medium text-center">{genError}</p>
           <button type="button" onClick={() => { setStep('brief'); setGenError(null); }} className="px-4 py-2 bg-pink-50 border border-pink-200 rounded-xl text-sm text-pink-600 hover:bg-pink-100">
-            Volver a intentarlo
+            {tx('Volver a intentarlo', 'Try again')}
           </button>
         </div>
       ) : preview ? (
-        <iframe title="Vista previa de la invitación" srcDoc={preview.html} sandbox="allow-scripts" className="flex-1 w-full min-h-[480px] bg-white" />
+        <iframe title={tx('Vista previa de la invitación', 'Invitation preview')} srcDoc={preview.html} sandbox="allow-scripts" className="flex-1 w-full min-h-[480px] bg-white" />
       ) : (
-        <div className="flex-1 flex items-center justify-center text-gray-400 text-sm p-6">Preparando la vista previa…</div>
+        <div className="flex-1 flex items-center justify-center text-gray-400 text-sm p-6">{tx('Preparando la vista previa…', 'Preparing the preview…')}</div>
       )}
 
       {!generating && !genError && preview && (
         <div className="px-4 py-3 border-t border-pink-100 text-xs text-gray-600 space-y-1 max-h-40 overflow-y-auto">
-          {(preview.missing || []).length > 0 && <p className="text-red-600"><b>Falta:</b> {(preview.missing || []).map((m) => m.label).join(' · ')}</p>}
+          {(preview.missing || []).length > 0 && <p className="text-red-600"><b>{tx('Falta:', 'Missing:')}</b> {(preview.missing || []).map((m) => m.label).join(' · ')}</p>}
           {(preview.report?.skipped || []).length > 0 && (
-            <p><b>No aparecerán:</b> {(preview.report?.skipped || []).map((s) => `${MODULE_NAMES[s.type] || s.type} (${(s.reason || '').replace(/\.$/, '').toLowerCase()})`).join(' · ')}</p>
+            <p><b>{tx('No aparecerán:', 'Will not appear:')}</b> {(preview.report?.skipped || []).map((s) => `${(lang === 'en' ? MODULE_NAMES_EN : MODULE_NAMES)[s.type] || s.type} (${lang === 'en' ? (MOTIVO_EN[s.reason] || s.reason) : (s.reason || '').replace(/\.$/, '').toLowerCase()})`).join(' · ')}</p>
           )}
           {(preview.report?.warnings || []).length > 0 && <p className="text-amber-700"><b>Revisa:</b> {(preview.report?.warnings || []).map((w) => `${MODULE_NAMES[w.type] || w.type}: ${w.kind}`).join(' · ')}</p>}
         </div>
@@ -608,7 +618,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <button type="button" onClick={() => navigate('/')} className="flex items-center gap-2 px-3 py-2 bg-white border border-pink-200 rounded-xl text-sm text-gray-600 hover:text-pink-700 shrink-0"><Home className="w-4 h-4" /><span className="hidden sm:inline">Dashboard</span></button>
           <Steps step={step} />
-          <button type="button" onClick={startOver} aria-label="Empezar de nuevo" title="Empezar de nuevo" className="flex items-center gap-2 text-sm text-gray-500 hover:text-pink-700 shrink-0"><RotateCcw className="w-4 h-4" /><span className="hidden sm:inline">Empezar de nuevo</span></button>
+          <button type="button" onClick={startOver} aria-label={tx('Empezar de nuevo', 'Start over')} title={tx('Empezar de nuevo', 'Start over')} className="flex items-center gap-2 text-sm text-gray-500 hover:text-pink-700 shrink-0"><RotateCcw className="w-4 h-4" /><span className="hidden sm:inline">{tx('Empezar de nuevo', 'Start over')}</span></button>
         </div>
       </header>
 
@@ -700,21 +710,21 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                             <div key={slot.idx} className={`flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${foto ? 'border-emerald-200 bg-emerald-50/40' : 'border-dashed border-pink-200 bg-pink-50/20'}`}>
                               <div className="w-12 h-12 rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center shrink-0 border border-gray-200">
                                 {cargando ? <Loader2 className="w-5 h-5 animate-spin text-pink-600" /> :
-                                 foto ? <img src={foto} alt={`Foto ${slot.etiqueta}`} className="w-full h-full object-cover" /> :
+                                 foto ? <img src={foto} alt={`${tx('Foto ', 'Photo ')}${slot.etiqueta}`} className="w-full h-full object-cover" /> :
                                  <ImagePlus className="w-4 h-4 text-gray-300" />}
                               </div>
                               <div className="flex-1 min-w-0">
                                 <p className="text-xs font-semibold text-gray-700 truncate">{slot.etiqueta}</p>
-                                <p className="text-[10px] text-gray-400">{foto ? 'Foto lista — se ve en el preview' : 'Espacio de muestra (se reemplaza)'}</p>
+                                <p className="text-[10px] text-gray-400">{foto ? tx('Foto lista — se ve en el preview', 'Photo ready — shown in the preview') : tx('Espacio de muestra (se reemplaza)', 'Sample slot (will be replaced)')}</p>
                               </div>
                               {foto ? (
-                                <button type="button" onClick={() => quitarFoto(slot.idx)} className="p-2 rounded-lg text-red-400 hover:bg-red-50 transition-colors" aria-label={`Quitar foto de ${slot.etiqueta}`} title="Quitar foto">
+                                <button type="button" onClick={() => quitarFoto(slot.idx)} className="p-2 rounded-lg text-red-400 hover:bg-red-50 transition-colors" aria-label={`${tx('Quitar foto de ', 'Remove photo from ')}${slot.etiqueta}`} title={tx('Quitar foto', 'Remove photo')}>
                                   <Trash2 className="w-4 h-4" />
                                 </button>
                               ) : (
                                 <button type="button" onClick={() => { fotosTargetSlot.current = slot.idx; fotosInputRef.current?.click(); }}
                                   disabled={cargando} className="px-3 py-1.5 rounded-lg bg-pink-50 border border-pink-200 text-pink-600 text-xs font-medium hover:bg-pink-100 transition-colors disabled:opacity-40">
-                                  {cargando ? '...' : 'Subir'}
+                                  {cargando ? '...' : tx('Subir', 'Upload')}
                                 </button>
                               )}
                             </div>
@@ -736,7 +746,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                           e.target.value = '';
                         }} />
                       {fotos.filter(Boolean).length > 0 && (
-                        <p className="text-[11px] text-emerald-600 font-medium">{fotos.filter(Boolean).length} de {slots.length} fotos asignadas — mira el preview.</p>
+                        <p className="text-[11px] text-emerald-600 font-medium">{fotos.filter(Boolean).length} {lang === 'en' ? 'of' : 'de'} {slots.length} {lang === 'en' ? 'photos assigned — check the preview.' : 'fotos asignadas — mira el preview.'}</p>
                       )}
                     </>
                   )}
@@ -746,7 +756,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
             </div>
 
             <div className="sticky bottom-0 mt-6 py-4 bg-pink-50/95 flex flex-col sm:flex-row items-center justify-end gap-3">
-              <button type="button" onClick={() => setShowPreviewMobile(true)} className="lg:hidden w-full sm:w-auto px-5 py-3 border border-pink-300 rounded-xl text-pink-600 font-semibold flex items-center justify-center gap-2"><Eye className="w-4 h-4" /> {generating ? 'Ver progreso' : 'Ver vista previa'}</button>
+              <button type="button" onClick={() => setShowPreviewMobile(true)} className="lg:hidden w-full sm:w-auto px-5 py-3 border border-pink-300 rounded-xl text-pink-600 font-semibold flex items-center justify-center gap-2"><Eye className="w-4 h-4" /> {generating ? tx('Ver progreso', 'View progress') : tx('Ver vista previa', 'View preview')}</button>
               <button
                 type="button"
                 onClick={finish}
@@ -762,8 +772,8 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       </main>
 
       {showPreviewMobile && (
-        <div className="fixed inset-0 z-50 bg-black/40 p-3 flex flex-col lg:hidden" role="dialog" aria-modal="true" aria-label="Vista previa">
-          <button type="button" autoFocus onClick={() => setShowPreviewMobile(false)} className="self-end mb-2 bg-white rounded-full p-2" aria-label="Cerrar vista previa"><X className="w-5 h-5" /></button>
+        <div className="fixed inset-0 z-50 bg-black/40 p-3 flex flex-col lg:hidden" role="dialog" aria-modal="true" aria-label={tx('Vista previa', 'Preview')}>
+          <button type="button" autoFocus onClick={() => setShowPreviewMobile(false)} className="self-end mb-2 bg-white rounded-full p-2" aria-label={tx('Cerrar vista previa', 'Close preview')}><X className="w-5 h-5" /></button>
           <div className="flex-1 min-h-0">{previewPanel}</div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Copy, Check, MessageCircle, Facebook, Twitter } from 'lucide-react';
 import { enlacesParaCompartir } from '../services/compartir';
+import { useLanguage } from '../i18n';
 
 interface ShareModalProps {
   publicUrl: string;
@@ -14,6 +15,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   onClose
 }) => {
   const [copied, setCopied] = useState(false);
+  const { t } = useLanguage();
 
   const handleCopyUrl = async () => {
     try {
@@ -51,7 +53,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               <MessageCircle className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h2 className="font-display text-xl font-semibold text-gray-800">Compartir Invitación</h2>
+              <h2 className="font-display text-xl font-semibold text-gray-800">{t('share.title')}</h2>
               <p className="text-sm text-gray-500">{eventType}</p>
             </div>
           </div>
@@ -65,7 +67,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
         <div className="p-6">
           <div className="mb-6">
-            <label className="text-sm font-medium text-gray-600 mb-2 block">URL pública</label>
+            <label className="text-sm font-medium text-gray-600 mb-2 block">{t('share.url')}</label>
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -84,12 +86,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 {copied ? (
                   <>
                     <Check className="w-4 h-4" />
-                    <span className="text-sm">Copiado</span>
+                    <span className="text-sm">{t('share.copied')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-4 h-4" />
-                    <span className="text-sm">Copiar</span>
+                    <span className="text-sm">{t('share.copy')}</span>
                   </>
                 )}
               </button>
@@ -97,7 +99,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
 
           <div>
-            <label className="text-sm font-medium text-gray-600 mb-3 block">Compartir en redes sociales</label>
+            <label className="text-sm font-medium text-gray-600 mb-3 block">{t('share.social')}</label>
             <div className="grid grid-cols-3 gap-3">
               <button
                 onClick={handleShareWhatsApp}
@@ -136,7 +138,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
         <div className="px-6 py-4 bg-gray-50 border-t border-gray-100">
           <p className="text-xs text-gray-400 text-center">
-            Cualquier persona con el enlace podrá ver tu invitación
+            {t('share.note')}
           </p>
         </div>
       </div>

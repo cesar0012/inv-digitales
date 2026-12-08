@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Copy, Check, ExternalLink, Pencil, LayoutDashboard, Share2 } from 'lucide-react';
 import { archivoPublico } from '../services/publicUrl';
 import { enlacesParaCompartir } from '../services/compartir';
+import { useLanguage } from '../i18n';
 
 interface Props {
   publicUrl: string;
@@ -17,11 +18,12 @@ interface Props {
  * el panel (y había que encontrarlos).
  */
 export const InvitationReady: React.FC<Props> = ({ publicUrl, eventType, onSeguirEditando, onMisInvitaciones }) => {
+  const { t } = useLanguage();
   const [copiado, setCopiado] = useState(false);
   const enlaces = enlacesParaCompartir(publicUrl, eventType);
 
-  // Sin la barra espaciadora no se cierra: el botón principal es "Seguir
-  // editando" y un toque accidental no debería quitársela a quien está leyendo.
+  // El botón principal es "Seguir editando": un toque accidental no debería
+  // quitársela a quien está leyendo.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onSeguirEditando(); };
     window.addEventListener('keydown', onKey);
@@ -45,19 +47,19 @@ export const InvitationReady: React.FC<Props> = ({ publicUrl, eventType, onSegui
           <button
             type="button"
             onClick={onSeguirEditando}
-            aria-label="Cerrar"
+            aria-label={t('ready.close')}
             className="absolute top-4 right-4 p-2 hover:bg-pink-100 rounded-xl transition-colors"
           >
             <span aria-hidden="true" className="block w-5 h-5 text-gray-500 text-xl leading-none">&times;</span>
           </button>
           <img src={archivoPublico('icon-192.png')} alt="" width="56" height="56" className="w-14 h-14 rounded-2xl mx-auto mb-3 shadow-lg shadow-pink-500/15" />
-          <h2 id="invitacion-lista-titulo" className="font-display text-2xl sm:text-3xl font-semibold text-gray-800">¡Tu invitación está lista!</h2>
-          <p className="text-sm text-gray-500 mt-1">Ya está guardada. Compártela con tus invitados.</p>
+          <h2 id="invitacion-lista-titulo" className="font-display text-2xl sm:text-3xl font-semibold text-gray-800">{t('ready.title')}</h2>
+          <p className="text-sm text-gray-500 mt-1">{t('ready.subtitle')}</p>
         </div>
 
         <div className="px-6 py-5 space-y-5">
           <div>
-            <label className="text-sm font-medium text-gray-600 mb-2 block" htmlFor="invitacion-lista-enlace">Enlace para compartir</label>
+            <label className="text-sm font-medium text-gray-600 mb-2 block" htmlFor="invitacion-lista-enlace">{t('ready.link')}</label>
             <div className="flex items-center gap-2">
               <input
                 id="invitacion-lista-enlace"
@@ -73,13 +75,13 @@ export const InvitationReady: React.FC<Props> = ({ publicUrl, eventType, onSegui
                 className={`flex items-center gap-2 px-4 py-3 rounded-xl font-medium transition-colors shrink-0 ${copiado ? 'bg-green-600 text-white' : 'bg-pink-600 text-white hover:bg-pink-700'}`}
               >
                 {copiado ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span className="text-sm">{copiado ? 'Copiado' : 'Copiar'}</span>
+                <span className="text-sm">{copiado ? t('share.copied') : t('share.copy')}</span>
               </button>
             </div>
           </div>
 
           <div>
-            <p className="text-sm font-medium text-gray-600 mb-3">Compartir en</p>
+            <p className="text-sm font-medium text-gray-600 mb-3">{t('ready.shareIn')}</p>
             <div className="grid grid-cols-3 gap-3">
               <a
                 href={enlaces.whatsapp}
@@ -111,7 +113,7 @@ export const InvitationReady: React.FC<Props> = ({ publicUrl, eventType, onSegui
             </div>
           </div>
 
-          <p className="text-xs text-gray-500 text-center">Cualquier persona con el enlace podrá ver tu invitación.</p>
+          <p className="text-xs text-gray-500 text-center">{t('ready.note')}</p>
         </div>
 
         <div className="px-6 py-4 bg-pink-50 border-t border-pink-100 flex flex-col-reverse sm:flex-row sm:items-center gap-3">
@@ -121,7 +123,7 @@ export const InvitationReady: React.FC<Props> = ({ publicUrl, eventType, onSegui
             className="sm:mr-auto inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium text-gray-600 hover:text-pink-700 rounded-xl transition-colors"
           >
             <LayoutDashboard className="w-4 h-4" />
-            Mis invitaciones
+            {t('ready.mine')}
           </button>
           <a
             href={publicUrl}
@@ -130,7 +132,7 @@ export const InvitationReady: React.FC<Props> = ({ publicUrl, eventType, onSegui
             className="inline-flex items-center justify-center gap-2 px-4 py-3 bg-white border border-pink-200 text-pink-700 hover:bg-pink-50 rounded-xl text-sm font-medium transition-colors"
           >
             <ExternalLink className="w-4 h-4" />
-            Ver invitación
+            {t('ready.view')}
           </a>
           <button
             type="button"
@@ -139,7 +141,7 @@ export const InvitationReady: React.FC<Props> = ({ publicUrl, eventType, onSegui
             className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm"
           >
             <Pencil className="w-4 h-4" />
-            Seguir editando
+            {t('ready.edit')}
           </button>
         </div>
       </div>

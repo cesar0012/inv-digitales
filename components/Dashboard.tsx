@@ -10,18 +10,18 @@ import { useAuth } from '../contexts/AuthContext';
 import { InvitationPreviewModal } from './InvitationPreviewModal';
 import { ShareModal } from './ShareModal';
 import { UserWithInvitations, InvitationFile } from '../types';
-import { useLanguage, Lang } from '../i18n';
+import { useLanguage, Lang, eventLabel } from '../i18n';
 import { LOGOUT_URL, NO_SESSION_URL, salirDelGenerador } from '../services/noSessionRedirect';
 import { archivoPublico, enlacePublicoDe } from '../services/publicUrl';
 
 // Etiquetas de plan (la marca visual la lleva el rosa/rose del sitio;
 // el chip mantiene un tono suave por plan solo como identificador).
-const PLAN_STYLE: Record<string, { label: string; tag: string; chip: string }> = {
-  premium: { label: 'Premium', tag: 'from-amber-400 to-pink-400', chip: 'bg-amber-50 text-amber-700 border-amber-200' },
-  catalogo: { label: 'Catálogo', tag: 'from-pink-400 to-rose-400', chip: 'bg-pink-50 text-pink-700 border-pink-200' },
-  creativa: { label: 'Creativa', tag: 'from-pink-500 to-rose-500', chip: 'bg-rose-50 text-rose-700 border-rose-200' },
-  standard: { label: 'Estándar', tag: 'from-fuchsia-400 to-pink-400', chip: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200' },
-  basic: { label: 'Básico', tag: 'from-rose-300 to-pink-300', chip: 'bg-rose-50 text-gray-600 border-rose-200' }
+const PLAN_STYLE: Record<string, { label: string; labelEn: string; tag: string; chip: string }> = {
+  premium: { label: 'Premium', labelEn: 'Premium', tag: 'from-amber-400 to-pink-400', chip: 'bg-amber-50 text-amber-700 border-amber-200' },
+  catalogo: { label: 'Catálogo', labelEn: 'Catalog', tag: 'from-pink-400 to-rose-400', chip: 'bg-pink-50 text-pink-700 border-pink-200' },
+  creativa: { label: 'Creativa', labelEn: 'Creative', tag: 'from-pink-500 to-rose-500', chip: 'bg-rose-50 text-rose-700 border-rose-200' },
+  standard: { label: 'Estándar', labelEn: 'Standard', tag: 'from-fuchsia-400 to-pink-400', chip: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200' },
+  basic: { label: 'Básico', labelEn: 'Basic', tag: 'from-rose-300 to-pink-300', chip: 'bg-rose-50 text-gray-600 border-rose-200' }
 };
 const planStyle = (slug: string) => PLAN_STYLE[slug] || PLAN_STYLE.basic;
 
@@ -92,7 +92,7 @@ export const Dashboard: React.FC = () => {
   };
   // Nadie inicia sesión desde el generador: al salir se vuelve al sitio de Laravel.
   const handleLogout = async () => { await logout(); salirDelGenerador(LOGOUT_URL); };
-  const formatDate = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
+  const formatDate = (iso: string) => new Date(iso).toLocaleDateString(lang === 'en' ? 'en-US' : 'es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
 
   if (loading) {
     return (
@@ -126,7 +126,7 @@ export const Dashboard: React.FC = () => {
           <h2 className="text-lg font-semibold text-gray-800 mb-1">{t('dash.noPlans')}</h2>
           <p className="text-gray-500 text-sm mb-5">{t('dash.noPlansHint')}</p>
           {/* Se está llevando a los planes de Laravel; el enlace es por si el navegador lo bloquea. */}
-          <a href={NO_SESSION_URL} className="inline-block px-5 py-2 bg-pink-600 text-white rounded-xl text-sm font-medium hover:bg-pink-700">Ver planes</a>
+          <a href={NO_SESSION_URL} className="inline-block px-5 py-2 bg-pink-600 text-white rounded-xl text-sm font-medium hover:bg-pink-700">{t('dash.plans')}</a>
         </div>
       </div>
     );
@@ -201,7 +201,7 @@ export const Dashboard: React.FC = () => {
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <span className={`w-8 h-1.5 rounded-full bg-gradient-to-r ${st.tag}`} />
-                      <span className="font-bold text-sm text-gray-800">{st.label}</span>
+                      <span className="font-bold text-sm text-gray-800">{lang === 'en' ? st.labelEn : st.label}</span>
                     </div>
                     {active && <span className="text-[10px] font-semibold text-white bg-pink-600 px-2.5 py-0.5 rounded-full shadow-sm">{t('dash.active')}</span>}
                   </div>
@@ -248,13 +248,13 @@ export const Dashboard: React.FC = () => {
                     <div className="aspect-[16/10] bg-pink-50/60 relative overflow-hidden cursor-pointer group" onClick={() => setPreviewInvitation(invFile)}>
                       <iframe src={invFile.previewUrl} className="w-[200%] h-[200%] origin-top-left scale-[0.5] pointer-events-none" title={`Preview ${inv.filename}`} />
                       <div className="absolute inset-0 bg-gradient-to-t from-pink-900/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-center pb-3">
-                        <span className="flex items-center gap-1.5 text-white text-xs font-medium"><Eye className="w-3.5 h-3.5" /> Ver invitación</span>
+                        <span className="flex items-center gap-1.5 text-white text-xs font-medium"><Eye className="w-3.5 h-3.5" /> {t('dash.viewInvitation')}</span>
                       </div>
                     </div>
                     <div className="p-4">
                       <div className="flex items-center justify-between mb-3">
-                        <p className="text-sm font-medium text-gray-700">{inv.event_type}</p>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${planStyle(selectedPlan.plan_slug).chip}`}>{planStyle(selectedPlan.plan_slug).label}</span>
+                        <p className="text-sm font-medium text-gray-700">{eventLabel(inv.event_type, lang)}</p>
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${planStyle(selectedPlan.plan_slug).chip}`}>{lang === 'en' ? planStyle(selectedPlan.plan_slug).labelEn : planStyle(selectedPlan.plan_slug).label}</span>
                       </div>
                       <div className="flex gap-2">
                         <button onClick={() => setPreviewInvitation(invFile)} className="flex-1 py-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"><Eye className="w-3.5 h-3.5" /> {t('dash.view')}</button>
@@ -297,7 +297,7 @@ export const Dashboard: React.FC = () => {
                         </div>
                         <div className="p-3">
                           <div className="flex items-center justify-between mb-2">
-                            <p className="text-xs font-medium text-gray-700 truncate">{inv.event_type}</p>
+                            <p className="text-xs font-medium text-gray-700 truncate">{eventLabel(inv.event_type, lang)}</p>
                             <span className="text-[10px] text-gray-400 whitespace-nowrap">{inv.created_at ? formatDate(inv.created_at) : ''}</span>
                           </div>
                           {isConfirming ? (

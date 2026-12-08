@@ -65,7 +65,32 @@ const ES: Dict = {
   'dash.language': 'Idioma',
   'dash.featuredStar': 'Destacar',
   'dash.isPublicStar': 'Invitación pública actual',
+  'dash.viewInvitation': 'Ver invitación',
+  'dash.plans': 'Ver planes',
+  'plan.premium': 'Premium',
+  'plan.catalogo': 'Catálogo',
+  'plan.creativa': 'Creativa',
+  'plan.standard': 'Estándar',
+  'plan.basic': 'Básico',
 
+  'share.title': 'Compartir Invitación',
+  'share.url': 'URL pública',
+  'share.copy': 'Copiar',
+  'share.copied': 'Copiado',
+  'share.social': 'Compartir en redes sociales',
+  'share.note': 'Cualquier persona con el enlace podrá ver tu invitación',
+
+  'ready.title': '¡Tu invitación está lista!',
+  'ready.subtitle': 'Ya está guardada. Compártela con tus invitados.',
+  'ready.link': 'Enlace para compartir',
+  'ready.shareIn': 'Compartir en',
+  'ready.note': 'Cualquier persona con el enlace podrá ver tu invitación.',
+  'ready.edit': 'Seguir editando',
+  'ready.view': 'Ver invitación',
+  'ready.mine': 'Mis invitaciones',
+  'ready.close': 'Cerrar',
+
+  'wiz.steps': 'Pasos',
   'wiz.step1': 'Evento',
   'wiz.step2': 'Tu estilo',
   'wiz.step3': 'Datos y vista previa',
@@ -102,64 +127,105 @@ const ES: Dict = {
   'event.cumpleanos': 'Birthday'
 };
 
-const EN: Dict = { ...ES }; // EN ES la fuente; el diccionario ES sobrescribe
-const DICTS: Record<Lang, Dict> = { es: ES, en: EN };
-
-// Traducciones ES para las claves que EN define en inglés
-const ES_TRANSLATIONS: Dict = {
-  'dash.title': 'Mis Invitaciones',
-  'dash.welcome': 'Hola',
-  'dash.logout': 'Salir',
-  'dash.myPlans': 'Mis planes',
-  'dash.myPlan': 'Mi plan',
-  'dash.tapToSwitch': '— toca para cambiar',
-  'dash.active': 'Activo',
-  'dash.generation': 'Generación',
-  'dash.aiChanges': 'Cambios IA',
-  'dash.invitations': 'Invitaciones',
-  'dash.create': 'Crear nueva invitación',
-  'dash.noGeneration': 'Sin créditos de generación',
-  'dash.noInvites': 'Sin invitaciones disponibles',
-  'dash.featured': 'Invitación destacada',
-  'dash.public': 'Pública',
-  'dash.view': 'Ver',
-  'dash.share': 'Compartir',
-  'dash.edit': 'Editar',
-  'dash.noFeatured': 'Sin invitación destacada',
-  'dash.noFeaturedHint': 'Genera tu primera invitación y destácala aquí para compartir el enlace público.',
-  'dash.history': 'Historial',
-  'dash.loading': 'Cargando tu panel...',
-  'dash.connError': 'Error de conexión',
-  'dash.retry': 'Reintentar',
-  'dash.noPlans': 'Sin planes activos',
-  'dash.noPlansHint': 'Adquiere un plan para comenzar a crear invitaciones.',
-  'dash.deleteConfirm': '¿Eliminar?',
-  'dash.yes': 'Sí',
+// Inglés para lo que se ve al elegirlo: panel, asistente y las ventanas de
+// compartir. (El editor y el catálogo público quedan en español, por decisión
+// de producto.) Antes este diccionario era una copia del español: se elegía
+// "EN" y todo seguía igual.
+const EN: Dict = {
+  'dash.title': 'My Invitations',
+  'dash.welcome': 'Hello',
+  'dash.logout': 'Log out',
+  'dash.myPlans': 'My plans',
+  'dash.myPlan': 'My plan',
+  'dash.tapToSwitch': '— tap to switch',
+  'dash.active': 'Active',
+  'dash.generation': 'Designs',
+  'dash.aiChanges': 'AI changes',
+  'dash.invitations': 'Invitations',
+  'dash.create': 'Create a new invitation',
+  'dash.noGeneration': 'No design credits left',
+  'dash.noInvites': 'No invitations available',
+  'dash.featured': 'Featured invitation',
+  'dash.public': 'Public',
+  'dash.view': 'View',
+  'dash.viewInvitation': 'View invitation',
+  'dash.share': 'Share',
+  'dash.edit': 'Edit',
+  'dash.plans': 'See plans',
+  'dash.noFeatured': 'No featured invitation',
+  'dash.noFeaturedHint': 'Create your first invitation and feature it here to share its public link.',
+  'dash.history': 'History',
+  'dash.loading': 'Loading your dashboard...',
+  'dash.connError': 'Connection error',
+  'dash.retry': 'Retry',
+  'dash.noPlans': 'No active plans',
+  'dash.noPlansHint': 'Get a plan to start creating invitations.',
+  'dash.deleteConfirm': 'Delete?',
+  'dash.yes': 'Yes',
   'dash.no': 'No',
-  'dash.language': 'Idioma',
-  'dash.featuredStar': 'Destacar',
-  'dash.isPublicStar': 'Invitación pública actual',
-  'wiz.step1': 'Evento',
-  'wiz.step2': 'Tu estilo',
-  'wiz.step3': 'Datos y vista previa',
-  'wiz.next': 'Continuar',
-  'wiz.back': 'Atrás',
-  'wiz.createBase': 'Generar diseño base',
-  'wiz.generatingBase': 'Generando tu diseño base...',
-  'wiz.finish': 'Terminar y abrir en el editor',
-  'wiz.openEditor': 'Abrir en el editor',
-  'wiz.waitingGeneration': 'Esperando la generación...',
-  'wiz.chooseEvent': '¿Qué tipo de evento celebras?',
-  'wiz.describeParty': 'Describe tu fiesta',
-  'wiz.describeHint': 'Tema, ambiente, detalles que sueñas... ej. mariposas volando en un campo dorado al atardecer',
-  'wiz.colors': 'Colores',
-  'wiz.primaryColor': 'Color principal',
-  'wiz.secondaryColor': 'Color secundario',
-  'wiz.yourData': 'Tus datos',
-  'wiz.addAnother': 'Agregar otra…',
-  'wiz.required': 'Obligatorio'
+  'dash.language': 'Language',
+  'dash.featuredStar': 'Feature',
+  'dash.isPublicStar': 'Current public invitation',
+  'plan.premium': 'Premium',
+  'plan.catalogo': 'Catalog',
+  'plan.creativa': 'Creative',
+  'plan.standard': 'Standard',
+  'plan.basic': 'Basic',
+
+  'wiz.steps': 'Steps',
+  'wiz.step1': 'Event',
+  'wiz.step2': 'Your style',
+  'wiz.step3': 'Details & preview',
+  'wiz.next': 'Continue',
+  'wiz.back': 'Back',
+  'wiz.createBase': 'Generate base design',
+  'wiz.generatingBase': 'Generating your base design...',
+  'wiz.finish': 'Finish and open in the editor',
+  'wiz.openEditor': 'Open in the editor',
+  'wiz.waitingGeneration': 'Waiting for the design...',
+  'wiz.chooseEvent': 'What are you celebrating?',
+  'wiz.describeParty': 'Describe your party',
+  'wiz.describeHint': 'Theme, mood, details you dream of... e.g. butterflies flying in a golden field at sunset',
+  'wiz.colors': 'Colors',
+  'wiz.primaryColor': 'Main color',
+  'wiz.secondaryColor': 'Accent color',
+  'wiz.yourData': 'Your details',
+  'wiz.addAnother': 'Add another…',
+  'wiz.required': 'Required',
+
+  'share.title': 'Share Invitation',
+  'share.url': 'Public link',
+  'share.copy': 'Copy',
+  'share.copied': 'Copied',
+  'share.social': 'Share on social media',
+  'share.note': 'Anyone with the link will be able to see your invitation',
+
+  'ready.title': 'Your invitation is ready!',
+  'ready.subtitle': 'It is already saved. Share it with your guests.',
+  'ready.link': 'Link to share',
+  'ready.shareIn': 'Share on',
+  'ready.note': 'Anyone with the link will be able to see your invitation.',
+  'ready.edit': 'Keep editing',
+  'ready.view': 'View invitation',
+  'ready.mine': 'My invitations',
+  'ready.close': 'Close',
+
+  'event.boda-tradicional': 'Traditional Wedding',
+  'event.boda-americana': 'American Wedding',
+  'event.boda-gay-h': 'Gay Wedding (Grooms)',
+  'event.boda-gay-m': 'Gay Wedding (Brides)',
+  'event.xv-anos': 'Sweet Fifteen',
+  'event.bautizo': 'Baptism',
+  'event.comunion': 'First Communion',
+  'event.confirmacion': 'Confirmation',
+  'event.cumpleanos-nino': "Boy's Birthday",
+  'event.cumpleanos-nina': "Girl's Birthday",
+  'event.baby-shower': 'Baby Shower',
+  'event.otro': 'Other',
+  'event.boda': 'Wedding',
+  'event.cumpleanos': 'Birthday'
 };
-DICTS.es = { ...ES_TRANSLATIONS };
+const DICTS: Record<Lang, Dict> = { es: ES, en: EN };
 
 /** Etiqueta de evento en el idioma dado. Los ids del wizard son los del pack. */
 export const eventLabel = (idOrName: string, lang: Lang): string => {
@@ -174,13 +240,15 @@ export const eventLabel = (idOrName: string, lang: Lang): string => {
     'xv años': 'event.xv-anos', 'bautizo': 'event.bautizo',
     'primera comunión': 'event.comunion', 'confirmación': 'event.confirmacion',
     'cumpleaños niño': 'event.cumpleanos-nino', 'cumpleaños niña': 'event.cumpleanos-nina',
-    'baby shower': 'event.baby-shower', 'otro': 'event.otro', 'boda': 'event.boda', 'cumpleaños': 'event.cumpleanos'
+    'baby shower': 'event.baby-shower', 'otro': 'event.otro', 'boda': 'event.boda', 'cumpleaños': 'event.cumpleanos',
+    'xv años / quinceañera': 'event.xv-anos', 'otro evento': 'event.otro'
   };
   const clave = mapa[idOrName.toLowerCase().trim()];
   return clave ? DICTS.en[clave] : idOrName;
 };
 
-/** Descripciones EN de los tipos de evento (por id del wizard). */
+/** Descripciones EN de los tipos de evento (por id del wizard). Los ids
+ *  cambiaron con el tiempo: están los de antes y los de ahora. */
 export const EVENT_DESC_EN: Record<string, string> = {
   'boda-tradicional': 'Elegant wedding with all the tradition',
   'boda-americana': 'Modern wedding, American style',
@@ -193,7 +261,11 @@ export const EVENT_DESC_EN: Record<string, string> = {
   'cumpleanos-nino': 'Fun and colorful for his day',
   'cumpleanos-nina': 'Magical and pink for her day',
   'baby-shower': 'Sweet welcome for the little one',
-  'otro': 'Any celebration, your own style'
+  'otro': 'Any celebration, your own style',
+  quinceanera: 'A party as unique as the quinceañera: her family, godparents and court of honor.',
+  boda: 'Wedding invitation for any couple: families, godparents, wedding party, ceremony and reception.',
+  cumpleanos: 'A birthday invitation for any age.',
+  baby_shower: 'A baby shower invitation to welcome the baby.'
 };
 
 /** Títulos de sección del formulario (eventKnowledge) en inglés. */
