@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { ClipboardList, Palette, Pencil, Save, Home, Image as ImageIcon, Link as LinkIcon, Type, MousePointer2, ChevronDown, ChevronRight, AlignLeft, AlignCenter, AlignRight, AlignJustify, Map, Upload, Eye, EyeOff, Loader2, Calendar, Clock, Wand2, Trash2, RotateCcw } from 'lucide-react';
+import { ClipboardList, Palette, Pencil, Save, Home, Image as ImageIcon, Link as LinkIcon, Type, MousePointer2, ChevronDown, ChevronRight, AlignLeft, AlignCenter, AlignRight, AlignJustify, Map, Upload, Eye, EyeOff, Loader2, Calendar, Clock, Wand2, Trash2, RotateCcw, Share2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { compressImage, SUPPORTED_IMAGE_TYPES, SUPPORTED_FORMATS_LABEL } from '../services/imageCompressionService';
 import { GOOGLE_FONT_OPTIONS } from '../constants';
@@ -1124,6 +1124,8 @@ interface EditorSidebarProps {
    */
   listaEditada?: { codigo: string; elementos: EditableElement[] } | null;
   onResetColorVars?: () => void;
+  /** Compartir el enlace público (solo si la invitación está guardada y a la vista). */
+  onCompartir?: () => void;
   selectedElementId: string | null;
   onUpdateElement: (geminiId: string, newContent?: string, newAttributes?: Record<string, string>, newStyles?: Record<string, string>, coloresCuenta?: { numeros?: string; rotulos?: string }) => void;
   onUpdateCountdown?: (targetDate: string) => void;
@@ -1265,6 +1267,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   code,
   listaEditada = null,
   onResetColorVars,
+  onCompartir,
   selectedElementId,
   onUpdateElement,
   onUpdateCountdown,
@@ -1350,8 +1353,8 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   return (
     <div className="w-80 md:w-96 flex flex-col h-full bg-white border-r border-pink-200 shadow-xl shadow-pink-100/50 z-20 shrink-0">
       
-      {/* Header */}
-      <div className="h-14 border-b border-pink-100 flex items-center justify-between px-4 bg-pink-50/50 shrink-0">
+      {/* Header. Padding ajustado para que quepan Guardar, Compartir y Editar textos. */}
+      <div className="h-14 border-b border-pink-100 flex items-center justify-between px-3 bg-pink-50/50 shrink-0">
         <div className="flex items-center gap-2">
           <button
             onClick={() => {
@@ -1375,7 +1378,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
             // ícono pequeño, igual en ambos casos.
             <button
               onClick={() => onSaveInvitation()}
-              className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
+              className={`flex items-center gap-1.5 px-2 py-2 rounded-xl text-xs font-semibold transition-colors ${
                 hasUnsavedChanges
                   ? 'bg-pink-600 text-white hover:bg-pink-700 shadow-sm shadow-pink-300'
                   : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'
@@ -1387,13 +1390,23 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
               <span>{hasUnsavedChanges ? 'Guardar' : 'Guardado'}</span>
             </button>
           )}
+          {onCompartir && (
+            <button
+              onClick={onCompartir}
+              className="flex items-center gap-1.5 px-2 py-2 rounded-xl text-xs font-semibold transition-colors bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"
+              title="Compartir invitación"
+              aria-label="Compartir invitación"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+          )}
           <button
             ref={pencilBtnRef as React.RefObject<HTMLButtonElement>}
             onClick={onToggleSelectionMode}
             className={`relative flex items-center gap-1.5 rounded-xl transition-all font-medium text-xs ${
               isSelectionMode
-                ? 'bg-pink-600 text-white shadow-lg shadow-pink-500/25 px-3 py-2 ring-2 ring-pink-300'
-                : 'bg-gradient-to-r from-pink-50 to-rose-50 text-pink-600 hover:from-pink-100 hover:to-rose-100 px-3 py-2 border border-pink-200'
+                ? 'bg-pink-600 text-white shadow-lg shadow-pink-500/25 px-2.5 py-2 ring-2 ring-pink-300'
+                : 'bg-gradient-to-r from-pink-50 to-rose-50 text-pink-600 hover:from-pink-100 hover:to-rose-100 px-2.5 py-2 border border-pink-200'
             }`}
             title={isSelectionMode ? 'Modo edición ACTIVO: haz clic en cualquier texto para cambiarlo' : 'Haz clic aquí y después en cualquier texto de la invitación para editarlo'}
             aria-label={isSelectionMode ? 'Desactivar modo edición de textos' : 'Activar modo edición de textos'}

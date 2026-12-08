@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Eye, Home, Loader2, Palette, RotateCcw, Sparkles, X, AlertCircle, Wand2, Image as ImagePlus, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { festejadosDe } from '../../services/publicUrl';
 import {
   ComposeReport,
   EventFormData,
@@ -159,6 +160,8 @@ export interface WizardResult {
   designLabel: string;
   primaryColor: string;
   secondaryColor: string;
+  /** Nombres de quienes se festejan: con ellos el enlace público dice "boda-de-ana-y-luis-7k2q". */
+  festejados: string[];
 }
 
 interface Props {
@@ -525,7 +528,8 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
         eventLabel: pack.label,
         designLabel: 'Diseño personalizado',
         primaryColor: colors.custom ? colors.primary : '#f472b6',
-        secondaryColor: colors.custom ? colors.secondary : '#fb7185'
+        secondaryColor: colors.custom ? colors.secondary : '#fb7185',
+        festejados: festejadosDe(data)
       });
     } catch (e) {
       const err = e as Error & { missing?: { key: string; label: string }[] };

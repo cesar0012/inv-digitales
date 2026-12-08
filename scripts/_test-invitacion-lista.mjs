@@ -1,0 +1,237 @@
+// Prueba en navegador real (Chromium) del cierre de la creación de una
+// invitación:
+//   - el enlace público lleva el evento y los nombres ("boda-de-ana-y-luis-7k2q")
+//     y se abre en la raíz del sitio; los enlaces anteriores con /i/ siguen;
+//   - al terminar el asistente la invitación se guarda sola (no se pierde si
+//     la persona cierra sin tocar "Guardar");
+//   - aparece la pantalla "¡Tu invitación está lista!" con el enlace y cómo
+//     compartirlo, y el editor trae un botón "Compartir".
+// La generación con IA se sustituye por un diseño fijo: no se gasta nada.
+// Levanta sola un servidor de prueba con una copia temporal de la base de
+// datos (ver _test-helpers/servidor-de-prueba.mjs). Requiere `npm run build` previo.
+//
+//   node scripts/_test-invitacion-lista.mjs
+import puppeteer from 'puppeteer';
+import Database from 'better-sqlite3';
+import { iniciarServidorDePrueba } from './_test-helpers/servidor-de-prueba.mjs';
+
+const servidor = await iniciarServidorDePrueba();
+const BASE = servidor.baseUrl;
+const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'], protocolTimeout: 90000 });
+let fallos = 0;
+const check = (ok, nombre) => { if (!ok) fallos++; console.log(`  ${ok ? '✓' : '✗ FALLO'} ${nombre}`); };
+
+// El plan de prueba no trae generaciones: se le dan aquí (solo en la copia temporal).
+const db = new Database(servidor.dbFile);
+db.prepare('UPDATE user_plans SET generation_credits = 5, invites_included = 5 WHERE user_id = ? AND purchase_id = ?')
+  .run(servidor.usuarioId, servidor.planId);
+const contarInvitaciones = () => db.prepare('SELECT COUNT(*) AS n FROM invitations WHERE user_id = ?').get(servidor.usuarioId).n;
+const leerInvitacion = (slug) => db.prepare('SELECT filename, is_active, event_type FROM invitations WHERE slug = ?').get(slug);
+
+// Diseño fijo que hace las veces de "lo que devolvió la IA".
+const DISENO = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Boda</title>'
+  + '<style>body{font-family:Georgia,serif;margin:0;padding:32px;text-align:center;background:#faf6f1;color:#2d2d2d}</style></head><body>'
+  + '<section id="portada" data-gemini-id="portada" style="padding:24px"><h1>Nuestra boda</h1>'
+  // Como en los diseños reales: cada módulo es una <section> con el tipo en data-gemini-id
+  // y sus espacios marcados con memory_key.
+  + '<p memory_key="portada-nombre-novia" style="font-size:28px">Nombre de la novia</p>'
+  + '<p memory_key="portada-conector">&amp;</p>'
+  + '<p memory_key="portada-nombre-novio" style="font-size:28px">Nombre del novio</p>'
+  + '<p memory_key="portada-fecha">Fecha de la boda</p></section>'
+  + '<section id="datos" style="padding:24px"><p memory_key="portada-lugar">Lugar de la ceremonia</p></section>'
+  + '</body></html>';
+
+const peticiones = [];
+async function ejecutar() {
+  const antes = contarInvitaciones();
+  const page = await browser.newPage();
+  const erroresJs = [];
+  page.on('pageerror', (e) => erroresJs.push(String(e).slice(0, 200)));
+  await page.setRequestInterception(true);
+  page.on('request', (q) => {
+    if (q.url().includes('/api/generate-html')) {
+      peticiones.push('generate-html');
+      return q.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ html: DISENO }) });
+    }
+    if (q.url().includes('/api/invitations') && q.method() === 'POST') peticiones.push('crear');
+    if (q.url().includes('/api/invitations/') && q.method() === 'PUT') peticiones.push('actualizar');
+    q.continue();
+  });
+  await page.setCookie({ name: 'auth_token', value: servidor.token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' });
+  await page.evaluateOnNewDocument(() => { try { localStorage.setItem('im_editor_onboarded', '1'); } catch {} });
+  await page.setViewport({ width: 1366, height: 900 });
+  const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+  const esperarTexto = (texto, timeout = 60000) => page.waitForFunction((t) => document.body.innerText.includes(t), { timeout }, texto);
+
+  /** Toca el primer botón visible cuyo texto es exactamente `texto` (o lo contiene). */
+  const tocar = async (texto, exacto = true) => {
+    const ok = await page.evaluate(({ texto, exacto }) => {
+      const b = [...document.querySelectorAll('button')].find((x) => x.offsetParent !== null && !x.disabled && (exacto ? x.innerText.trim() === texto : x.innerText.includes(texto)));
+      if (!b) return false;
+      b.click();
+      return true;
+    }, { texto, exacto });
+    return ok;
+  };
+  /** Escribe en un campo como lo haría la persona. */
+  const escribir = (selector, valor) => page.evaluate(({ selector, valor }) => {
+    const el = document.querySelector(selector);
+    if (!el) return false;
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, valor);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }, { selector, valor });
+  const enlaceDeLaPantalla = () => page.evaluate(() => document.querySelector('#invitacion-lista-enlace')?.value || '');
+  const botonGuardar = () => page.evaluate(() => document.querySelector('.w-80 button[title="Guardar Invitación"]')?.innerText.trim() || '');
+  /** El enlace corto es el último tramo de la dirección. */
+  const slugDe = (enlace) => String(enlace || '').split('/').pop();
+
+  // El diálogo que aparece si se intenta salir con cambios sin guardar: nunca
+  // debería aparecer en esta prueba (todo queda guardado).
+  let avisosDeSalida = 0;
+  page.on('dialog', async (d) => { avisosDeSalida++; await d.dismiss(); });
+
+  console.log('\nAsistente: boda de Ana y Luis');
+  await page.goto(`${BASE}/editor?purchaseId=${servidor.planId}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await esperarTexto('¿Qué vas a celebrar?');
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((x) => x.offsetParent !== null && x.innerText.trim().startsWith('Boda')), { timeout: 60000 });
+  check(await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.offsetParent !== null && x.innerText.trim().startsWith('Boda')); if (!b) return false; b.click(); return true; }), 'paso 1: se elige el evento');
+  await esperarTexto('Cuéntanos cómo la quieres');
+  await escribir('#brief', 'Elegante y romántico, con flores y tonos empolvados');
+  await dormir(300);
+  check(await tocar('Continuar con mis datos'), 'paso 2: se continúa a los datos');
+  await esperarTexto('Datos de tu Boda');
+  await page.waitForFunction(() => !!document.querySelector('#f-persona1'), { timeout: 60000 });
+  check(await escribir('#f-persona1', 'Ana García') && await escribir('#f-persona2', 'Luis Pérez') && await escribir('#f-ubicaciones-0-lugar', 'Parroquia de San José'), 'paso 3: se llenan los nombres y el lugar');
+  // El botón final se activa cuando el diseño ya está listo (aquí: al instante).
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.includes('Abrir en el editor') && !b.disabled), { timeout: 60000 });
+  await dormir(1200);
+  const generacionesAntes = peticiones.filter((p) => p === 'generate-html').length;
+  await tocar('Abrir en el editor', false);
+  await page.waitForFunction(() => !!document.querySelector('#invitacion-lista-titulo'), { timeout: 60000 });
+  await dormir(500);
+
+  console.log('\nGuardado automático y pantalla "Invitación lista"');
+  check(peticiones.includes('crear') && peticiones.filter((p) => p === 'crear').length === 1, 'al terminar el asistente la invitación se crea sola (una sola vez)');
+  check(generacionesAntes >= 1, `…y no hizo falta pedir otra generación (${generacionesAntes} en todo el recorrido)`);
+  const enlace = await enlaceDeLaPantalla();
+  check(/^boda-de-ana-y-luis-[0-9a-z]{4}$/.test(slugDe(enlace)), `el enlace lleva el evento y los nombres (${enlace})`);
+  check(/\/editor\/invitation_\d+\.html\?purchaseId=/.test(new URL(page.url()).pathname + new URL(page.url()).search), 'la dirección del navegador ya es la de la invitación guardada');
+  const fila = leerInvitacion(slugDe(enlace));
+  check(!!fila && fila.is_active === 1, 'la invitación queda guardada y a la vista del público');
+  check(contarInvitaciones() === antes + 1, 'solo se creó una invitación');
+  check((await botonGuardar()) === 'Guardado', 'el botón de guardar dice "Guardado"');
+  const pantalla = await page.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="invitacion-lista-titulo"]')?.innerText || '');
+  for (const texto of ['¡Tu invitación está lista!', 'Copiar', 'WhatsApp', 'Facebook', 'Ver invitación', 'Seguir editando', 'Mis invitaciones']) check(pantalla.includes(texto), `la pantalla trae "${texto}"`);
+  const compartir = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] a[target="_blank"]')].map((a) => a.href));
+  check(compartir.some((h) => h.startsWith('https://wa.me/?text=') && h.includes(encodeURIComponent(enlace))), 'hay un enlace para compartir por WhatsApp con la invitación');
+  check(compartir.some((h) => h.includes('facebook.com/sharer')), '…y por Facebook');
+
+  console.log('\nEl enlace se abre');
+  const ruta = '/' + slugDe(enlace);
+  const publica = await fetch(`${BASE}${ruta}`);
+  const html = await publica.text();
+  check(publica.ok && /text\/html/.test(publica.headers.get('content-type') || ''), `se abre en la raíz del sitio (${ruta} → ${publica.status})`);
+  check((publica.headers.get('x-robots-tag') || '').includes('noindex') && (publica.headers.get('content-security-policy') || '').includes('sandbox'), '…sin indexarse y en sandbox, como siempre');
+  const conDatos = html.includes('Ana') && html.includes('Luis');
+  check(conDatos, `…con los datos que se llenaron${conDatos ? '' : ' (guardado: ' + (html.match(/<section id="portada"[\s\S]{0,400}/) || [''])[0].replace(/\s+/g, ' ').slice(0, 400) + ')'}`);
+  const anterior = await fetch(`${BASE}/i${ruta}`);
+  check(anterior.ok && (await anterior.text()).includes('Nuestra boda'), `el enlace anterior con /i también abre (/i${ruta})`);
+  const api = await (await fetch(`${BASE}/api/invitations-link/${encodeURIComponent(fila.filename)}`, { headers: { Authorization: `Bearer ${servidor.token}` } })).json();
+  check(api.isActive === true && api.publicUrl.endsWith(ruta), 'el editor puede consultar el enlace de la invitación');
+
+  console.log('\nSeguir editando y compartir');
+  check(await tocar('Seguir editando'), 'se cierra la pantalla con "Seguir editando"');
+  await dormir(400);
+  check(await page.evaluate(() => !document.querySelector('#invitacion-lista-titulo')), 'la pantalla se cerró');
+  // El botón de compartir del editor va solo con ícono (con texto no cabía en la barra).
+  const tocarCompartir = () => page.evaluate(() => { const b = document.querySelector('.w-80 button[aria-label="Compartir invitación"]'); if (!b) return false; b.click(); return true; });
+  check(await tocarCompartir(), 'el editor trae el botón "Compartir"');
+  await dormir(500);
+  const enlaceCompartir = await page.evaluate(() => document.querySelector('input[type="text"][readonly]')?.value || '');
+  check(enlaceCompartir === enlace, `la ventana de compartir muestra el mismo enlace (${enlaceCompartir})`);
+  await page.keyboard.press('Escape');
+  await dormir(300);
+  // Cerrar la ventana con su botón (Escape no la cierra).
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.offsetParent !== null && b.closest('.fixed.inset-0') && b.innerText.trim() === '')?.click());
+  await dormir(300);
+
+  console.log('\nUn cambio más se actualiza, no crea otra');
+  const antes2 = contarInvitaciones();
+  const cambiar = await page.evaluate(() => {
+    const sel = document.querySelector('.w-80 select');
+    if (!sel) return false;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, sel.options[1]?.value || '');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  });
+  await dormir(600);
+  check(cambiar && (await botonGuardar()) === 'Guardar', 'al cambiar algo, el botón vuelve a decir "Guardar"');
+  check(await tocar('Guardar'), 'se toca "Guardar"');
+  await page.waitForFunction(() => document.body.innerText.includes('Invitación actualizada correctamente'), { timeout: 30000 }).catch(() => {});
+  check(peticiones.includes('actualizar') && contarInvitaciones() === antes2, 'la invitación se actualiza (no se crea otra)');
+  await dormir(1500);
+  check(!page.url().endsWith('/') || page.url().includes('/editor/'), '…y se sigue en el editor');
+
+  console.log('\nAl volver a abrir la invitación');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await esperarTexto('Módulos');
+  await dormir(2500);
+  check(await page.evaluate(() => !!document.querySelector('.w-80 button[aria-label="Compartir invitación"]')), 'el botón "Compartir" sigue ahí al recargar');
+  check((await botonGuardar()) === 'Guardado', '…y la invitación está guardada, sin avisos por cambios pendientes');
+  check(avisosDeSalida === 0, 'nunca pidió confirmar que se van a perder cambios');
+
+  console.log('\nSin nombres: el enlace trae solo el evento');
+  const pag2 = await browser.newPage();
+  await pag2.setRequestInterception(true);
+  pag2.on('request', (q) => q.url().includes('/api/generate-html')
+    ? q.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ html: DISENO }) })
+    : q.continue());
+  await pag2.setCookie({ name: 'auth_token', value: servidor.token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' });
+  await pag2.evaluateOnNewDocument(() => { try { localStorage.setItem('im_editor_onboarded', '1'); } catch {} });
+  await pag2.setViewport({ width: 1366, height: 900 });
+  await pag2.goto(`${BASE}/editor?purchaseId=${servidor.planId}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await pag2.waitForFunction(() => document.body.innerText.includes('¿Qué vas a celebrar?'), { timeout: 60000 });
+  // Se sustituye el texto del asistente por un evento distinto tocando la tarjeta de XV.
+  await pag2.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('XV Años'))?.click());
+  await pag2.waitForFunction(() => document.body.innerText.includes('Cuéntanos cómo la quieres'), { timeout: 60000 });
+  await pag2.evaluate(() => {
+    const el = document.querySelector('#brief');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'De princesa, con rosa, dorado y brillos');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await dormir(300);
+  await pag2.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Continuar con mis datos'))?.click());
+  await pag2.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.includes('Abrir en el editor') && !b.disabled), { timeout: 60000 });
+  await dormir(800);
+  await pag2.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Abrir en el editor'))?.click());
+  await pag2.waitForFunction(() => !!document.querySelector('#invitacion-lista-titulo'), { timeout: 60000 });
+  const enlace2 = await pag2.evaluate(() => document.querySelector('#invitacion-lista-enlace')?.value || '');
+  check(/^xv-anos-[0-9a-z]{4}$/.test(slugDe(enlace2)), `sin nombres, el enlace es solo el evento (${enlace2})`);
+  await pag2.close();
+
+  console.log('\nResto del sitio');
+  const spa = await fetch(`${BASE}/editor`);
+  check(spa.ok && (await spa.text()).includes('<div id="root"></div>'), '/editor sigue abriendo la aplicación');
+  const inexistente = await fetch(`${BASE}/no-existe-aun-7k2q`);
+  check(inexistente.ok && (await inexistente.text()).includes('<div id="root"></div>'), 'una dirección con forma de enlace pero sin invitación abre la aplicación (no un error)');
+  const sinSesion = await fetch(`${BASE}/api/invitations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ htmlContent: DISENO, eventType: 'Boda', purchaseId: String(servidor.planId) }) });
+  check(sinSesion.status === 401, 'crear una invitación sin sesión sigue rechazándose');
+  check(erroresJs.length === 0, `sin errores de JavaScript en la página${erroresJs.length ? ' (' + erroresJs[0] + ')' : ''}`);
+  await page.close();
+}
+
+try {
+  await ejecutar();
+} catch (error) {
+  fallos++;
+  console.error('\nLa prueba se interrumpió:', error?.message || error);
+} finally {
+  await browser.close();
+  db.close();
+  await servidor.detener();
+}
+console.log(fallos ? `\n${fallos} FALLO${fallos === 1 ? '' : 'S'}` : '\nTODO OK');
+process.exit(fallos ? 1 : 0);

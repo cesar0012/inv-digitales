@@ -18,7 +18,10 @@ import {
 } from './editor/elementEdit';
 import { analizarFuentes, cssDeFuentes, conFuentes, leerFuentes, ponerFuentesEnDocumento, type FuentesElegidas } from './editor/fuentes';
 import { coloresDeDisenoEnCodigo } from './editor/paleta';
-import { consumeCredit, saveInvitation, updateInvitationContent, getInvitationContent, getDefaultFonts, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
+import { consumeCredit, saveInvitation, updateInvitationContent, getInvitationContent, getInvitationLink, getDefaultFonts, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
+import { festejadosDe } from '../services/publicUrl';
+import { InvitationReady } from './InvitationReady';
+import { ShareModal } from './ShareModal';
 import { injectMetadata, extractMetadata, buildMetadataFromHTML } from '../services/metadataService';
 import { useAuth } from '../contexts/AuthContext';
 import { getLocalImages, hasLocalImages, buildLocalImageContext, getEventFolder } from '../services/localImageService';
@@ -113,6 +116,14 @@ export const EditorView: React.FC = () => {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showUnsavedModal, setShowUnsavedModal] = useState(false);
+  // Invitación creada durante esta visita (todavía sin nombre de archivo en la
+  // dirección), su enlace público y la pantalla "Invitación lista".
+  const [archivoCreado, setArchivoCreado] = useState<string | null>(null);
+  const [enlacePublico, setEnlacePublico] = useState<string | null>(null);
+  const [invitacionLista, setInvitacionLista] = useState(false);
+  const [mostrarCompartir, setMostrarCompartir] = useState(false);
+  // Cuando el asistente entrega el diseño, se guarda solo en cuanto cargue.
+  const guardarAlCargarRef = useRef<{ festejados: string[] } | null>(null);
   const [rotatingTextIndex, setRotatingTextIndex] = useState(0);
   const rotatingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const previewRef = useRef<PreviewPaneHandle>(null);
@@ -340,6 +351,11 @@ export const EditorView: React.FC = () => {
       };
       cargarPagina(newPage);
       setHasStarted(true);
+      // Enlace público, para compartir desde el editor. Solo si la invitación
+      // está a la vista (si otra del mismo plan es la destacada, no se abre).
+      getInvitationLink(decodedFilename, token || '')
+        .then((enlace) => setEnlacePublico(enlace.isActive ? enlace.publicUrl : null))
+        .catch(() => { /* sin enlace: no se ofrece compartir */ });
     } catch (error: any) {
       console.error('Error loading invitation:', error);
       alert(`Error al cargar la invitación: ${error.message}`);
@@ -940,16 +956,24 @@ export const EditorView: React.FC = () => {
     };
   }, [hasStarted]);
 
-  const handleSaveInvitation = async () => {
+  /**
+   * Guarda la invitación. Si ya existe (se abrió desde el panel o se creó en
+   * esta visita) se actualiza; si es nueva, se crea: ahí recibe su enlace
+   * público y se muestra la pantalla "Invitación lista". Con `automatico` no se
+   * avisa con un aviso bloqueante: es el guardado que se hace solo cuando el
+   * asistente entrega el diseño.
+   */
+  const guardarInvitacion = async ({ automatico = false, festejados = [] as string[] } = {}) => {
     if (code.length === 0) return;
+    const archivo = filename || archivoCreado;
     // Same plan the wizard charged (effectivePurchaseId), so a paid creation can always be saved.
-    if (!effectivePurchaseId) {
-      alert('Para guardar esta invitación necesitas un plan activo.');
+    if (!effectivePurchaseId && !archivo) {
+      if (!automatico) alert('Para guardar esta invitación necesitas un plan activo.');
       return;
     }
-
+  
     setIsGenerating(true);
-    setGeneratingMessage('Guardando Invitación...');
+    setGeneratingMessage(automatico ? 'Guardando tu invitación...' : 'Guardando Invitación...');
     
     try {
       const metadata = buildMetadataFromHTML(code, existingMetadata, editorConfig);
@@ -958,9 +982,9 @@ export const EditorView: React.FC = () => {
       // Una plantilla abierta desde el catálogo ("Personalizar esta invitación")
       // todavía no es del usuario: no se actualiza, se guarda como nueva.
       const esPlantillaDelCatalogo = async (): Promise<boolean> => {
-        if (!filename) return false;
+        if (!archivo) return false;
         try {
-          await updateInvitationContent(userId, filename, htmlWithMetadata, token);
+          await updateInvitationContent(userId, archivo, htmlWithMetadata, token);
           return false;
         } catch (error: any) {
           if (error?.code !== CODIGO_PLANTILLA_CATALOGO) throw error;
@@ -968,24 +992,54 @@ export const EditorView: React.FC = () => {
         }
       };
 
-      if (await esPlantillaDelCatalogo()) {
-        await saveInvitation(htmlWithMetadata, editorConfig.eventType, effectivePurchaseId, token);
-        navigate('/');
-      } else if (filename) {
+      if (archivo && !(await esPlantillaDelCatalogo())) {
         setSuccessMessage('Invitación actualizada correctamente');
         setTimeout(() => setSuccessMessage(null), 5000);
       } else {
-        await saveInvitation(htmlWithMetadata, editorConfig.eventType, effectivePurchaseId, token);
-        navigate('/');
+        // Con los nombres de los festejados el enlace dice "boda-de-ana-y-luis-7k2q".
+        const creada = await saveInvitation(
+          htmlWithMetadata, editorConfig.eventType, effectivePurchaseId, token,
+          festejados.length ? festejados : festejadosDe(eventData)
+        );
+        adoptarInvitacionCreada(creada);
       }
       setHasUnsavedChanges(false);
     } catch (error: any) {
       console.error('Error al guardar invitación:', error?.message || error);
-      alert(error?.message || 'Error al guardar la invitación');
+      const motivo = error?.message || 'Error al guardar la invitación';
+      alert(automatico ? `No se pudo guardar sola tu invitación: ${motivo}\n\nToca "Guardar" para no perderla.` : motivo);
     } finally {
       setIsGenerating(false);
     }
   };
+  const handleSaveInvitation = () => guardarInvitacion();
+
+  /**
+   * La invitación recién creada pasa a ser la del editor: los siguientes
+   * guardados la actualizan (no crean otra), la dirección del navegador es la
+   * de siempre (para recargar o volver más tarde) y se muestra su enlace.
+   */
+  const adoptarInvitacionCreada = (creada: { filename: string; publicUrl: string }) => {
+    setArchivoCreado(creada.filename);
+    setEnlacePublico(creada.publicUrl);
+    const params = purchaseId ? `?purchaseId=${encodeURIComponent(purchaseId)}` : '';
+    try {
+      window.history.replaceState(window.history.state, '', `/editor/${encodeURIComponent(creada.filename)}${params}`);
+    } catch { /* el navegador no lo permite: se sigue guardando igual */ }
+    setInvitacionLista(true);
+  };
+
+  // Guardado automático: el diseño del asistente ya se pagó con una generación;
+  // en cuanto está en el editor se guarda, para que no se pierda si la persona
+  // cierra sin tocar "Guardar".
+  useEffect(() => {
+    const pendiente = guardarAlCargarRef.current;
+    if (!pendiente || !hasStarted || code.length === 0) return;
+    guardarAlCargarRef.current = null;
+    if (!effectivePurchaseId) return;
+    guardarInvitacion({ automatico: true, festejados: pendiente.festejados });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasStarted, code]);
 
   if (isLoadingFile) {
     return (
@@ -1009,6 +1063,8 @@ export const EditorView: React.FC = () => {
     }));
     loadRawIntoEditor(result.html);
     setHasStarted(true);
+    // El diseño ya se pagó con una generación: se guarda solo en cuanto cargue.
+    guardarAlCargarRef.current = { festejados: result.festejados };
   };
 
   if (!hasStarted && !filename && !classicMode) {
@@ -1176,6 +1232,7 @@ export const EditorView: React.FC = () => {
           code={code}
           listaEditada={listaEditada}
           onResetColorVars={handleResetColorVars}
+          onCompartir={enlacePublico ? () => setMostrarCompartir(true) : undefined}
           selectedElementId={selectedElement?.geminiId || null}
           onUpdateElement={handleUpdateElement}
           onClearSelection={() => setSelectedElement(null)}
@@ -1316,6 +1373,19 @@ export const EditorView: React.FC = () => {
         isModuleSelectionMode={isModuleSelectionMode}
         onModuleClick={(moduleName) => setSelectedModuleName(moduleName)}
       />
+
+      {/* Al crear la invitación: su enlace y cómo compartirlo. */}
+      {invitacionLista && enlacePublico && (
+        <InvitationReady
+          publicUrl={enlacePublico}
+          eventType={editorConfig.eventType}
+          onSeguirEditando={() => setInvitacionLista(false)}
+          onMisInvitaciones={() => navigate('/')}
+        />
+      )}
+      {mostrarCompartir && enlacePublico && (
+        <ShareModal publicUrl={enlacePublico} eventType={editorConfig.eventType} onClose={() => setMostrarCompartir(false)} />
+      )}
 
       {showUnsavedModal && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm">

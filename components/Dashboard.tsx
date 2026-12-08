@@ -12,7 +12,7 @@ import { ShareModal } from './ShareModal';
 import { UserWithInvitations, InvitationFile } from '../types';
 import { useLanguage, Lang } from '../i18n';
 import { LOGOUT_URL, NO_SESSION_URL, salirDelGenerador } from '../services/noSessionRedirect';
-import { archivoPublico } from '../services/publicUrl';
+import { archivoPublico, enlacePublicoDe } from '../services/publicUrl';
 
 // Etiquetas de plan (la marca visual la lleva el rosa/rose del sitio;
 // el chip mantiene un tono suave por plan solo como identificador).
@@ -347,10 +347,7 @@ export const Dashboard: React.FC = () => {
   );
 };
 
-const getPublicUrlForSlug = (slug: string): string => {
-  const PUBLIC_BASE = import.meta.env.VITE_PUBLIC_URL || window.location.origin;
-  return `${PUBLIC_BASE}/i/${slug}`;
-};
+const getPublicUrlForSlug = enlacePublicoDe;
 const getPreviewUrlForFilename = (userId: string, filename: string): string => {
   return `${window.location.origin}/api/preview/${userId}/${encodeURIComponent(filename)}`;
 };

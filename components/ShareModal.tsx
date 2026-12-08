@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Copy, Check, MessageCircle, Facebook, Twitter } from 'lucide-react';
+import { enlacesParaCompartir } from '../services/compartir';
 
 interface ShareModalProps {
   publicUrl: string;
@@ -24,15 +25,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     }
   };
 
-  const shareText = `¡Te invito a mi ${eventType}! 🎉\n\nHaz clic aquí para ver la invitación:`;
-  const encodedText = encodeURIComponent(shareText);
-  const encodedUrl = encodeURIComponent(publicUrl);
-
-  const shareLinks = {
-    whatsapp: `https://wa.me/?text=${encodedText}%20${encodedUrl}`,
-    facebook: `https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`,
-    twitter: `https://twitter.com/intent/tweet?text=${encodedText}&url=${encodedUrl}`
-  };
+  const shareLinks = enlacesParaCompartir(publicUrl, eventType);
 
   const handleShareWhatsApp = () => {
     window.open(shareLinks.whatsapp, '_blank');

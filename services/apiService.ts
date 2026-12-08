@@ -1,12 +1,12 @@
 import { UserWithInvitations, InvitationFile, SaveInvitationResponse, UserPlan } from '../types';
 import { MENSAJE_SIN_SESION, redirectToNoSession } from './noSessionRedirect';
+import { enlacePublicoDe } from './publicUrl';
 
 const getApiBase = () => {
   return window.location.origin;
 };
 
 const API_BASE = `${getApiBase()}/api`;
-const PUBLIC_BASE = import.meta.env.VITE_PUBLIC_URL || window.location.origin;
 
 const getAuthHeaders = (token?: string) => {
   const headers: Record<string, string> = {
@@ -58,9 +58,12 @@ export const saveInvitation = async (
   htmlContent: string,
   eventType: string | undefined,
   purchaseId: string,
-  token?: string
+  token?: string,
+  /** Nombres de quienes se festejan: con ellos el enlace dice "boda-de-ana-y-luis-7k2q". */
+  festejados: string[] = []
 ): Promise<SaveInvitationResponse> => {
   const body: Record<string, unknown> = { htmlContent, eventType, purchaseId };
+  if (festejados.length) body.honoreeNames = festejados.slice(0, 2);
 
   const response = await fetch(`${API_BASE}/invitations`, {
     method: 'POST',
@@ -72,6 +75,15 @@ export const saveInvitation = async (
     body: JSON.stringify(body)
   });
 
+  return handleResponse(response);
+};
+
+/** Enlace público de una invitación propia (y si ya está a la vista del público). */
+export const getInvitationLink = async (filename: string, token: string): Promise<{ slug: string; publicUrl: string; isActive: boolean }> => {
+  const response = await fetch(`${API_BASE}/invitations-link/${encodeURIComponent(filename)}`, {
+    credentials: 'include',
+    headers: getAuthHeaders(token)
+  });
   return handleResponse(response);
 };
 
@@ -151,7 +163,7 @@ export const getInvitationContent = async (filename: string, userId: string, tok
 };
 
 export const getPublicUrl = (slug: string): string => {
-  return `${PUBLIC_BASE}/i/${slug}`;
+  return enlacePublicoDe(slug);
 };
 
 // Tipografía global configurada por el admin (Google Fonts base/heading).

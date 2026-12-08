@@ -377,12 +377,20 @@ async function ejecutar() {
     await dejarCambio();
     const antesD = avisos.length;
     await guardar();
+    // Al crearla, el editor se queda donde está y muestra la pantalla
+    // "¡Tu invitación está lista!" con el enlace; de ahí se va al panel.
+    let lista = false;
+    for (let i = 0; i < 80 && !lista; i++) { await dormir(250); lista = await page.evaluate(() => !!document.querySelector('#invitacion-lista-titulo')); }
+    const enlaceLista = lista ? await page.evaluate(() => document.querySelector('#invitacion-lista-enlace')?.value || '') : '';
+    if (lista) await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.innerText.trim() === 'Mis invitaciones')?.click());
     let enElPanel = false;
     for (let i = 0; i < 80 && !enElPanel; i++) { await dormir(250); enElPanel = page.url() === BASE + '/'; }
     await dormir(1500);
     const archivos = await listarInvitaciones();
     const nueva = archivos.find((f) => f !== 'editor_test.html' && f !== (servidor.archivoPesado || ''));
-    check(enElPanel && !!nueva, `guardar la plantilla → se convierte en tu invitación y se llega al panel (${archivos.join(', ') || 'ninguna'})`);
+    const enlaceCorto = String(enlaceLista).split('/').pop();
+    check(lista && /^[a-z0-9-]+-[0-9a-z]{4}$/.test(enlaceCorto), `guardar la plantilla → aparece "¡Tu invitación está lista!" con su enlace (${enlaceLista || 'no apareció'})`);
+    check(enElPanel && !!nueva, `…"Mis invitaciones" lleva al panel y la plantilla se convirtió en tu invitación (${archivos.join(', ') || 'ninguna'})`);
     const inesperadosD = avisos.slice(antesD).map((d) => d.message()).join(' / ');
     check(!inesperadosD, `sin avisos de error${inesperadosD ? ' → ' + inesperadosD : ''}`);
     if (nueva) {

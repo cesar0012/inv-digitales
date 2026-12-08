@@ -38,7 +38,7 @@ import {
 import { normalizeCategory } from './geminiService.js';
 import { parseHTML } from 'linkedom';
 import { processModuleUploadFile } from './ragUploadService.js';
-import { resolveSchema, adaptarVocabularioEvento } from './eventDataSchema.js';
+import { resolveSchema, adaptarVocabularioEvento, eventoKeyDe } from './eventDataSchema.js';
 import { NO_SESSION_URL, LOGOUT_URL, destinoSinSesionSeguro } from './noSessionRedirect.js';
 import { _ogTokens as screenshotOgTokens } from './screenshotService.js';
 import { createComposeRouter } from './composeRoutes.js';
@@ -144,7 +144,7 @@ const getPlanWithInvitation = (plan, userId) => {
       id: inv.id,
       filename: inv.filename,
       slug: inv.slug,
-      publicUrl: `${PUBLIC_URL}/i/${inv.slug}`,
+      publicUrl: `${enlacePublico(inv.slug)}`,
       event_type: inv.event_type,
       event_domain: inv.event_domain || null,
       event_date: inv.event_date || null,
@@ -176,7 +176,7 @@ const getPlanWithInvitation = (plan, userId) => {
       id: active.id,
       filename: active.filename,
       slug: active.slug,
-      public_url: `${PUBLIC_URL}/i/${active.slug}`,
+      public_url: `${enlacePublico(active.slug)}`,
       event_type: active.event_type,
       event_domain: active.event_domain || null,
       event_date: active.event_date || null,
@@ -299,18 +299,49 @@ const ensureUserFolder = (userId) => {
   return userFolder;
 };
 
-const generateSlug = (eventType, timestamp) => {
-  const eventSlug = (eventType || 'invitacion')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-  
-  const shortId = timestamp.toString(36).slice(-4);
-  
-  return `${eventSlug}-${shortId}`;
+// Enlace público de una invitación: <evento>-de-<festejados>-<sufijo>, por
+// ejemplo "boda-de-ana-y-luis-7k2q" o "baby-shower-de-mariana-7k2q"; sin
+// nombres, "boda-7k2q". El sufijo corto evita repeticiones y que alguien
+// adivine el enlace de una invitación privada (trae nombres, fechas y
+// direcciones). Se elige al crear la invitación y ya no cambia: quien lo haya
+// recibido lo sigue viendo. Los enlaces anteriores (/i/boda-7k2q) siguen
+// funcionando.
+const RUTA_DE_EVENTO = {
+  boda: 'boda', boda_gay_h: 'boda', boda_gay_m: 'boda', xv: 'xv-anos', bautizo: 'bautizo',
+  comunion: 'primera-comunion', confirmacion: 'confirmacion', cumpleanos: 'cumpleanos',
+  baby_shower: 'baby-shower', otro: 'evento'
 };
+const textoDeEnlace = (texto) => String(texto || '')
+  .toLowerCase()
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, '-')
+  .replace(/^-|-$/g, '');
+
+/** "ana-y-luis" a partir de los festejados; "" si no hay ninguno. Solo el primer nombre. */
+const festejadosDeEnlace = (festejados) => {
+  const nombres = (Array.isArray(festejados) ? festejados : [festejados])
+    .flatMap((n) => String(n || '').split(/\s*(?:,|;| y | & )\s*/i))
+    .map((n) => textoDeEnlace(n.trim().split(/\s+/)[0]))
+    .filter(Boolean);
+  const unicos = [...new Set(nombres)].slice(0, 2);
+  return unicos.join('-y-').slice(0, 40).replace(/-y-$/, '');
+};
+
+const generateSlug = (eventType, timestamp, festejados) => {
+  const clave = eventoKeyDe(eventType);
+  const evento = RUTA_DE_EVENTO[clave] || textoDeEnlace(eventType) || 'invitacion';
+  const nombres = festejadosDeEnlace(festejados);
+  const shortId = Math.floor(Math.random() * 36 ** 4).toString(36).padStart(4, '0');
+  return `${evento}${nombres ? `-de-${nombres}` : ''}-${shortId}`;
+};
+
+// En la raíz del sitio solo se buscan invitaciones con direcciones cortas en
+// minúsculas con guiones ("boda-7k2q", "boda-de-ana-y-luis-7k2q"): archivos y
+// demás direcciones pasan a la aplicación sin consultar nada.
+const RX_FORMA_DE_ENLACE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/;
+// Enlace público para mostrar o compartir (sin la carpeta /i/ de antes).
+const enlacePublico = (slug) => `${PUBLIC_URL}/${slug}`;
 
 const validateToken = async (token) => {
   console.log('\n========================================');
@@ -446,7 +477,7 @@ const getUserInvitations = (userId) => {
       return {
         filename: f,
         slug,
-        publicUrl: `${PUBLIC_URL}/i/${slug}`,
+        publicUrl: `${enlacePublico(slug)}`,
         event_type: dbData?.event_type || 'Invitacion',
         event_domain: dbData?.event_domain || null,
         event_date: dbData?.event_date || null,
@@ -1090,7 +1121,9 @@ app.put('/api/invitations/:userId/:filename', authMiddleware, (req, res) => {
 
 // POST /api/invitations - Crea una nueva invitación vinculada a un plan
 app.post('/api/invitations', authMiddleware, (req, res) => {
-  const { htmlContent, eventType, purchaseId } = req.body;
+  // honoreeNames: nombres de quienes se festejan ("Ana García", "Luis Pérez");
+  // con ellos el enlace público dice "boda-de-ana-y-luis-7k2q".
+  const { htmlContent, eventType, purchaseId, honoreeNames } = req.body;
   const userId = req.user.id.toString();
 
   if (!htmlContent) {
@@ -1108,15 +1141,29 @@ app.post('/api/invitations', authMiddleware, (req, res) => {
 
   const userFolder = ensureUserFolder(userId);
   const timestamp = Date.now();
-  const slug = generateSlug(eventType || 'invitacion', timestamp);
   const filename = `invitation_${timestamp}.html`;
+  const festejados = (Array.isArray(honoreeNames) ? honoreeNames : [honoreeNames])
+    .filter((n) => typeof n === 'string' && n.trim())
+    .slice(0, 2);
 
   const filePath = join(userFolder, filename);
   writeFileSync(filePath, htmlContent, 'utf-8');
 
-  db.prepare(
+  // El enlace termina en un sufijo al azar. Si saliera repetido (no puede haber
+  // dos invitaciones con el mismo), se prueba con otro.
+  const insertar = db.prepare(
     'INSERT INTO invitations (user_id, filename, slug, event_type, purchase_id, plan_slug) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(userId, filename, slug, eventType || 'Invitacion', purchaseId, plan.plan_slug);
+  );
+  let slug;
+  for (let intento = 0; ; intento++) {
+    slug = generateSlug(eventType || 'invitacion', timestamp, festejados);
+    try {
+      insertar.run(userId, filename, slug, eventType || 'Invitacion', purchaseId, plan.plan_slug);
+      break;
+    } catch (e) {
+      if (intento >= 4 || !/UNIQUE/.test(String(e?.message || e))) throw e;
+    }
+  }
 
   const newInv = db.prepare('SELECT id FROM invitations WHERE user_id = ? AND filename = ?').get(userId, filename);
   if (newInv) {
@@ -1125,7 +1172,7 @@ app.post('/api/invitations', authMiddleware, (req, res) => {
 
 syncUserInvitationsCount(userId);
 
-const publicUrl = `${PUBLIC_URL}/i/${slug}`;
+const publicUrl = `${enlacePublico(slug)}`;
   const updatedPlan = db.prepare('SELECT * FROM user_plans WHERE user_id = ? AND purchase_id = ?').get(userId, purchaseId);
 
   res.json({
@@ -1138,6 +1185,18 @@ const publicUrl = `${PUBLIC_URL}/i/${slug}`;
     generation_available: Math.max(0, updatedPlan.generation_credits - updatedPlan.generation_used),
     invites_available: Math.max(0, updatedPlan.invites_included - updatedPlan.invites_used)
   });
+});
+
+// GET /api/invitations-link/:filename - Enlace público de una invitación propia,
+// para compartirlo desde el editor. Solo si está a la vista (activada) se puede
+// abrir; si otra del mismo plan es la destacada, se avisa.
+app.get('/api/invitations-link/:filename', authMiddleware, (req, res) => {
+  const inv = db.prepare('SELECT slug, is_active FROM invitations WHERE user_id = ? AND filename = ?')
+    .get(req.user.id.toString(), req.params.filename);
+  if (!inv) {
+    return res.status(404).json({ error: 'Invitación no encontrada' });
+  }
+  res.json({ slug: inv.slug, publicUrl: enlacePublico(inv.slug), isActive: !!inv.is_active });
 });
 
 app.patch('/api/invitations/:invitationId/activate', authMiddleware, (req, res) => {
@@ -1663,20 +1722,26 @@ function syncHistoricoWithDB(force = false) {
   }
 }
 
+/** Entrega una invitación pública por su enlace corto (misma política para
+ *  "/boda-de-ana-y-luis-7k2q" y para los enlaces anteriores "/i/boda-7k2q"). */
+const servirInvitacionPublica = (slug, res) => {
+  const inv = db.prepare('SELECT user_id, filename FROM invitations WHERE slug = ? AND is_active = 1').get(slug);
+  if (!inv) return false;
+  const filePath = join(storagePath, inv.user_id.toString(), inv.filename);
+  if (!existsSync(filePath)) return false;
+  // Invitaciones personales: nunca indexar (nombres, fechas y direcciones de
+  // familias) y siempre en sandbox (sus scripts no alcanzan el origen de la app).
+  sendInvitationHtml(res, readFileSync(filePath, 'utf-8'));
+  return true;
+};
+
+// Enlaces anteriores. Se conservan: las invitaciones ya compartidas tienen que
+// seguir abriéndose.
 app.get('/i/:slug', (req, res) => {
   try {
-    const { slug } = req.params;
-    const inv = db.prepare('SELECT user_id, filename FROM invitations WHERE slug = ? AND is_active = 1').get(slug);
-    if (!inv) {
-      return res.status(404).send('Invitación no encontrada');
+    if (!servirInvitacionPublica(req.params.slug, res)) {
+      res.status(404).send('Invitación no encontrada');
     }
-    const filePath = join(storagePath, inv.user_id.toString(), inv.filename);
-    if (!existsSync(filePath)) {
-      return res.status(404).send('Archivo no encontrado');
-    }
-    // Invitaciones personales: nunca indexar (nombres, fechas y direcciones de
-    // familias) y siempre en sandbox (sus scripts no alcanzan el origen de la app).
-    sendInvitationHtml(res, readFileSync(filePath, 'utf-8'));
   } catch (error) {
     console.error('Error sirviendo invitación pública:', error);
     res.status(500).send('Error interno del servidor');
@@ -1967,7 +2032,7 @@ app.get('/api/service/users', serviceMiddleware, (req, res) => {
           active_invitation: active ? {
             filename: active.filename,
             slug: active.slug,
-            public_url: `${PUBLIC_URL}/i/${active.slug}`,
+            public_url: `${enlacePublico(active.slug)}`,
             event_type: active.event_type,
             event_domain: active.event_domain || null,
             event_date: active.event_date || null,
@@ -3491,7 +3556,7 @@ app.get('/api/admin/users', adminMiddleware, (req, res) => {
         active_invitation: active ? {
           filename: active.filename,
           slug: active.slug,
-          public_url: `${PUBLIC_URL}/i/${active.slug}`,
+          public_url: `${enlacePublico(active.slug)}`,
           event_type: active.event_type,
           event_domain: active.event_domain || null,
           event_date: active.event_date || null,
@@ -3925,7 +3990,7 @@ app.get('/api/admin/invitations', adminMiddleware, (req, res) => {
     user_id: inv.user_id,
     filename: inv.filename,
     slug: inv.slug,
-    publicUrl: `${PUBLIC_URL}/i/${inv.slug}`,
+    publicUrl: `${enlacePublico(inv.slug)}`,
     event_type: inv.event_type,
     starred: inv.starred === 1,
     created_at: inv.created_at,
@@ -4505,6 +4570,19 @@ if (process.env.NODE_ENV === 'production') {
     } catch (error) {
       console.error('Error en SSR de catálogo EN:', error);
       res.status(500).setHeader('X-Robots-Tag', 'noindex').send('Error interno del catálogo');
+    }
+  });
+
+  // Enlace público directo: generador.invitacionesmodernas.com/boda-de-ana-y-luis-7k2q.
+  // Va al final, después de archivos y páginas, y solo acepta lo que tiene
+  // forma de enlace de invitación; lo demás pasa a la aplicación.
+  app.get('/:slug', (req, res, next) => {
+    if (!RX_FORMA_DE_ENLACE.test(req.params.slug)) return next();
+    try {
+      if (!servirInvitacionPublica(req.params.slug, res)) return next();
+    } catch (error) {
+      console.error('Error sirviendo invitación pública:', error);
+      res.status(500).send('Error interno del servidor');
     }
   });
 
