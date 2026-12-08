@@ -18,9 +18,10 @@ import {
 } from './editor/elementEdit';
 import { analizarFuentes, cssDeFuentes, conFuentes, leerFuentes, ponerFuentesEnDocumento, type FuentesElegidas } from './editor/fuentes';
 import { coloresDeDisenoEnCodigo } from './editor/paleta';
-import { consumeCredit, saveInvitation, updateInvitationContent, getInvitationContent, getInvitationLink, getDefaultFonts, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
+import { consumeCredit, saveInvitation, updateInvitationContent, getInvitationContent, getInvitationLink, getDefaultFonts, getUser, getPublicUrl, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
 import { festejadosDe } from '../services/publicUrl';
 import { InvitationReady } from './InvitationReady';
+import { ReplaceInvitationNotice } from './ReplaceInvitationNotice';
 import { ShareModal } from './ShareModal';
 import { injectMetadata, extractMetadata, buildMetadataFromHTML } from '../services/metadataService';
 import { useAuth } from '../contexts/AuthContext';
@@ -123,7 +124,13 @@ export const EditorView: React.FC = () => {
   const [invitacionLista, setInvitacionLista] = useState(false);
   const [mostrarCompartir, setMostrarCompartir] = useState(false);
   // Cuando el asistente entrega el diseño, se guarda solo en cuanto cargue.
-  const guardarAlCargarRef = useRef<{ festejados: string[] } | null>(null);
+  const guardarAlCargarRef = useRef(false);
+  // Nombres de los festejados tal como los trae el asistente: con ellos se
+  // forma el enlace ("boda-de-ana-y-luis-7k2q"). Dura hasta que el diseño se guarda.
+  const festejadosDelAsistenteRef = useRef<string[]>([]);
+  // Un diseño nuevo está a punto de guardarse y el plan ya tiene una invitación
+  // publicada: se pregunta antes de reemplazar su enlace.
+  const [avisoReemplazo, setAvisoReemplazo] = useState<{ enlaceAnterior: string } | null>(null);
   const [rotatingTextIndex, setRotatingTextIndex] = useState(0);
   const rotatingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const previewRef = useRef<PreviewPaneHandle>(null);
@@ -962,8 +969,12 @@ export const EditorView: React.FC = () => {
    * público y se muestra la pantalla "Invitación lista". Con `automatico` no se
    * avisa con un aviso bloqueante: es el guardado que se hace solo cuando el
    * asistente entrega el diseño.
+   *
+   * Crear una invitación publica su enlace y retira el que el plan tenía
+   * publicado. Por eso, si ya hay uno, primero se pregunta (avisoReemplazo) y
+   * se guarda de verdad con `reemplazoConfirmado`.
    */
-  const guardarInvitacion = async ({ automatico = false, festejados = [] as string[] } = {}) => {
+  const guardarInvitacion = async ({ automatico = false, reemplazoConfirmado = false } = {}) => {
     if (code.length === 0) return;
     const archivo = filename || archivoCreado;
     // Same plan the wizard charged (effectivePurchaseId), so a paid creation can always be saved.
@@ -981,26 +992,28 @@ export const EditorView: React.FC = () => {
       
       // Una plantilla abierta desde el catálogo ("Personalizar esta invitación")
       // todavía no es del usuario: no se actualiza, se guarda como nueva.
-      const esPlantillaDelCatalogo = async (): Promise<boolean> => {
-        if (!archivo) return false;
+      let seActualiza = false;
+      if (archivo) {
         try {
           await updateInvitationContent(userId, archivo, htmlWithMetadata, token);
-          return false;
+          seActualiza = true;
         } catch (error: any) {
           if (error?.code !== CODIGO_PLANTILLA_CATALOGO) throw error;
-          return true;
         }
-      };
+      }
 
-      if (archivo && !(await esPlantillaDelCatalogo())) {
+      if (seActualiza) {
         setSuccessMessage('Invitación actualizada correctamente');
         setTimeout(() => setSuccessMessage(null), 5000);
       } else {
+        const enlaceAnterior = reemplazoConfirmado ? null : await enlacePublicadoDelPlan();
+        if (enlaceAnterior) {
+          // Queda sin guardar hasta que la persona decida.
+          setAvisoReemplazo({ enlaceAnterior });
+          return;
+        }
         // Con los nombres de los festejados el enlace dice "boda-de-ana-y-luis-7k2q".
-        const creada = await saveInvitation(
-          htmlWithMetadata, editorConfig.eventType, effectivePurchaseId, token,
-          festejados.length ? festejados : festejadosDe(eventData)
-        );
+        const creada = await saveInvitation(htmlWithMetadata, editorConfig.eventType, effectivePurchaseId, token, festejadosParaElEnlace());
         adoptarInvitacionCreada(creada);
       }
       setHasUnsavedChanges(false);
@@ -1015,11 +1028,37 @@ export const EditorView: React.FC = () => {
   const handleSaveInvitation = () => guardarInvitacion();
 
   /**
+   * Enlace que este plan ya tiene publicado, o `null` si no hay ninguno. Se
+   * pregunta al servidor: los datos de la sesión no cambian al crear
+   * invitaciones, y en una misma visita se puede crear más de una.
+   */
+  const enlacePublicadoDelPlan = async (): Promise<string | null> => {
+    try {
+      const datos = await getUser(userId, token || '');
+      const plan = datos.plans?.find((p) => String(p.purchase_id) === String(effectivePurchaseId));
+      const publicada = plan?.plan_invitations?.find((inv) => inv.is_active);
+      return publicada ? publicada.publicUrl || getPublicUrl(publicada.slug) : null;
+    } catch {
+      // Sin respuesta del servidor se mira el enlace que trae la sesión.
+      const anterior = activePlan?.active_invitation;
+      return anterior ? anterior.public_url || getPublicUrl(anterior.slug) : null;
+    }
+  };
+
+  /** Nombres para el enlace: los del asistente si los hay; si no, los de los datos del evento. */
+  const festejadosParaElEnlace = (): string[] => {
+    const delAsistente = festejadosDelAsistenteRef.current;
+    return delAsistente.length ? delAsistente : festejadosDe(eventData);
+  };
+
+  /**
    * La invitación recién creada pasa a ser la del editor: los siguientes
    * guardados la actualizan (no crean otra), la dirección del navegador es la
    * de siempre (para recargar o volver más tarde) y se muestra su enlace.
    */
   const adoptarInvitacionCreada = (creada: { filename: string; publicUrl: string }) => {
+    festejadosDelAsistenteRef.current = [];
+    setAvisoReemplazo(null);
     setArchivoCreado(creada.filename);
     setEnlacePublico(creada.publicUrl);
     const params = purchaseId ? `?purchaseId=${encodeURIComponent(purchaseId)}` : '';
@@ -1031,13 +1070,13 @@ export const EditorView: React.FC = () => {
 
   // Guardado automático: el diseño del asistente ya se pagó con una generación;
   // en cuanto está en el editor se guarda, para que no se pierda si la persona
-  // cierra sin tocar "Guardar".
+  // cierra sin tocar "Guardar". (Si el plan ya tiene una invitación publicada,
+  // en vez de guardar sola se pregunta: ver guardarInvitacion.)
   useEffect(() => {
-    const pendiente = guardarAlCargarRef.current;
-    if (!pendiente || !hasStarted || code.length === 0) return;
-    guardarAlCargarRef.current = null;
+    if (!guardarAlCargarRef.current || !hasStarted || code.length === 0) return;
+    guardarAlCargarRef.current = false;
     if (!effectivePurchaseId) return;
-    guardarInvitacion({ automatico: true, festejados: pendiente.festejados });
+    guardarInvitacion({ automatico: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasStarted, code]);
 
@@ -1064,7 +1103,9 @@ export const EditorView: React.FC = () => {
     loadRawIntoEditor(result.html);
     setHasStarted(true);
     // El diseño ya se pagó con una generación: se guarda solo en cuanto cargue.
-    guardarAlCargarRef.current = { festejados: result.festejados };
+    // Sus nombres sirven para el enlace ("boda-de-ana-y-luis-7k2q").
+    festejadosDelAsistenteRef.current = result.festejados;
+    guardarAlCargarRef.current = true;
   };
 
   if (!hasStarted && !filename && !classicMode) {
@@ -1385,6 +1426,14 @@ export const EditorView: React.FC = () => {
       )}
       {mostrarCompartir && enlacePublico && (
         <ShareModal publicUrl={enlacePublico} eventType={editorConfig.eventType} onClose={() => setMostrarCompartir(false)} />
+      )}
+      {/* Un diseño nuevo va a reemplazar el enlace publicado: se decide aquí. */}
+      {avisoReemplazo && (
+        <ReplaceInvitationNotice
+          enlaceAnterior={avisoReemplazo.enlaceAnterior}
+          onReemplazar={() => { setAvisoReemplazo(null); guardarInvitacion({ reemplazoConfirmado: true }); }}
+          onSeguirSinGuardar={() => setAvisoReemplazo(null)}
+        />
       )}
 
       {showUnsavedModal && (

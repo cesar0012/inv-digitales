@@ -379,6 +379,13 @@ async function ejecutar() {
     await guardar();
     // Al crearla, el editor se queda donde está y muestra la pantalla
     // "¡Tu invitación está lista!" con el enlace; de ahí se va al panel.
+    // El plan de prueba ya tiene una invitación publicada (el servidor destaca
+    // la primera al arrancar): antes de reemplazar su enlace, el editor pregunta.
+    let aviso = false;
+    for (let i = 0; i < 80 && !aviso; i++) { await dormir(250); aviso = await page.evaluate(() => !!document.querySelector('#aviso-reemplazo-titulo')); }
+    const enlacePublicado = aviso ? await page.evaluate(() => document.querySelector('#aviso-reemplazo-enlace')?.value || '') : '';
+    check(aviso && enlacePublicado.endsWith('/prueba-editor-777777'), `el plan ya tiene una invitación publicada: pregunta antes de reemplazar su enlace (${enlacePublicado || 'no preguntó'})`);
+    if (aviso) await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.innerText.trim() === 'Guardar y reemplazar')?.click());
     let lista = false;
     for (let i = 0; i < 80 && !lista; i++) { await dormir(250); lista = await page.evaluate(() => !!document.querySelector('#invitacion-lista-titulo')); }
     const enlaceLista = lista ? await page.evaluate(() => document.querySelector('#invitacion-lista-enlace')?.value || '') : '';

@@ -4579,7 +4579,14 @@ if (process.env.NODE_ENV === 'production') {
   app.get('/:slug', (req, res, next) => {
     if (!RX_FORMA_DE_ENLACE.test(req.params.slug)) return next();
     try {
-      if (!servirInvitacionPublica(req.params.slug, res)) return next();
+      if (servirInvitacionPublica(req.params.slug, res)) return;
+      // El enlace existió pero su invitación ya no está a la vista (la
+      // reemplazó otro diseño o se borró): el mismo aviso que los enlaces
+      // anteriores, no la aplicación en blanco.
+      if (db.prepare('SELECT 1 FROM invitations WHERE slug = ?').get(req.params.slug)) {
+        return res.status(404).send('Invitación no encontrada');
+      }
+      return next();
     } catch (error) {
       console.error('Error sirviendo invitación pública:', error);
       res.status(500).send('Error interno del servidor');

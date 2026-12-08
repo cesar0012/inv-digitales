@@ -3,7 +3,8 @@
 //   - el enlace público lleva el evento y los nombres ("boda-de-ana-y-luis-7k2q")
 //     y se abre en la raíz del sitio; los enlaces anteriores con /i/ siguen;
 //   - al terminar el asistente la invitación se guarda sola (no se pierde si
-//     la persona cierra sin tocar "Guardar");
+//     la persona cierra sin tocar "Guardar") — salvo que el plan ya tenga una
+//     invitación publicada: entonces se pregunta antes de reemplazar su enlace;
 //   - aparece la pantalla "¡Tu invitación está lista!" con el enlace y cómo
 //     compartirlo, y el editor trae un botón "Compartir".
 // La generación con IA se sustituye por un diseño fijo: no se gasta nada.
@@ -25,8 +26,12 @@ const check = (ok, nombre) => { if (!ok) fallos++; console.log(`  ${ok ? '✓' :
 const db = new Database(servidor.dbFile);
 db.prepare('UPDATE user_plans SET generation_credits = 5, invites_included = 5 WHERE user_id = ? AND purchase_id = ?')
   .run(servidor.usuarioId, servidor.planId);
+// El servidor destaca al arrancar la primera invitación del plan. Aquí se
+// empieza como cliente nuevo (nada publicado); el caso con un enlace ya
+// publicado está más abajo, con el segundo diseño.
+db.prepare('UPDATE invitations SET is_active = 0 WHERE user_id = ?').run(servidor.usuarioId);
 const contarInvitaciones = () => db.prepare('SELECT COUNT(*) AS n FROM invitations WHERE user_id = ?').get(servidor.usuarioId).n;
-const leerInvitacion = (slug) => db.prepare('SELECT filename, is_active, event_type FROM invitations WHERE slug = ?').get(slug);
+const leerInvitacion = (slug) => db.prepare('SELECT id, filename, is_active, event_type FROM invitations WHERE slug = ?').get(slug);
 
 // Diseño fijo que hace las veces de "lo que devolvió la IA".
 const DISENO = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Boda</title>'
@@ -183,19 +188,34 @@ async function ejecutar() {
   check((await botonGuardar()) === 'Guardado', '…y la invitación está guardada, sin avisos por cambios pendientes');
   check(avisosDeSalida === 0, 'nunca pidió confirmar que se van a perder cambios');
 
-  console.log('\nSin nombres: el enlace trae solo el evento');
+  console.log('\nSegundo diseño: el plan ya tiene una invitación publicada');
+  const antes3 = contarInvitaciones();
+  let creaciones2 = 0;
   const pag2 = await browser.newPage();
+  pag2.on('pageerror', (e) => erroresJs.push(String(e).slice(0, 200)));
   await pag2.setRequestInterception(true);
-  pag2.on('request', (q) => q.url().includes('/api/generate-html')
-    ? q.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ html: DISENO }) })
-    : q.continue());
+  pag2.on('request', (q) => {
+    if (q.url().includes('/api/generate-html')) {
+      return q.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ html: DISENO }) });
+    }
+    if (q.url().includes('/api/invitations') && q.method() === 'POST') creaciones2++;
+    q.continue();
+  });
   await pag2.setCookie({ name: 'auth_token', value: servidor.token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' });
   await pag2.evaluateOnNewDocument(() => { try { localStorage.setItem('im_editor_onboarded', '1'); } catch {} });
   await pag2.setViewport({ width: 1366, height: 900 });
+  const avisoAbierto = () => pag2.waitForFunction(() => !!document.querySelector('#aviso-reemplazo-titulo'), { timeout: 60000 });
+  const avisoCerrado = () => pag2.evaluate(() => !document.querySelector('#aviso-reemplazo-titulo'));
+  const tocarEnElAviso = (texto) => pag2.evaluate((t) => {
+    const b = [...document.querySelectorAll('[role="dialog"] button')].find((x) => x.innerText.trim() === t);
+    if (!b) return false;
+    b.click();
+    return true;
+  }, texto);
   await pag2.goto(`${BASE}/editor?purchaseId=${servidor.planId}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await pag2.waitForFunction(() => document.body.innerText.includes('¿Qué vas a celebrar?'), { timeout: 60000 });
-  // Se sustituye el texto del asistente por un evento distinto tocando la tarjeta de XV.
-  await pag2.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('XV Años'))?.click());
+  await pag2.waitForFunction(() => [...document.querySelectorAll('button')].some((x) => x.offsetParent !== null && x.innerText.includes('XV Años')), { timeout: 60000 });
+  await pag2.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('XV Años')).click());
   await pag2.waitForFunction(() => document.body.innerText.includes('Cuéntanos cómo la quieres'), { timeout: 60000 });
   await pag2.evaluate(() => {
     const el = document.querySelector('#brief');
@@ -207,9 +227,36 @@ async function ejecutar() {
   await pag2.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.includes('Abrir en el editor') && !b.disabled), { timeout: 60000 });
   await dormir(800);
   await pag2.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Abrir en el editor'))?.click());
+  await avisoAbierto();
+  await dormir(800);
+  check(creaciones2 === 0 && contarInvitaciones() === antes3, 'al terminar el asistente NO se guarda sola: primero pregunta');
+  check((await pag2.evaluate(() => document.querySelector('#aviso-reemplazo-enlace')?.value || '')) === enlace, 'el aviso muestra el enlace que está publicado');
+  const aviso = await pag2.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="aviso-reemplazo-titulo"]')?.innerText || '');
+  for (const texto of ['¿Publicar este diseño?', 'ya tiene una invitación publicada', 'Este enlace dejará de abrirse', 'Mis invitaciones', 'Guardar y reemplazar', 'Seguir sin guardar']) check(aviso.includes(texto), `el aviso trae "${texto}"`);
+  check(await pag2.evaluate(() => document.activeElement?.innerText.trim() === 'Seguir sin guardar'), 'el foco está en "Seguir sin guardar" (un toque accidental no reemplaza el enlace)');
+
+  check(await tocarEnElAviso('Seguir sin guardar'), 'se elige "Seguir sin guardar"');
+  await dormir(600);
+  check(await avisoCerrado() && creaciones2 === 0 && contarInvitaciones() === antes3, '…se cierra el aviso y no se crea nada');
+  check((await fetch(`${BASE}${ruta}`)).ok, '…y el enlace publicado sigue como estaba');
+  check(await pag2.evaluate(() => { const b = document.querySelector('.w-80 button[title="Guardar Invitación"]'); if (!b) return false; b.click(); return true; }), 'el diseño sigue en el editor y se puede guardar a mano');
+  await avisoAbierto();
+  await dormir(500);
+  check(creaciones2 === 0, 'guardar a mano también pregunta antes de reemplazar el enlace');
+  check(await tocarEnElAviso('Guardar y reemplazar'), 'se elige "Guardar y reemplazar"');
   await pag2.waitForFunction(() => !!document.querySelector('#invitacion-lista-titulo'), { timeout: 60000 });
+  await dormir(600);
   const enlace2 = await pag2.evaluate(() => document.querySelector('#invitacion-lista-enlace')?.value || '');
-  check(/^xv-anos-[0-9a-z]{4}$/.test(slugDe(enlace2)), `sin nombres, el enlace es solo el evento (${enlace2})`);
+  check(/^xv-anos-[0-9a-z]{4}$/.test(slugDe(enlace2)), `…y publica el diseño nuevo (${enlace2}; sin nombres, solo el evento)`);
+  check(creaciones2 === 1 && contarInvitaciones() === antes3 + 1, '…creando una sola invitación');
+  const reemplazado = await fetch(`${BASE}${ruta}`);
+  check(reemplazado.status === 404 && (await reemplazado.text()).includes('Invitación no encontrada'), '…y el enlace anterior deja de abrir con aviso (404, no una página en blanco)');
+  const nuevo = await fetch(`${BASE}/i/${slugDe(enlace2)}`);
+  const nuevoHtml = await nuevo.text();
+  check(nuevo.ok && /<section[^>]*portada/.test(nuevoHtml), `…y el enlace nuevo sí abre${nuevo.ok ? '' : ' (estado ' + nuevo.status + ')'}`);
+  const reactivar = await fetch(`${BASE}/api/invitations/${encodeURIComponent(fila.id)}/activate`, { method: 'PATCH', headers: { Authorization: `Bearer ${servidor.token}` } });
+  const vuelve = await fetch(`${BASE}${ruta}`);
+  check(reactivar.ok && vuelve.ok && (await vuelve.text()).includes('Nuestra boda'), 'el enlace anterior se puede volver a publicar, como dice el aviso');
   await pag2.close();
 
   console.log('\nResto del sitio');

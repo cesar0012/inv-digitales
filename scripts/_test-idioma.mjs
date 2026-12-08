@@ -14,6 +14,9 @@ const servidor = await iniciarServidorDePrueba();
 // El plan de prueba no trae generaciones: se le dan aquí (solo en la copia temporal).
 const db = new Database(servidor.dbFile);
 db.prepare('UPDATE user_plans SET generation_credits = 5 WHERE user_id = ? AND purchase_id = ?').run(servidor.usuarioId, servidor.planId);
+// El servidor destaca al arrancar la primera invitación del plan: se retira para
+// empezar como cliente nuevo (el primer diseño se guarda sin preguntar).
+db.prepare('UPDATE invitations SET is_active = 0 WHERE user_id = ?').run(servidor.usuarioId);
 const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'], protocolTimeout: 60000 });
 let fallos = 0;
 const check = (ok, nombre) => { if (!ok) fallos++; console.log(`  ${ok ? '✓' : '✗ FALLO'} ${nombre}`); };
@@ -25,6 +28,7 @@ async function ejecutar() {
   const BASE = servidor.baseUrl;
   const page = await browser.newPage();
   page.on('pageerror', () => {});
+  page.on('dialog', (d) => d.accept().catch(() => {}));
   // El asistente pide un diseño a la IA al pasar al tercer paso: aquí se le da uno fijo.
   await page.setRequestInterception(true);
   page.on('request', (q) => (q.url().includes('/api/generate-html')
@@ -133,6 +137,23 @@ async function ejecutar() {
   const lista = await texto();
   for (const frase of ['Your invitation is ready!', 'Link to share', 'Copy', 'Share on', 'WhatsApp', 'Keep editing', 'View invitation', 'My invitations']) check(lista.includes(frase), `invitación lista: "${frase}"`);
   check(sobran(lista, ['Tu invitación está lista', 'Enlace para compartir', 'Copiar', 'Seguir editando', 'Ver invitación', 'Mis invitaciones']).length === 0, 'invitación lista: nada en español');
+
+  console.log('\nAviso al reemplazar un enlace publicado, en inglés');
+  // (Un diseño del catálogo guardado como nuevo: el plan ya tiene una invitación publicada.)
+  await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.innerText.trim() === 'Keep editing')?.click());
+  await dormir(300);
+  await page.evaluate((html) => localStorage.setItem('catalogo_html', html), '<!DOCTYPE html><html><head><title>Boda</title></head><body><section data-gemini-id="portada"><h1>Nuestra boda</h1></section></body></html>');
+  await page.goto(`${BASE}/editor?fromCatalogo=true&purchaseId=${servidor.planId}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForFunction(() => !!document.querySelector('.w-80 button[title="Guardar Invitación"]'), { timeout: 60000 });
+  await dormir(1500);
+  await page.evaluate(() => document.querySelector('.w-80 button[title="Guardar Invitación"]').click());
+  await page.waitForFunction(() => !!document.querySelector('#aviso-reemplazo-titulo'), { timeout: 60000 });
+  await dormir(400);
+  const avisoEn = await page.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="aviso-reemplazo-titulo"]')?.innerText || '');
+  for (const frase of ['Publish this design?', 'already has a published invitation', 'This link will stop working', 'My invitations', 'Save and replace', 'Continue without saving']) check(avisoEn.includes(frase), `aviso: "${frase}"`);
+  check(sobran(avisoEn, ['Publicar este diseño', 'invitación publicada', 'dejará de abrirse', 'Guardar y reemplazar', 'Seguir sin guardar']).length === 0, 'aviso: nada en español');
+  await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.innerText.trim() === 'Continue without saving')?.click());
+  await dormir(400);
 
   console.log('\nAl volver a español');
   await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.innerText.trim() === 'Keep editing')?.click());
