@@ -115,7 +115,10 @@ try {
     await page.goto(servidor.baseUrl + '/', { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Salir'), { timeout: 30000 }).catch(() => {});
     const tapoSalir = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Salir'); if (!b) return false; b.click(); return true; });
-    await esperar(3000);
+    // "Salir" cierra la sesión en el servidor y enseguida lleva al sitio de
+    // Laravel: se espera a que llegue (hasta 15 s). Con un tiempo fijo corto la
+    // prueba fallaba en una máquina lenta aunque todo funcionara.
+    for (let i = 0; i < 60 && !enLaravel(page.url()); i++) await esperar(250);
     const cookies = (await page.cookies(servidor.baseUrl)).filter((c) => c.name === 'auth_token');
     check(tapoSalir && enLaravel(page.url()) && llegadas.laravel >= 1 && !page.url().startsWith(PLANES), `"Salir" lleva al sitio de Laravel (${page.url()})`);
     check(cookies.length === 0, 'y la sesión del generador queda cerrada (sin cookie)');

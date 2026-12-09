@@ -10,7 +10,7 @@ import {
   serializarRegistro, parsearRegistro, ATTR_REGISTRO, REGISTRO_VACIO,
   type PropiedadEstilo, type RegistroEditor, type MetricasElemento,
 } from './editor/friendlyStyles';
-import { textoEditable, colorHex, esCuentaRegresiva, partesDeCuenta, colorDeParte, fechaDeCuenta, fechaDeCuentaEnCodigo } from './editor/elementEdit';
+import { textoEditable, colorHex, esCuentaRegresiva, partesDeCuenta, colorDeParte, fechaDeCuenta, fechaDeCuentaEnCodigo, capaDeFotoDe } from './editor/elementEdit';
 import type { FuentesElegidas } from './editor/fuentes';
 
 // ============================================================
@@ -35,6 +35,8 @@ export interface EditableElement {
   animationClass: string;
   label: string;
   moduleName?: string;
+  /** Identificador exacto de la sección del módulo (los módulos son <section data-gemini-id="…">). */
+  moduleId?: string;
   isHidden: boolean;
   isBackground: boolean;
   editorStyles: RegistroEditor;
@@ -233,6 +235,14 @@ export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | nu
     }
   }
 
+  // El módulo de un elemento es la <section> que lo contiene. Así el fondo, los
+  // textos, las fotos y los enlaces de una misma sección van JUNTOS: antes el
+  // fondo quedaba en un grupo ("Padres") y sus textos en otro ("Padres-Padre"),
+  // y las fotos y los enlaces de todos los módulos caían en "Otros Elementos".
+  const seccionDelModulo = htmlEl.closest('section[data-gemini-id]') as HTMLElement | null;
+  const moduleId = seccionDelModulo ? (seccionDelModulo.getAttribute('data-gemini-id') || '') : '';
+  if (moduleId) moduleName = moduleId.replace(/\b\w/g, l => l.toUpperCase());
+
   let animationClass = 'none';
   const animClasses = ['animate-spin', 'animate-ping', 'animate-pulse', 'animate-bounce', 'animate-fade-in', 'animate-slide-up'];
   for (const cls of animClasses) {
@@ -242,7 +252,13 @@ export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | nu
     }
   }
 
-  const bgImage = extractBgImageUrl(htmlEl.style.backgroundImage);
+  // Con una foto de fondo en una capa hija (ver capaDeFotoDe), la foto y el
+  // velo se leen de la capa: son los que el panel enseña y los que cambia.
+  const capaDeFoto = capaDeFotoDe(htmlEl);
+  const veloDeLaCapa = capaDeFoto ? capaDeFoto.getAttribute('data-im-velo') || '' : '';
+  const bgImage = capaDeFoto
+    ? extractBgImageUrl(capaDeFoto.getAttribute('data-im-foto') ?? capaDeFoto.style.backgroundImage)
+    : extractBgImageUrl(htmlEl.style.backgroundImage);
 
   // Si el elemento tiene background-image y no se le asignó un label
   // descriptivo vía geminiId, etiquetarlo como "Imagen de fondo".
@@ -291,7 +307,7 @@ export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | nu
       // Siempre como código: el navegador los devuelve como "rgb(…)".
       color: colorHex(htmlEl.style.getPropertyValue('color')),
       backgroundColor: colorHex(htmlEl.style.getPropertyValue('background-color')),
-      boxShadow: htmlEl.style.boxShadow || '',
+      boxShadow: capaDeFoto ? (veloDeLaCapa ? `inset 0 0 0 9999px ${veloDeLaCapa}` : '') : (htmlEl.style.boxShadow || ''),
       zoom: (htmlEl.style as CSSStyleDeclaration & { zoom?: string }).zoom || ''
     },
     // Cambios hechos con los controles en palabras (para que "Normal"
@@ -300,6 +316,7 @@ export const describirElemento = (htmlEl: HTMLElement, rutaTexto?: number[] | nu
     animationClass,
     label,
     moduleName,
+    moduleId,
     isHidden,
     isBackground,
     esCuenta
@@ -1322,13 +1339,20 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   }
   const elements = lista.elementos;
   
-  const moduleNames = useMemo(() => {
-    const names = new Set<string>();
-    elements.forEach(el => {
-      if (el.moduleName) names.add(el.moduleName);
-    });
-    return Array.from(names);
+  // Un grupo por módulo, en el orden en que aparecen. Cada grupo lleva el
+  // identificador exacto de su sección: es lo que entienden "ocultar sección",
+  // "insertar después de" y "modificar módulo" (el nombre que se muestra,
+  // "Ubicacion-Mapa", no casa con ningún identificador).
+  const grupos = useMemo(() => {
+    const porNombre: Record<string, { id: string; elementos: EditableElement[] }> = {};
+    for (const el of elements) {
+      const nombre = el.moduleName || 'Otros Elementos';
+      if (!porNombre[nombre]) porNombre[nombre] = { id: el.moduleId || '', elementos: [] };
+      porNombre[nombre].elementos.push(el);
+    }
+    return Object.entries(porNombre).map(([nombre, grupo]) => ({ nombre, id: grupo.id || nombre, elementos: grupo.elementos }));
   }, [elements]);
+  const moduleNames = useMemo(() => grupos.filter((g) => g.nombre !== 'Otros Elementos'), [grupos]);
 
   const [activeTab, setActiveTab] = useState<'add' | 'modify'>('add');
   const [insertAfter, setInsertAfter] = useState<string>('Al final');
@@ -1485,21 +1509,14 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           </div>
         ) : (
           <div className="space-y-1 pb-4">
-            {Object.entries(
-              elements.reduce((acc, el) => {
-                const group = el.moduleName || 'Otros Elementos';
-                if (!acc[group]) acc[group] = [];
-                acc[group].push(el);
-                return acc;
-              }, {} as Record<string, EditableElement[]>)
-            ).map(([groupName, groupElements]) => (
-              <div key={groupName}>
+            {grupos.map(({ nombre, id, elementos }) => (
+              <div key={nombre}>
                 <SectionHeader
-                  groupName={groupName}
-                  isHidden={groupElements.every(el => el.isHidden)}
-                  onToggleVisibility={() => onToggleModuleVisibility(groupName)}
+                  groupName={nombre}
+                  isHidden={elementos.every(el => el.isHidden)}
+                  onToggleVisibility={() => onToggleModuleVisibility(id)}
                 />
-                {groupElements.map(el => (
+                {elementos.map(el => (
                   <ElementEditor
                     key={el.geminiId}
                     element={el}
@@ -1552,8 +1569,8 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                       className="w-full bg-white border border-pink-200 rounded-lg px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <option value="Al principio">Al principio</option>
-                      {moduleNames.map(name => (
-                        <option key={name} value={name}>{name}</option>
+                      {moduleNames.map((g) => (
+                        <option key={g.id} value={g.id}>{g.nombre}</option>
                       ))}
                       <option value="Al final">Al final</option>
                     </select>

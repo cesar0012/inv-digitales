@@ -136,7 +136,7 @@ export const fillProvidedInvitation = async (
   token: string,
   signal?: AbortSignal
 ) =>
-  handle<{ html: string; missing: { key: string; label: string }[]; report: ComposeReport; eventType: string }>(
+  handle<{ html: string; missing: { key: string; label: string }[]; report: ComposeReport; eventType: string; traduccion?: { completa: boolean } | null }>(
     await fetch(`${API}/compose/fill`, { method: 'POST', credentials: 'include', headers: headers(token, true), body: JSON.stringify(payload), signal })
   );
 

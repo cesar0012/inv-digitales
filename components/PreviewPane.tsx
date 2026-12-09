@@ -72,7 +72,12 @@ const conScriptsDeEdicion = (codigo: string, carga: number): string => codigo ? 
       window.__GEMINI_SELECTED_PREV_OUTLINE = '';
       window.__GEMINI_SELECTED_PREV_OFFSET = '';
 
-      function __getModuleName(geminiId) {
+      // El módulo elegido es la <section> que contiene lo que se tocó (su
+      // identificador exacto): así se selecciona igual tocando un texto, una
+      // foto o un mapa, también en las secciones repetidas (2ª ubicación).
+      function __getModuleName(geminiId, el) {
+        var seccion = el && el.closest ? el.closest('section[data-gemini-id]') : null;
+        if (seccion) return seccion.getAttribute('data-gemini-id');
         if (!geminiId || geminiId.indexOf('edit-') === 0) return '';
         if (geminiId.indexOf('__') !== -1) return geminiId.split('__')[0];
         var parts = geminiId.split('-');
@@ -210,10 +215,11 @@ const conScriptsDeEdicion = (codigo: string, carga: number): string => codigo ? 
           const el = e.target.closest('[data-gemini-id]');
           if (!el) return;
           const geminiId = el.getAttribute('data-gemini-id');
-          const moduleName = __getModuleName(geminiId);
+          const moduleName = __getModuleName(geminiId, el);
           if (!moduleName) return;
-          // Highlight visual temporal del módulo
-          __geminiSetSelected(el);
+          // Highlight visual temporal del módulo (la sección completa)
+          const aResaltar = el.closest('section[data-gemini-id]') || el;
+          __geminiSetSelected(aResaltar);
           window.parent.postMessage({
             type: 'GEMINI_MODULE_CLICK',
             payload: moduleName

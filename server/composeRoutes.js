@@ -151,7 +151,10 @@ export function createComposeRouter({ authMiddleware, ensureUserInDB }) {
       // (la base del histórico/catalogo permanece en español; esto solo
       // traduce la RESPUESTA que el usuario edita, guarda y comparte).
       let traduccionMs = 0;
+      // null = no se pidió inglés; si se pidió, dice si quedó completa.
+      let traduccion = null;
       if (body.language === 'en' && htmlFinal) {
+        traduccion = { completa: false };
         try {
           const config = db.prepare('SELECT html_google_api_key, html_google_model FROM admin_config WHERE id = 1').get() || {};
           const { traducirInvitacionAIngles } = await import('./invitationTranslator.js');
@@ -159,7 +162,12 @@ export function createComposeRouter({ authMiddleware, ensureUserInDB }) {
           const tr = await traducirInvitacionAIngles(htmlFinal, { geminiKey: config.html_google_api_key, geminiModel: config.html_google_model });
           htmlFinal = tr.html;
           traduccionMs = Date.now() - t0;
-          console.log(`🌐 fill es→en: ${tr.traducidos} textos, ${(traduccionMs / 1000).toFixed(1)}s`);
+          // El documento se declara en inglés: lectores de pantalla, buscadores y
+          // los correctores del navegador lo usan.
+          if (/<html[^>]*\slang="[^"]*"/i.test(htmlFinal)) htmlFinal = htmlFinal.replace(/<html([^>]*)\slang="[^"]*"/i, '<html$1 lang="en"');
+          else htmlFinal = htmlFinal.replace(/<html\b/i, '<html lang="en"');
+          traduccion = { completa: !!(config.html_google_api_key) && !tr.errores && !tr.sinTraducir };
+          console.log(`🌐 fill es→en: ${tr.traducidos} textos, ${(traduccionMs / 1000).toFixed(1)}s${traduccion.completa ? '' : ' — traducción incompleta'}`);
         } catch (e) {
           console.warn('[COMPOSE] traducción fill omitida:', e.message);
         }
@@ -174,7 +182,8 @@ export function createComposeRouter({ authMiddleware, ensureUserInDB }) {
           warnings: result.report?.warnings || [],
           placeholderImages: result.report?.placeholderImages || 0
         },
-        eventType: result.pack
+        eventType: result.pack,
+        traduccion
       });
     } catch (e) {
       console.error('[COMPOSE] fill:', e.message);

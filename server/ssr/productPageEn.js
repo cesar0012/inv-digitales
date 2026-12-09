@@ -17,18 +17,31 @@
  * se regenera en cada build-profile).
  * ============================================================================
  */
+import { createHash } from 'crypto';
 import { traducirInvitacionAIngles } from '../invitationTranslator.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// ---------------------------------------------------------------------------
+// La página EN es un espejo de la ES. Guardada, llevaba meses sin actualizar
+// cuando la plantilla o los datos del diseño cambiaban. Ahora guarda junto al
+// HTML la huella de la página ES de la que nació: si la ES de hoy da otra
+// huella, la EN se vuelve a traducir (solo los textos nuevos cuestan llamada).
+// ---------------------------------------------------------------------------
+export const huellaDePaginaEs = (htmlEs) => createHash('sha1').update(String(htmlEs || '')).digest('hex').slice(0, 16);
+const MARCA = /<!-- im-en:([0-9a-f]{16}) -->/;
+/** La huella de la página ES con la que se tradujo esta página EN; null si no la trae. */
+export const huellaGuardadaEn = (htmlEn) => { const m = MARCA.exec(String(htmlEn || '')); return m ? m[1] : null; };
 
 /**
  * Genera la página EN a partir del HTML ES ya renderizado.
  * @param {string} htmlEs  página ES renderizada con el slug FINAL
  * @param {{publicUrl:string, slug:string, demoLanguage?:string}} ctx
  * @param {{geminiKey:string, geminiModel?:string}} creds
+ * @returns {Promise<{html:string, traducidos:number, completa:boolean}>} completa: se tradujo todo
  */
 export async function generarPaginaEn(htmlEs, ctx, creds) {
-  if (!htmlEs) return { html: '', traducidos: 0 };
+  if (!htmlEs) return { html: '', traducidos: 0, completa: false };
   const tr = await traducirInvitacionAIngles(htmlEs, creds);
   const enUrl = `${ctx.publicUrl}/en/catalogo/${ctx.slug}`;
   const esUrl = `${ctx.publicUrl}/catalogo/${ctx.slug}`;
@@ -54,5 +67,10 @@ export async function generarPaginaEn(htmlEs, ctx, creds) {
           </figcaption>`;
   html = html.replace(/(<\/a>\s*<\/figure>)/, `$1${aviso}`);
 
-  return { html, traducidos: tr.traducidos };
+  // La huella de la página ES, en un comentario junto al DOCTYPE.
+  html = html.replace(/^<!DOCTYPE[^>]*>/i, (d) => `${d}\n<!-- im-en:${huellaDePaginaEs(htmlEs)} -->`);
+
+  // Solo se da por completa si quedó entera en inglés (sin lotes fallidos ni
+  // textos rechazados): una página a medias no se guarda como definitiva.
+  return { html, traducidos: tr.traducidos, completa: !!creds?.geminiKey && !tr.errores && !tr.sinTraducir };
 }

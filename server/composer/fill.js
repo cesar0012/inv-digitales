@@ -55,6 +55,49 @@ export const joinNames = (names) => {
   return `${list.slice(0, -1).join(', ')} & ${list[list.length - 1]}`;
 };
 
+// The design's sample date ("Sábado 15 de mayo", "17 de abril de 2027"), in any
+// of its four shapes: with or without the weekday, with or without the year.
+const RX_FECHA_DIA = new RegExp(`\\b(?:lunes|martes|miércoles|jueves|viernes|sábado|domingo)\\s+\\d{1,2}\\s+de\\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?:\\s+de\\s+\\d{4})?\\b`, 'gi');
+const RX_FECHA_SOLTA = /\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?:\s+de\s+\d{4})?\b/gi;
+// La misma fecha sin consumir: solo dice si un texto la lleva.
+const RX_FECHA_CUALQUIERA = /\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/i;
+
+/** The replacement keeps the sample's case ("SÁBADO 15 DE MAYO" stays uppercase). */
+function mismaMayuscula(muestra, texto) {
+  const letras = muestra.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+  if (letras && letras === letras.toUpperCase()) return texto.toUpperCase();
+  if (letras && letras === letras.toLowerCase()) return texto.toLowerCase();
+  return texto;
+}
+
+/**
+ * The module ships with a sample date in texts no slot points at (a countdown
+ * note, an itinerary heading…). It would be published next to the real date.
+ * Runs BEFORE the writers, so nothing the customer typed can be mistaken for a
+ * sample: whatever the writers fill in later is never touched.
+ */
+function reescribirFechasDeEjemplo(root, ctx) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ctx.data.fecha || '');
+  if (!m) return;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const dia = cap(DIAS[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()]);
+  const mes = MESES[mo - 1];
+  if (!mes || d < 1 || d > 31) return;
+  const poner = (txt) => txt
+    .replace(RX_FECHA_DIA, (t0) => mismaMayuscula(t0, /de\s+\d{4}\b/i.test(t0) ? `${dia} ${d} de ${mes} de ${y}` : `${dia} ${d} de ${mes}`))
+    .replace(RX_FECHA_SOLTA, (t0) => mismaMayuscula(t0, /de\s+\d{4}\b/i.test(t0) ? `${d} de ${mes} de ${y}` : `${d} de ${mes}`));
+  const andar = (nodo) => {
+    for (const h of Array.from(nodo.childNodes || [])) {
+      if (h.nodeType === 3) {
+        if (RX_FECHA_CUALQUIERA.test(h.textContent || '')) h.textContent = poner(h.textContent);
+      } else if (h.nodeType === 1 && !/^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|SVG)$/i.test(h.tagName)) {
+        andar(h);
+      }
+    }
+  };
+  andar(root);
+}
+
 const template = (tpl, vars) =>
   String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? vars[k] : ''));
 
@@ -368,7 +411,10 @@ function writePortada(root, ctx) {
     setText(fechaEl, long + (ctx.data.hora ? ` · ${formatTime(ctx.data.hora)}` : ''));
   }
   const frase = norm(ctx.data.frase_portada) || (ctx.adapting ? labels.portadaFrase : '');
-  const fraseEl = firstByKey(root, /^portada-(lema|frase|kicker|subtitulo)$/, { leaf: true });
+  // Va en el lema o el antetítulo; los diseños que no usan esos nombres lo
+  // ponen en su rótulo de entrada (portada-intro) o en la frase con que invita.
+  const fraseEl = firstByKey(root, /^portada-(lema|frase|kicker|subtitulo)$/, { leaf: true })
+    || firstByKey(root, /^portada-(intro|invitacion)$/, { leaf: true });
   if (fraseEl && frase) setText(fraseEl, frase);
   const lugarEl = firstByKey(root, /^portada-lugar$/, { leaf: true });
   if (lugarEl) {
@@ -396,6 +442,16 @@ const PADRES_NOT_SLOT = /-(rol|titulo|texto|intro|etiqueta|rotulo|nota|bloque|me
 function unitOf(root, el) {
   const u = el.closest('[data-ch-item], [data-em-card], [data-ne-card], [data-au-item], li, article, figcaption');
   return u && u !== root && root.contains(u) ? u : null;
+}
+
+/** The "y"/"&" (its own text or a small element) written right before a name slot. */
+function quitarConectorAntesDe(slot) {
+  let sib = slot.previousSibling;
+  while (sib && sib.nodeType === 3 && !sib.textContent.trim()) sib = sib.previousSibling;
+  if (!sib) return;
+  const texto = norm(sib.textContent);
+  if (sib.nodeType === 3) { if (/^[&y]$/i.test(texto)) remove(sib); return; }
+  if (sib.nodeType === 1 && /^[&y]$/i.test(texto) && !sib.children.length && !sib.hasAttribute('memory_key')) remove(sib);
 }
 
 function groupLabel(ctx, group) {
@@ -451,7 +507,8 @@ function writePadres(root, ctx) {
         }
         setText(slot, personName(p));
       });
-      cardSlots.slice(group.length).forEach(remove);
+      // The names left out take their "y"/"&" with them: "Ana y" alone is wrong.
+      cardSlots.slice(group.length).forEach((slot) => { quitarConectorAntesDe(slot); remove(slot); });
       const roleEl = Array.from(card.querySelectorAll('[memory_key]')).find((el) => /-rol$/.test(keyOf(el))) || findRoleEl(card, cardSlots[0]);
       const label = groupLabel(ctx, group);
       if (roleEl) label ? setText(roleEl, label) : remove(roleEl);
@@ -902,6 +959,162 @@ function writeConfirmacion(root, ctx) {
 }
 
 // ---------------------------------------------------------------------------
+// "Detalles": the design's loose cards (attire, gifts, adults only…)
+// ---------------------------------------------------------------------------
+// The rack's "detalles" module gathers several things in one section: an
+// attire block, a gifts block and advice cards. Every design names its keys
+// differently (detalles-titulo-1, detalles-card-2-titulo,
+// detalles-tarjeta-N-texto…), so the cards are told apart by what they say.
+// Without this writer the customer's dress code and gifts were dropped without
+// a trace, and the design's sample gift ("CLABE: 0000…") and its "Solo
+// adultos" card went out even when the customer asked for neither.
+const DET_TITULO = /(?:titulo|title|card-?\d+)(?:-\d+)?$/;
+const DET_TEXTO = /(?:texto|text|desc|detalle)(?:-\d+)?$/;
+const DET_CABECERA = /^(?:detalles-(?:titulo|encabezado)|.*(?:rotulo|intro|kicker|subtitulo|antetitulo|eyebrow|lead))$/;
+const ES_TITULO_DET = (el) => keyOf(el) === 'detalles-vestimenta'
+  || (DET_TITULO.test(keyOf(el)) && !DET_CABECERA.test(keyOf(el)) && norm(el.textContent).length <= 80);
+// "Solo adultos", "Celebración para adultos", "Celebraremos solo con adultos"…
+const DET_ADULTOS = /(?:solo|solamente|únicamente)[^.;:]{0,30}adultos|para adultos\b|de adultos\b|sin niños|no (?:hay|habrá) niños/i;
+const DET_REGALO = /regalo|sobres|ba[úu]l|buz[óo]n|obsequio/i;
+const DET_VESTIMENTA = /vestimenta|etiqueta|c[oó]digo|atuento|\bcasual\b|\bformal\b/i;
+
+/** The section's cards, in order: { titulo, texto, unidad } (unidad = the card's own box, when it has one). */
+function tarjetasDetalles(root) {
+  const hojas = Array.from(root.querySelectorAll('[memory_key]')).filter((el) => isLeaf(el) && !DET_CABECERA.test(keyOf(el)));
+  const titulos = hojas.filter(ES_TITULO_DET);
+  return titulos.map((titulo) => {
+    // The widest ancestor that holds this title and no other: never the whole grid.
+    let unidad = null;
+    for (let u = titulo.parentElement; u && u !== root; u = u.parentElement) {
+      if (titulos.some((x) => x !== titulo && u.contains(x))) break;
+      unidad = u;
+    }
+    const resto = hojas.slice(hojas.indexOf(titulo) + 1);
+    const fin = resto.findIndex(ES_TITULO_DET);
+    const cercanos = (fin === -1 ? resto : resto.slice(0, fin)).filter((x) => !unidad || unidad.contains(x));
+    return { titulo, texto: cercanos.find((x) => DET_TEXTO.test(keyOf(x))) || null, unidad };
+  });
+}
+
+function quitarTarjeta(tarjeta) {
+  if (tarjeta.unidad) remove(tarjeta.unidad);
+  else { remove(tarjeta.titulo); if (tarjeta.texto) remove(tarjeta.texto); }
+}
+
+/** Links of a card that point at the gift list (never buttons or the title itself). */
+function enlacesDeRegalo(unidad) {
+  return unidad ? Array.from(unidad.querySelectorAll('a[href]')).filter((a) => !/\b(btn|boton|button)\b/i.test(a.getAttribute('class') || '') && a.getAttribute('role') !== 'button') : [];
+}
+
+function escribirRegalo(tarjeta, x) {
+  const { titulo, texto, unidad } = tarjeta;
+  const detalle = norm(x.detalle);
+  // The kind of gift names the card — or goes to its own label when the card has one.
+  const rotulo = unidad && /regalo/.test(keyOf(titulo))
+    ? Array.from(unidad.querySelectorAll('[memory_key]')).find((el) => isLeaf(el) && el !== titulo && /rotulo$/.test(keyOf(el)))
+    : null;
+  if (norm(x.tipo)) setText(rotulo || titulo, norm(x.tipo));
+  if (texto && detalle) setText(texto, detalle);
+  // Sample account numbers ("CLABE: 0000 0000 0000") never go out: the line
+  // only stays when it carries the customer's data and no text slot did.
+  const datos = unidad ? Array.from(unidad.querySelectorAll('[memory_key]')).filter((el) => isLeaf(el) && el !== texto && /-(dato|datos|clabe)$/.test(keyOf(el))) : [];
+  if (detalle && !texto && datos.length) setText(datos[0], detalle);
+  else datos.forEach(remove);
+  const enlaces = enlacesDeRegalo(unidad);
+  if (x.enlace) {
+    const primero = enlaces[0];
+    if (primero) {
+      primero.setAttribute('href', x.enlace);
+      primero.setAttribute('target', '_blank');
+      primero.setAttribute('rel', 'noopener');
+      setText(primero, linkLabel(x));
+      enlaces.slice(1).forEach(remove);
+    } else if (titulo.parentElement) {
+      // The card has no link of its own: one is added after the last line.
+      const a = titulo.ownerDocument.createElement('a');
+      a.setAttribute('href', x.enlace);
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener');
+      a.setAttribute('style', 'display:block;margin-top:.35em;color:inherit;text-decoration:underline;text-underline-offset:3px');
+      a.setAttribute('memory_key', `${keyOf(titulo)}-enlace`);
+      a.setAttribute('memory_type', 'text');
+      a.setAttribute('memory_usage', 'custom');
+      a.textContent = linkLabel(x);
+      insertAfter(texto || titulo, a);
+    }
+  } else {
+    enlaces.forEach(remove);
+  }
+}
+
+/**
+ * Writes the dress code, the gifts and the adults-only choice into the design's
+ * cards. `salida.cubre` lists what this section could show ('vestimenta',
+ * 'regalos'), so the caller does not report those as missing from the design.
+ */
+function writeDetalles(root, ctx, _extra, salida = { cubre: [] }) {
+  const tarjetas = tarjetasDetalles(root);
+  const dicho = (t) => norm(`${t.titulo.textContent} ${t.texto ? t.texto.textContent : ''}`);
+
+  // Adults only is the customer's decision: the design's card stays only when they chose it.
+  let vivas = tarjetas.length;
+  for (const t of tarjetas) {
+    if (DET_ADULTOS.test(dicho(t)) && !ctx.data.solo_adultos) { quitarTarjeta(t); vivas -= 1; }
+  }
+
+  // Gifts: one card per gift; with none, the design's sample gift is not published.
+  const regalos = (ctx.data.regalos || []).filter((x) => norm(x.tipo) || norm(x.detalle) || norm(x.enlace));
+  const tarjetasRegalo = tarjetas.filter((t) => t.titulo.parentNode && (/regalo/.test(keyOf(t.titulo)) || DET_REGALO.test(norm(t.titulo.textContent))));
+  if (tarjetasRegalo.length) {
+    vivas -= tarjetasRegalo.length;
+    let ancla = null;
+    regalos.slice(0, tarjetasRegalo.length).forEach((x, i) => { escribirRegalo(tarjetasRegalo[i], x); ancla = tarjetasRegalo[i].unidad; });
+    tarjetasRegalo.slice(regalos.length).forEach(quitarTarjeta);
+    vivas += Math.min(regalos.length, tarjetasRegalo.length);
+    // More gifts than gift cards: the first card is repeated after the last one.
+    const molde = tarjetasRegalo[0].unidad;
+    for (const x of regalos.slice(tarjetasRegalo.length)) {
+      if (!molde || !ancla) break;
+      const copia = molde.cloneNode(true);
+      const envoltura = root.ownerDocument.createElement('div');
+      envoltura.appendChild(copia);
+      const [tarjeta] = tarjetasDetalles(envoltura);
+      if (!tarjeta) break;
+      escribirRegalo(tarjeta, x);
+      insertAfter(ancla, copia);
+      ancla = copia;
+      vivas += 1;
+    }
+    if (regalos.length) salida.cubre.push('regalos');
+  }
+
+  // Dress code: the first attire card speaks for the customer's choice.
+  const code = norm(ctx.data.codigo_vestimenta);
+  if (code) {
+    const deVestir = tarjetas.filter((t) => t.titulo.parentNode && (keyOf(t.titulo) === 'detalles-vestimenta' || DET_VESTIMENTA.test(norm(t.titulo.textContent))));
+    if (deVestir.length) {
+      const { titulo, texto } = deVestir[0];
+      // The design's advice only stays when it was written for this same code.
+      const consejoDelMismo = norm(titulo.textContent).toLowerCase() === code.toLowerCase();
+      const linea = norm(ctx.data.vestimenta_nota) || (consejoDelMismo && texto ? '' : `Te sugerimos vestimenta ${code.toLowerCase()}.`);
+      setText(titulo, code);
+      if (linea) {
+        if (texto) setText(texto, linea);
+        else {
+          const p = titulo.ownerDocument.createElement('p');
+          p.setAttribute('style', 'margin:.4em 0 0');
+          p.textContent = linea;
+          insertAfter(titulo, p);
+        }
+      }
+      salida.cubre.push('vestimenta');
+    }
+  }
+  // Every card was sample content the customer did not ask for: nothing is left to show.
+  return tarjetas.length === 0 || vivas > 0;
+}
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -916,6 +1129,7 @@ const WRITERS = {
   vestimenta: writeVestimenta,
   regalos: writeRegalos,
   confirmacion: writeConfirmacion,
+  detalles: writeDetalles,
   galeria: () => true
 };
 
@@ -939,12 +1153,13 @@ function suffixInstance(root, n) {
     el.setAttribute('id', nid);
   });
   rewriteIdRefs(root, ids);
-  // Module scripts find their own section by its data-gemini-id
-  // ('[data-gemini-id="ubicacion-mapa"]'); point this copy's scripts at the new name.
+  // Module scripts AND styles find their own section by its data-gemini-id
+  // ('[data-gemini-id="ubicacion-mapa"]'); point this copy at the new name.
+  // A copy that keeps the old name in its <style> loses every rule of the module.
   if (oldId) {
     const esc = oldId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`(data-gemini-id\\s*=\\s*\\\\?["'])${esc}(\\\\?["'])`, 'g');
-    root.querySelectorAll('script').forEach((sc) => {
+    root.querySelectorAll('script, style').forEach((sc) => {
       const t = sc.textContent || '';
       const nt = t.replace(re, `$1${newId}$2`);
       if (nt !== t) sc.textContent = nt;
@@ -995,16 +1210,23 @@ export function scanPlaceholders(root) {
 }
 
 /**
- * Fill one module. Returns { html, ok, warnings }.
+ * Fill one module. Returns { html, ok, warnings, cubre } (cubre: module types
+ * whose data this module shows itself, see writeDetalles).
  * ctx = { pack, data, isoDateTime, adapting, instance }
  */
 export function fillModule(module, ctx, extra = {}) {
   const { root } = parseSection(module.section);
-  if (!root) return { html: '', ok: false, warnings: [{ kind: 'módulo inválido', sample: module.id }] };
+  if (!root) return { html: '', ok: false, warnings: [{ kind: 'módulo inválido', sample: module.id }], cubre: [] };
   const writer = WRITERS[module.type];
   let ok = true;
+  const salida = { cubre: [] };
   try {
-    ok = writer ? writer(root, ctx, extra) !== false : true;
+    reescribirFechasDeEjemplo(root, ctx);
+  } catch (e) {
+    console.warn('[FILL] fechas de ejemplo no reescritas:', e?.message);
+  }
+  try {
+    ok = writer ? writer(root, ctx, extra, salida) !== false : true;
   } catch (e) {
     ok = false;
   }
@@ -1029,5 +1251,5 @@ export function fillModule(module, ctx, extra = {}) {
   if (extra.instance && extra.instance > 1) suffixInstance(root, extra.instance);
   root.setAttribute('data-im-module', module.id);
   const warnings = scanPlaceholders(root);
-  return { html: root.outerHTML, ok, warnings };
+  return { html: root.outerHTML, ok, warnings, cubre: salida.cubre };
 }

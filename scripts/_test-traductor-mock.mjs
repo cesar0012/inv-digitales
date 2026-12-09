@@ -1,5 +1,5 @@
 // Test del traductor con Gemini SIMULADO: valida extracción, reemplazo y caché
-import { readFileSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import { traducirInvitacionAIngles } from '../server/invitationTranslator.js';
 
 // Diccionario simulado — el fetch real de Gemini se intercepta
@@ -20,7 +20,13 @@ global.fetch = async (url, opts) => {
   return realFetch(url, opts);
 };
 
-const html = readFileSync('server/storage/historico/invitacion_1794629911401.html', 'utf-8');
+// Con la invitación real de mariposas si está en esta máquina; si no, con un
+// fragmento armado aquí con los mismos títulos.
+const archivo = 'server/storage/historico/invitacion_1794629911401.html';
+const html = existsSync(archivo) ? readFileSync(archivo, 'utf-8')
+  : '<!DOCTYPE html><html lang="es"><body><section data-gemini-id="portada-nombre"><h1>Nombre Apellido</h1><p>Falta muy poco</p></section>'
+    + '<section data-gemini-id="padres-padre"><h2>Mis padres</h2></section><section data-gemini-id="padrinos-padre"><h2>Mis padrinos</h2></section>'
+    + '<section data-gemini-id="countdown-cenicienta"><h2>Cuenta regresiva</h2></section><section data-gemini-id="itinerario-agenda"><h2>Itinerario</h2></section></body></html>';
 const r1 = await traducirInvitacionAIngles(html, { geminiKey: 'fake-key-f.Valida_123', geminiModel: 'gemini-flash-latest' });
 const visible1 = r1.html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]*>/g, ' ');
 

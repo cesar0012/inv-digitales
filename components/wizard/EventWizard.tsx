@@ -74,73 +74,125 @@ const limiteDeFotos = (tipo: string, data: Record<string, unknown>): number => {
 // ninguna, el panel decía "Este diseño no tiene espacios de foto
 // reemplazables" aunque la invitación estuviera llena de fotos.
 const SRC_REEMPLAZABLE = /^(?:\/img\/|data:image\/|https?:\/\/loremflickr\.com\/)/i;
+// Fondos en style inline: una foto de stock o una imagen de mapa de bits ya
+// incrustada. Los adornos vectoriales (data:image/svg+xml) no son fotos.
+const RX_FONDO_INLINE = /loremflickr|url\(['"]?data:image\/(?:png|jpe?g|webp|avif|gif)/i;
+const RX_URL_FONDO = /url\(['"]?(?:https?:\/\/loremflickr\.com\/[^'"')]+|data:image\/[^'"')]+)['"]?\)/i;
+// Fondos dentro de una hoja de estilo.
+const RX_FONDO_CSS = /loremflickr\.com[^'"')]+|url\(['"]?data:image\/(?:png|jpe?g|webp|avif|gif)[^'"')]+/g;
 
-const detectarSlots = (html: string, lang: string): FotoSlot[] => {
-  try {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const slots: FotoSlot[] = [];
-    const secciones = Array.from(doc.querySelectorAll('section[data-gemini-id]'));
-    let idx = 0;
-    for (const sec of secciones) {
-      const gid = sec.getAttribute('data-gemini-id') || '';
-      const tipo = gid.split('-')[0];
-      const etiqueta = (lang === 'en' ? MODULE_NAMES_EN : ETIQUETAS_MODULO)[tipo] || tipo;
-      // <img> con src reemplazable (stock /img/…, base64 o loremflickr)
-      sec.querySelectorAll('img').forEach((img) => {
-        const src = img.getAttribute('src') || '';
-        if (SRC_REEMPLAZABLE.test(src)) slots.push({ idx: idx++, tipo, etiqueta, url: src.slice(0, 60) });
-      });
-      // background-image en style inline (loremflickr o data:)
-      sec.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
-        const style = el.getAttribute('style') || '';
-        if (/loremflickr|url\(['"]?data:image/i.test(style)) slots.push({ idx: idx++, tipo, etiqueta: `${etiqueta}${lang === 'en' ? ' (background)' : ' (fondo)'}`, url: '' });
-      });
-    }
-    // también en <style> (background-image en CSS)
-    const styleTags = doc.querySelectorAll('style');
-    styleTags.forEach((st) => {
-      const css = st.textContent || '';
-      const matches = css.match(/loremflickr\.com[^'"')]+|url\(['"]?data:image\/[^'"')]+/g) || [];
-      matches.forEach(() => slots.push({ idx: idx++, tipo: 'css', etiqueta: lang === 'en' ? 'Section background' : 'Fondo de sección', url: '' }));
-    });
-    return slots;
-  } catch {
-    return [];
-  }
+interface LugarDeFoto {
+  tipo: string;
+  etiqueta: string;
+  url: string;
+  poner: (foto: string) => void;
+}
+
+/** Dice si lo que empieza en `hasta` pertenece a una regla `background…: url(…)`.
+ *  Solo esos fondos son fotos de sección; las texturas y marcos que también
+ *  van como imagen se quedan como el diseño los trae. */
+const esDeclaracionDeFondo = (css: string, hasta: number): boolean => {
+  const inicio = Math.max(css.lastIndexOf(';', hasta - 1), css.lastIndexOf('{', hasta - 1)) + 1;
+  return /^\s*background(?:-image)?\s*:[^;{}]*$/i.test(css.slice(inicio, hasta));
 };
 
-/** Reemplaza los src reemplazables (stock/base64/loremflickr) por la foto que
- *  la persona puso en CADA espacio (misma posición que detectarSlots). */
-const reemplazarSlots = (html: string, fotos: (string | null)[]): string => {
-  if (!fotos.some(Boolean)) return html;
+/**
+ * Recorre la invitación y devuelve, EN ORDEN, cada lugar donde va una foto:
+ * por sección, sus <img> reemplazables y sus fondos en style inline; al
+ * final, los fondos declarados en las hojas de estilo. Detección y reemplazo
+ * usan este mismo recorrido, así la foto N va siempre al espacio N.
+ */
+const recorrerLugares = (html: string, lang: string): { lugares: LugarDeFoto[]; aplicar: () => string } | null => {
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    let i = 0;
-    const secciones = Array.from(doc.querySelectorAll('section[data-gemini-id]'));
-    for (const sec of secciones) {
+    const lugares: LugarDeFoto[] = [];
+    const etiqueta = (tipo: string) => (lang === 'en' ? MODULE_NAMES_EN : ETIQUETAS_MODULO)[tipo] || tipo;
+    const sufijoFondo = lang === 'en' ? ' (background)' : ' (fondo)';
+
+    for (const sec of Array.from(doc.querySelectorAll('section[data-gemini-id]'))) {
+      const tipo = (sec.getAttribute('data-gemini-id') || '').split('-')[0];
       sec.querySelectorAll('img').forEach((img) => {
         const src = img.getAttribute('src') || '';
-        if (SRC_REEMPLAZABLE.test(src)) { const foto = fotos[i++]; if (foto) img.setAttribute('src', foto); }
+        if (SRC_REEMPLAZABLE.test(src)) {
+          lugares.push({ tipo, etiqueta: etiqueta(tipo), url: src.slice(0, 60), poner: (foto) => img.setAttribute('src', foto) });
+        }
       });
       sec.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
         const style = el.getAttribute('style') || '';
-        if (/loremflickr|url\(['"]?data:image/i.test(style)) {
-          el.setAttribute('style', style.replace(/url\(['"]?(?:https?:\/\/loremflickr\.com\/[^'"')]+|data:image\/[^'"')]+)['"]?\)/g, (m) => {
-            const foto = fotos[i++];
-            return foto ? `url('${foto}')` : m;
-          }));
+        if (RX_FONDO_INLINE.test(style)) {
+          // Un espacio por elemento: se cambia su primer url(...) de fondo.
+          lugares.push({ tipo, etiqueta: `${etiqueta(tipo)}${sufijoFondo}`, url: '', poner: (foto) => el.setAttribute('style', style.replace(RX_URL_FONDO, `url('${foto}')`)) });
         }
       });
     }
-    return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
-  } catch {
-    // fallback: solo loremflickr por string
-    let i = 0;
-    return html.replace(/https:\/\/loremflickr\.com\/[^"')\s]+/g, (url) => {
-      const foto = fotos[i]; i++;
-      return foto || url;
+
+    // Hojas de estilo: cada fondo de sección es un espacio. Si la hoja vive
+    // dentro de una sección, el espacio lleva el nombre de esa sección.
+    const hojas: { st: Element; css: string; cambios: { inicio: number; fin: number; conUrl: boolean; foto: string }[] }[] = [];
+    doc.querySelectorAll('style').forEach((st) => {
+      const css = st.textContent || '';
+      const seccion = st.closest('section[data-gemini-id]');
+      const tipo = seccion ? (seccion.getAttribute('data-gemini-id') || '').split('-')[0] : 'css';
+      const cambios: { inicio: number; fin: number; conUrl: boolean; foto: string }[] = [];
+      for (const m of css.matchAll(RX_FONDO_CSS)) {
+        const inicio = m.index ?? 0;
+        if (!esDeclaracionDeFondo(css, inicio)) continue;
+        // Si el valor traía "https://" delante de loremflickr, también se va.
+        const previo = css.slice(Math.max(0, inicio - 8), inicio);
+        const esquema = previo.match(/https?:\/\/$/);
+        const cambio = { inicio: inicio - (esquema ? esquema[0].length : 0), fin: inicio + m[0].length, conUrl: /^url\(/i.test(m[0]), foto: '' };
+        cambios.push(cambio);
+        lugares.push({
+          tipo,
+          etiqueta: tipo === 'css' ? (lang === 'en' ? 'Section background' : 'Fondo de sección') : `${etiqueta(tipo)}${sufijoFondo}`,
+          url: '',
+          poner: (foto) => { cambio.foto = foto; }
+        });
+      }
+      if (cambios.length) hojas.push({ st, css, cambios });
     });
+
+    return {
+      lugares,
+      aplicar: () => {
+        hojas.forEach(({ st, css, cambios }) => {
+          let texto = css;
+          // Del final al principio: así las posiciones siguientes no se mueven.
+          [...cambios].reverse().forEach((c) => {
+            if (!c.foto) return;
+            texto = texto.slice(0, c.inicio) + (c.conUrl ? `url('${c.foto}'` : c.foto) + texto.slice(c.fin);
+          });
+          if (texto !== css) st.textContent = texto;
+        });
+        return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
+      }
+    };
+  } catch {
+    return null;
   }
+};
+
+const detectarSlots = (html: string, lang: string): FotoSlot[] => {
+  const recorrido = recorrerLugares(html, lang);
+  if (!recorrido) return [];
+  return recorrido.lugares.map((l, idx) => ({ idx, tipo: l.tipo, etiqueta: l.etiqueta, url: l.url }));
+};
+
+/** Reemplaza cada espacio de foto (misma posición que detectarSlots) por la
+ *  foto que la persona puso en él. */
+const reemplazarSlots = (html: string, fotos: (string | null)[]): string => {
+  if (!fotos.some(Boolean)) return html;
+  const recorrido = recorrerLugares(html, 'es');
+  if (recorrido) {
+    recorrido.lugares.forEach((lugar, idx) => { const foto = fotos[idx]; if (foto) lugar.poner(foto); });
+    return recorrido.aplicar();
+  }
+  // fallback: solo loremflickr por string
+  let i = 0;
+  return html.replace(/https:\/\/loremflickr\.com\/[^"')\s]+/g, (url) => {
+    const foto = fotos[i]; i++;
+    return foto || url;
+  });
 };
 
 /**
@@ -213,20 +265,22 @@ const LEGACY_EVENT: Record<string, string> = {
 
 const MODULE_NAMES: Record<string, string> = {
   portada: 'Portada', countdown: 'Cuenta regresiva', padres: 'Papás y familia', padrinos: 'Padrinos', corte: 'Corte / cortejo',
-  ubicacion: 'Ubicación', itinerario: 'Programa', vestimenta: 'Vestimenta', regalos: 'Regalos', galeria: 'Galería', confirmacion: 'Confirmación'
+  ubicacion: 'Ubicación', itinerario: 'Programa', vestimenta: 'Vestimenta', regalos: 'Regalos', galeria: 'Galería', confirmacion: 'Confirmación', detalles: 'Detalles'
 };
 const MODULE_NAMES_EN: Record<string, string> = {
   portada: 'Cover', countdown: 'Countdown', padres: 'Parents & family', padrinos: 'Godparents', corte: 'Court of honor',
-  ubicacion: 'Location', itinerario: 'Program', vestimenta: 'Dress code', regalos: 'Gifts', galeria: 'Gallery', confirmacion: 'RSVP'
+  ubicacion: 'Location', itinerario: 'Program', vestimenta: 'Dress code', regalos: 'Gifts', galeria: 'Gallery', confirmacion: 'RSVP', detalles: 'Details'
 };
 
 /** Motivos por los que el servidor omite una sección, en inglés. */
+const MOTIVO_SIN_SECCION = 'El diseño no tiene esta sección.';
 const MOTIVO_EN: Record<string, string> = {
   'Tu plan no incluye confirmación de asistencia (RSVP).': 'Your plan does not include RSVP.',
   'Sin datos para esta sección.': 'No details for this section.',
   'No se pidió.': 'Not requested.',
-  'El diseño no tiene esta sección.': 'The design has no such section.',
-  'El diseño no tiene espacio para estos datos.': 'The design has no room for these details.'
+  [MOTIVO_SIN_SECCION]: 'The design has no such section.',
+  'El diseño no tiene espacio para estos datos.': 'The design has no room for these details.',
+  'La sección no tiene nada que mostrar con tus datos.': 'The section has nothing to show with your details.'
 };
 const Steps: React.FC<{ step: Step }> = ({ step }) => {
   const { t } = useLanguage();
@@ -313,7 +367,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ html: string; missing: { key: string; label: string }[]; report: ComposeReport } | null>(null);
+  const [preview, setPreview] = useState<{ html: string; missing: { key: string; label: string }[]; report: ComposeReport; traduccion: { completa: boolean } | null } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [showPreviewMobile, setShowPreviewMobile] = useState(false);
   const [finishing, setFinishing] = useState(false);
@@ -396,7 +450,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       abortRef.current = ctrl;
       setPreviewLoading(true);
       fillProvidedInvitation({ html: htmlConFotos, eventType, data, preferences, purchaseId, language: lang }, token, ctrl.signal)
-        .then((r) => setPreview({ html: r.html, missing: r.missing, report: r.report }))
+        .then((r) => setPreview({ html: r.html, missing: r.missing, report: r.report, traduccion: r.traduccion ?? null }))
         .catch((e) => { if (e.name !== 'AbortError') setError(e.message); })
         .finally(() => { if (abortRef.current === ctrl) setPreviewLoading(false); });
     }, 700);
@@ -490,11 +544,16 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     setFotos(new Array(detectados.length).fill(null));
   }, [baseHtml]);
 
-  /** Sube una foto para un slot específico (o el primero vacío si no se indica). */
+  /** Sube una foto para un espacio específico (o el primer espacio vacío que
+   *  la persona ve, si no se indica). */
   const subirFoto = async (file: File, slotIdx?: number) => {
     if (!/^image\//.test(file.type)) return;
-    const target = slotIdx ?? fotos.findIndex((f) => f === null);
-    if (target === -1 || target >= slots.length) return;
+    // La posición es la del espacio en la lista completa (todosLosSlots), no
+    // la de la lista visible: con espacios ocultos de padrinos, el último
+    // visible puede tener una posición mayor que el total de visibles.
+    const primeroVacio = slots.find((s) => fotos[s.idx] === null)?.idx;
+    const target = slotIdx ?? primeroVacio ?? -1;
+    if (target === -1 || target >= todosLosSlots.length) return;
     setFotoLoading(target);
     try {
       const dataUri = await optimizarImagen(file);
@@ -502,13 +561,21 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     } catch { /* noop */ } finally { setFotoLoading(null); }
   };
 
-  /** Sube varias fotos: se asignan a los slots vacíos en orden. */
+  /** Sube varias fotos: se asignan a los espacios vacíos que la persona ve,
+   *  en orden. Los destinos se calculan UNA vez: si se recalcularan después
+   *  de cada foto, la lista seguiría viendo vacío el espacio recién ocupado
+   *  y todas las fotos caerían en el mismo. */
   const subirVarias = async (files: FileList | File[]) => {
     const imgs = Array.from(files).filter((f) => /^image\//.test(f.type));
-    for (let i = 0; i < imgs.length; i++) {
-      const vacio = fotos.findIndex((f) => f === null);
-      if (vacio === -1) break;
-      await subirFoto(imgs[i], vacio);
+    const tomados = new Set(fotos.map((f, i) => (f ? i : -1)).filter((i) => i >= 0));
+    const libres: number[] = [];
+    for (const s of slots) {
+      if (tomados.has(s.idx)) continue;
+      tomados.add(s.idx);
+      libres.push(s.idx);
+    }
+    for (let i = 0; i < imgs.length && i < libres.length; i++) {
+      await subirFoto(imgs[i], libres[i]);
     }
   };
 
@@ -563,6 +630,15 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     </section>
   );
 
+  // Fotos ya puestas en espacios visibles.
+  const asignadas = slots.filter((s) => fotos[s.idx]).length;
+  const nombreModulo = (tipo: string) => (lang === 'en' ? MODULE_NAMES_EN : MODULE_NAMES)[tipo] || tipo;
+  // Lo que el cliente llenó pero el diseño no tiene va aparte: es lo único que
+  // requiere hacer algo (agregar la sección en el editor).
+  const omitidos = preview?.report?.skipped || [];
+  const faltantesEnDiseno = omitidos.filter((s) => s.reason === MOTIVO_SIN_SECCION);
+  const demasOmitidos = omitidos.filter((s) => s.reason !== MOTIVO_SIN_SECCION);
+
   // El preview tiene 3 estados: generando la base → preview vivo → error de generación
   const previewPanel = (
     <div className="flex flex-col h-full bg-white rounded-3xl border border-pink-200 shadow-sm overflow-hidden">
@@ -601,10 +677,16 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       {!generating && !genError && preview && (
         <div className="px-4 py-3 border-t border-pink-100 text-xs text-gray-600 space-y-1 max-h-40 overflow-y-auto">
           {(preview.missing || []).length > 0 && <p className="text-red-600"><b>{tx('Falta:', 'Missing:')}</b> {(preview.missing || []).map((m) => m.label).join(' · ')}</p>}
-          {(preview.report?.skipped || []).length > 0 && (
-            <p><b>{tx('No aparecerán:', 'Will not appear:')}</b> {(preview.report?.skipped || []).map((s) => `${(lang === 'en' ? MODULE_NAMES_EN : MODULE_NAMES)[s.type] || s.type} (${lang === 'en' ? (MOTIVO_EN[s.reason] || s.reason) : (s.reason || '').replace(/\.$/, '').toLowerCase()})`).join(' · ')}</p>
+          {preview.traduccion && !preview.traduccion.completa && (
+            <p className="text-amber-700">{tx('Algunos textos no pudieron traducirse al inglés y siguen en español; puedes corregirlos en el editor.', 'Some texts could not be translated into English and are still in Spanish; you can fix them in the editor.')}</p>
           )}
-          {(preview.report?.warnings || []).length > 0 && <p className="text-amber-700"><b>Revisa:</b> {(preview.report?.warnings || []).map((w) => `${MODULE_NAMES[w.type] || w.type}: ${w.kind}`).join(' · ')}</p>}
+          {faltantesEnDiseno.length > 0 && (
+            <p className="text-amber-700"><b>{tx('Tu diseño no tiene sección para:', 'Your design has no section for:')}</b> {faltantesEnDiseno.map((s) => nombreModulo(s.type)).join(', ')} {tx('(puedes agregarlas en el editor).', '(you can add them in the editor).')}</p>
+          )}
+          {demasOmitidos.length > 0 && (
+            <p><b>{tx('No aparecerán:', 'Will not appear:')}</b> {demasOmitidos.map((s) => `${nombreModulo(s.type)} (${lang === 'en' ? (MOTIVO_EN[s.reason] || s.reason) : (s.reason || '').replace(/\.$/, '').toLowerCase()})`).join(' · ')}</p>
+          )}
+          {(preview.report?.warnings || []).length > 0 && <p className="text-amber-700"><b>{tx('Revisa:', 'Check:')}</b> {(preview.report?.warnings || []).map((w) => `${nombreModulo(w.type)}: ${w.kind}`).join(' · ')}</p>}
         </div>
       )}
     </div>
@@ -745,8 +827,10 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                           fotosTargetSlot.current = null;
                           e.target.value = '';
                         }} />
-                      {fotos.filter(Boolean).length > 0 && (
-                        <p className="text-[11px] text-emerald-600 font-medium">{fotos.filter(Boolean).length} {lang === 'en' ? 'of' : 'de'} {slots.length} {lang === 'en' ? 'photos assigned — check the preview.' : 'fotos asignadas — mira el preview.'}</p>
+                      {/* Solo cuentan las fotos de los espacios que se ven: las
+                          de espacios ocultos (padrinos que no se llenaron) no. */}
+                      {asignadas > 0 && (
+                        <p className="text-[11px] text-emerald-600 font-medium">{asignadas} {lang === 'en' ? 'of' : 'de'} {slots.length} {lang === 'en' ? 'photos assigned — check the preview.' : 'fotos asignadas — mira el preview.'}</p>
                       )}
                     </>
                   )}

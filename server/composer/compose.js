@@ -30,7 +30,8 @@ const SKIP_REASONS = {
   data: 'Sin datos para esta sección.',
   flag: 'No se pidió.',
   missingModule: 'El diseño no tiene esta sección.',
-  noSlots: 'El diseño no tiene espacio para estos datos.'
+  noSlots: 'El diseño no tiene espacio para estos datos.',
+  emptySection: 'La sección no tiene nada que mostrar con tus datos.'
 };
 
 function skipReason(when) {
@@ -188,13 +189,14 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
   const report = { modules: [], skipped: [], warnings: [] };
   const planByType = new Map(pack.modules.map((s) => [s.type, s]));
   const instancias = new Map();   // nº de secciones vistas por tipo
-  const ultimoHtml = new Map();   // última sección llenada por tipo (plantilla para clonar)
+  const cubierto = new Set();     // tipos que el propio diseño muestra en otra sección (ver writeDetalles)
+  const plantillas = new Map();   // última sección del tipo, SIN llenar (molde para clonar)
   const ultimoNodo = new Map();   // último nodo insertado por tipo (ancla para clonar)
 
   // Llena una sección y devuelve { html, warnings } | null (sin insertar nada).
   const llenar = (sectionHtml, type, id, extra = {}) => {
     const r = fillModule({ section: sectionHtml, id, type }, ctx, extra);
-    return r.ok ? { html: r.html, warnings: r.warnings } : null;
+    return r.ok ? { html: r.html, warnings: r.warnings, cubre: r.cubre || [] } : null;
   };
   // Inserta los nodos de htmlStr ANTES de ref (o al final si ref es null) y
   // devuelve el último nodo insertado.
@@ -232,31 +234,45 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     const plantilla = sec.outerHTML;
     sec.remove();
     const done = llenar(plantilla, type, id, extra);
-    if (!done) { report.skipped.push({ type, reason: SKIP_REASONS.noSlots }); continue; }
+    // A section that ended up empty (all of it was sample content) is not a
+    // design without room for the data: the two are told apart in the report.
+    if (!done) { report.skipped.push({ type, reason: step ? SKIP_REASONS.noSlots : SKIP_REASONS.emptySection }); continue; }
     const last = insertarEn(done.html, siguiente && siguiente.parentNode === body ? siguiente : null);
-    ultimoHtml.set(type, done.html);
+    for (const t of done.cubre) cubierto.add(t);
+    plantillas.set(type, plantilla);
     if (last) ultimoNodo.set(type, last);
     report.modules.push({ type, id, borrowedFrom: null, instance: n });
     for (const w of done.warnings) report.warnings.push({ type, ...w });
   }
 
   // Ítems repetidos sin sección propia (2ª ubicación, 3er par de padrinos…):
-  // se clona la última sección llenada del tipo y se rellena tras ella.
+  // se clona la sección del tipo, tal como era ANTES de llenarse, y se rellena
+  // tras la anterior. Clonar la ya llenada llevaba a la copia lo que al
+  // anterior le sobró o le faltó (sin dirección, sin hora…).
   for (const step of pack.modules) {
     if (!step.repeatPer) continue;
     const items = data[step.repeatPer] || [];
     const base = instancias.get(step.type) || 0;
     const extraItems = items.slice(base);
-    if (!extraItems.length || !ultimoHtml.has(step.type)) continue;
+    if (!extraItems.length || !plantillas.has(step.type)) continue;
     let ancla = ultimoNodo.get(step.type);
     for (let i = 0; i < extraItems.length; i++) {
-      const done = llenar(ultimoHtml.get(step.type), step.type, step.type, { item: extraItems[i], instance: base + i + 1 });
+      const done = llenar(plantillas.get(step.type), step.type, step.type, { item: extraItems[i], instance: base + i + 1 });
       if (!done) continue;
       const last = insertarEn(done.html, ancla && ancla.parentNode === body ? ancla.nextSibling : null);
       if (last) { ancla = last; ultimoNodo.set(step.type, last); }
       report.modules.push({ type: step.type, id: step.type, borrowedFrom: null, instance: base + i + 1 });
       for (const w of done.warnings) report.warnings.push({ type: step.type, ...w });
     }
+  }
+
+  // Data the customer filled for a section the design does not have (the
+  // design was generated before they filled the form): it is reported instead
+  // of dropped in silence, so the customer can add it from the editor.
+  for (const step of pack.modules) {
+    if (step.when === 'always' || instancias.has(step.type) || cubierto.has(step.type)) continue;
+    if (!moduleConditionMet(step.when, data, { hasRsvp })) continue;
+    report.skipped.push({ type: step.type, reason: SKIP_REASONS.missingModule });
   }
 
   let finalHtml = '<!DOCTYPE html>\n' + (document.documentElement ? document.documentElement.outerHTML : body.innerHTML);

@@ -94,6 +94,47 @@ export const textoEditable = (el: HTMLElement, rutaTexto?: number[] | null): str
 
 const camelToKebab = (k: string): string => k.replace(/([A-Z])/g, '-$1').toLowerCase();
 
+// ---------------------------------------------------------------------------
+// Foto de fondo en una capa hija
+// ---------------------------------------------------------------------------
+// Los módulos del rack no ponen la foto de fondo en la sección: la ponen en un
+// hijo por detrás del texto (`position:absolute; inset:0; z-index:-1`). La
+// sección forma su propio contexto de apilado, así que su fondo y su sombra
+// interior quedan POR DETRÁS de esa capa y no se veían. El velo y el cambio de
+// foto van entonces en la capa: la foto en data-im-foto, el velo en data-im-velo.
+const ATTR_FOTO = 'data-im-foto';
+const ATTR_VELO = 'data-im-velo';
+
+/** La capa (hija del elemento) que trae la foto de fondo, o null si la foto está en el propio elemento. */
+export const capaDeFotoDe = (el: HTMLElement): HTMLElement | null => {
+  const marcada = el.querySelector(`[${ATTR_FOTO}]`);
+  if (marcada) return marcada as HTMLElement;
+  let capa: HTMLElement | null = null;
+  for (const h of Array.from(el.querySelectorAll<HTMLElement>('[style]'))) {
+    const s = h.style;
+    if (!/^(absolute|fixed)$/.test(s.position) || !(Number(s.zIndex) < 0) || !/url\(/i.test(s.backgroundImage || '')) continue;
+    capa = h;
+  }
+  return capa;
+};
+
+/** La sombra interior que hace de velo sobre una foto ("inset 0 0 0 9999px color"): su color; null si no es un velo. */
+const veloDe = (sombra: string): string | null => {
+  if (!sombra) return '';
+  const m = /^inset 0 0 0 [\d.]+px (.+)$/.exec(sombra.trim());
+  return m ? m[1].trim() : null;
+};
+
+const pintarCapa = (capa: HTMLElement): void => {
+  const foto = capa.getAttribute(ATTR_FOTO) ?? capa.style.backgroundImage;
+  const velo = capa.getAttribute(ATTR_VELO) || '';
+  const imagen = foto ? (velo ? `linear-gradient(${velo}, ${velo}), ${foto}` : foto) : '';
+  // La foto del diseño se declaró sin prioridad: el fondo del módulo (si lo hay) sigue mandando.
+  if (capa.style.getPropertyPriority('background-image') === 'important') capa.style.removeProperty('background-image');
+  if (imagen) capa.style.setProperty('background-image', imagen);
+  else capa.style.removeProperty('background-image');
+};
+
 const ponerAtributo = (el: HTMLElement, nombre: string, valor: string): void => {
   if (nombre === 'animationClass') {
     for (const clase of CLASES_DE_ANIMACION) {
@@ -103,6 +144,12 @@ const ponerAtributo = (el: HTMLElement, nombre: string, valor: string): void => 
     return;
   }
   if (nombre === 'bgImage') {
+    const capa = capaDeFotoDe(el);
+    if (capa) {
+      capa.setAttribute(ATTR_FOTO, valor ? `url("${valor}")` : '');
+      pintarCapa(capa);
+      return;
+    }
     if (valor) {
       const fondo = `url("${valor}")`;
       if (el.style.getPropertyValue('background-image') !== fondo) el.style.setProperty('background-image', fondo, 'important');
@@ -175,6 +222,18 @@ export const aplicarEdicionEnElemento = (el: HTMLElement, edicion: EdicionElemen
         }
         continue;
       }
+      if (propiedad === 'boxShadow') {
+        // El velo va sobre la capa de la foto; en el elemento no se vería.
+        const capa = capaDeFotoDe(el);
+        const velo = veloDe(valor);
+        if (capa && velo !== null) {
+          if (velo) capa.setAttribute(ATTR_VELO, velo);
+          else capa.removeAttribute(ATTR_VELO);
+          pintarCapa(capa);
+          if (!velo) el.style.removeProperty('box-shadow');
+          continue;
+        }
+      }
       if (valor) {
         if ((el.style as CSSStyleDeclaration & Record<string, string>)[propiedad] !== valor) {
           (el.style as CSSStyleDeclaration & Record<string, string>)[propiedad] = valor;
@@ -219,6 +278,11 @@ export const nodosAAlternar = (doc: Document, objetivo: Visibilidad): HTMLElemen
     const el = buscarElemento(doc, objetivo.geminiId);
     return el ? [el] : [];
   }
+  // Un módulo es su <section>: el nombre que llega es el identificador exacto
+  // de la sección y se oculta o muestra entera, con todo lo que tiene dentro.
+  const seccion = Array.from(doc.querySelectorAll('section[data-gemini-id]'))
+    .find((el) => el.getAttribute('data-gemini-id') === objetivo.modulo) as HTMLElement | undefined;
+  if (seccion) return [seccion];
   const delModulo = Array.from(doc.querySelectorAll('[data-gemini-id]'))
     .filter((el) => esDelModulo(el.getAttribute('data-gemini-id') || '', objetivo.modulo)) as HTMLElement[];
   if (delModulo.length === 0) return [];

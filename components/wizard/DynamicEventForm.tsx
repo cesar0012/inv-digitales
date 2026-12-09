@@ -97,10 +97,33 @@ const OTROS_EN: Record<string, string> = {
   'Lugar': 'place', 'Momento': 'moment', 'Opción de regalo': 'gift option',
   'Dama de honor': 'bridesmaid', 'Caballero de honor': 'groomsman',
   'Damas': 'Bridesmaids', 'Chambelanes': 'Escorts',
-  'Damas de honor': 'Bridesmaids', 'Caballeros de honor': 'Groomsmen'
+  'Damas de honor': 'Bridesmaids', 'Caballeros de honor': 'Groomsmen',
+  'Primera persona': 'First person', 'Segunda persona': 'Second person',
+  'Nombre y Nombre Apellido': 'First and last names',
+  'Parroquia, salón, jardín…': 'Church, hall, garden…',
+  'Calle, número, colonia, ciudad': 'Street, number, neighborhood, city',
+  'Recepción, cena, vals…': 'Reception, dinner, waltz…',
+  'Tienda y número de evento, o una nota': 'Store and event number, or a note',
+  'Lo que escribas aquí será visible para cualquiera que tenga el enlace de la invitación. Evita publicar números de cuenta completos.': 'Anything you write here will be visible to anyone with the invitation link. Avoid posting full account numbers.',
+  'Puedes agregar hasta 4 lugares.': 'You can add up to 4 places.'
 };
 /** Un texto de ayuda en el idioma elegido; si no hay traducción, tal como vino. */
 const ayudaEn = (lang: string, texto?: string): string | undefined => (lang === 'en' && texto ? OTROS_EN[texto.trim()] || texto : texto);
+
+/** Sugerencias de las listas (parentesco, tipo de padrinazgo, lugar…): el
+ *  pack las manda en español. En inglés se ofrecen ya traducidas, así la
+ *  persona ve y elige el texto en su idioma. */
+const OPCION_EN: Record<string, string> = {
+  'Mamá': 'Mom', 'Papá': 'Dad', 'Madrastra': 'Stepmother', 'Padrastro': 'Stepfather', 'Tutor': 'Guardian', 'Tutora': 'Guardian',
+  'Abuela': 'Grandmother', 'Abuelo': 'Grandfather',
+  'Velación': 'Wedding witnesses', 'Anillos': 'Rings', 'Anillo': 'Ring', 'Arras': 'Arras coins', 'Lazo': 'Lasso', 'Biblia y rosario': 'Bible and rosary',
+  'Cojines': 'Cushions', 'Ramo': 'Bouquet', 'Brindis': 'Toast', 'Pastel': 'Cake', 'Testigos civiles': 'Civil witnesses',
+  'Bautizo': 'Baptism', 'Confirmación': 'Confirmation', 'Primera comunión': 'First Communion', 'Medalla': 'Medal', 'Recuerdos': 'Keepsakes',
+  'Ceremonia religiosa': 'Religious ceremony', 'Misa': 'Mass', 'Ceremonia civil': 'Civil ceremony', 'Recepción': 'Reception', 'Fiesta': 'Party',
+  'Formal': 'Formal', 'Etiqueta / Black tie': 'Black tie', 'Cóctel': 'Cocktail', 'Casual elegante': 'Smart casual', 'Vaquero': 'Western', 'Temático': 'Themed',
+  'Mesa de regalos': 'Gift table', 'Lluvia de sobres': 'Card box', 'Transferencia': 'Bank transfer'
+};
+const opcionEn = (lang: string, opcion: string): string => (lang === 'en' ? OPCION_EN[opcion.trim()] || opcion : opcion);
 
 const SectionTitle: React.FC<{ label: string }> = ({ label }) => <>{label}</>;
 
@@ -132,11 +155,23 @@ interface FieldInputProps {
   invalid: boolean;
   id: string;
   data: EventFormData;
+  /** Id del paquete de evento (boda, quinceanera…): algunas ayudas dependen de él. */
+  evento?: string;
 }
 
-const FieldInput: React.FC<FieldInputProps> = ({ field, value, onChange, invalid, id, data }) => {
+const FieldInput: React.FC<FieldInputProps> = ({ field, value, onChange, invalid, id, data, evento }) => {
   const { lang } = useLanguage();
   const label = lang === 'en' ? labelEn(field.label) : field.label;
+  /** La ayuda en el idioma elegido. El ejemplo de la frase de portada cambia
+   *  según el evento: no es lo mismo unos XV años que una boda. */
+  const ayuda = (): string | undefined => {
+    const texto = field.placeholder;
+    if (lang !== 'en' || !texto) return texto;
+    if (/^Ej\.: Mis XV años$/i.test(texto.trim()) && !/quince|xv/i.test(evento || '')) {
+      return /boda|wedding/i.test(evento || '') ? 'E.g. We’re getting married!' : 'E.g. Our special day';
+    }
+    return ayudaEn(lang, texto);
+  };
   if (field.type === 'checkbox') {
     return (
       <label htmlFor={id} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none py-2">
@@ -146,15 +181,15 @@ const FieldInput: React.FC<FieldInputProps> = ({ field, value, onChange, invalid
     );
   }
   if (field.type === 'textarea') {
-    return <textarea id={id} rows={3} value={String(value || '')} onChange={(e) => onChange(e.target.value)} placeholder={ayudaEn(lang, field.placeholder)} className={inputClass(invalid) + ' resize-none'} />;
+    return <textarea id={id} rows={3} value={String(value || '')} onChange={(e) => onChange(e.target.value)} placeholder={ayuda()} className={inputClass(invalid) + ' resize-none'} />;
   }
   if (field.type === 'select' && field.optionsFrom) {
     return (
       <select id={id} value={String(value || '')} onChange={(e) => onChange(e.target.value)} className={inputClass(invalid)}>
-        <option value="">Selecciona…</option>
+        <option value="">{lang === 'en' ? 'Select…' : 'Selecciona…'}</option>
         {field.optionsFrom.map((o) => {
           const fromData = o.labelFrom ? String(data[o.labelFrom] || '').trim() : '';
-          return <option key={o.value} value={o.value}>{fromData || o.fallback || o.value}</option>;
+          return <option key={o.value} value={o.value}>{fromData || ayudaEn(lang, o.fallback) || o.fallback || o.value}</option>;
         })}
       </select>
     );
@@ -162,8 +197,8 @@ const FieldInput: React.FC<FieldInputProps> = ({ field, value, onChange, invalid
   if (field.type === 'select' && !field.allowCustom) {
     return (
       <select id={id} value={String(value || '')} onChange={(e) => onChange(e.target.value)} className={inputClass(invalid)}>
-        <option value="">Selecciona…</option>
-        {(field.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
+        <option value="">{lang === 'en' ? 'Select…' : 'Selecciona…'}</option>
+        {(field.options || []).map((o) => <option key={o} value={o}>{opcionEn(lang, o)}</option>)}
       </select>
     );
   }
@@ -172,13 +207,13 @@ const FieldInput: React.FC<FieldInputProps> = ({ field, value, onChange, invalid
     const listId = `${id}-options`;
     return (
       <>
-        <input id={id} list={listId} value={String(value || '')} onChange={(e) => onChange(e.target.value)} placeholder={ayudaEn(lang, field.placeholder) || (lang === 'en' ? 'Choose or type…' : 'Elige o escribe…')} className={inputClass(invalid)} />
-        <datalist id={listId}>{(field.options || []).map((o) => <option key={o} value={o} />)}</datalist>
+        <input id={id} list={listId} value={String(value || '')} onChange={(e) => onChange(e.target.value)} placeholder={ayuda() || (lang === 'en' ? 'Choose or type…' : 'Elige o escribe…')} className={inputClass(invalid)} />
+        <datalist id={listId}>{(field.options || []).map((o) => <option key={o} value={opcionEn(lang, o)} />)}</datalist>
       </>
     );
   }
   const type = field.type === 'url' ? 'url' : field.type === 'date' ? 'date' : field.type === 'time' ? 'time' : 'text';
-  return <input id={id} type={type} value={String(value || '')} onChange={(e) => onChange(e.target.value)} placeholder={ayudaEn(lang, field.placeholder)} className={inputClass(invalid)} />;
+  return <input id={id} type={type} value={String(value || '')} onChange={(e) => onChange(e.target.value)} placeholder={ayuda()} className={inputClass(invalid)} />;
 };
 
 const Label: React.FC<{ field: FieldDef; htmlFor: string }> = ({ field, htmlFor }) => {
@@ -196,14 +231,18 @@ interface RepeatProps {
   onChange: (items: RepeatItem[]) => void;
   missingKeys: Set<string>;
   data: EventFormData;
+  evento?: string;
 }
 
-const RepeatGroup: React.FC<RepeatProps> = ({ field, items, onChange, missingKeys, data }) => {
+const RepeatGroup: React.FC<RepeatProps> = ({ field, items, onChange, missingKeys, data, evento }) => {
   const { lang } = useLanguage();
+  // El nombre de cada fila ("Persona 3", "Lugar 1"…) también va en el idioma elegido.
   const itemLabelText = () => {
     const base = field.itemLabel || (lang === 'en' ? 'Item' : 'Elemento');
-    return lang === 'en' ? LABEL_ITEM_EN[base.trim()] || base : base;
+    const texto = lang === 'en' ? (LABEL_ITEM_EN[base.trim()] || ayudaEn(lang, base) || base) : base;
+    return lang === 'en' ? texto.charAt(0).toUpperCase() + texto.slice(1) : texto;
   };
+  const nombreItem = () => (lang === 'en' ? String(itemLabelText()).toLowerCase() : field.itemLabel || 'elemento');
   const update = (index: number, key: string, value: string | boolean) => {
     const next = items.map((it, i) => (i === index ? { ...it, [key]: value } : it));
     onChange(next);
@@ -224,7 +263,7 @@ const RepeatGroup: React.FC<RepeatProps> = ({ field, items, onChange, missingKey
     <div className="flex flex-col gap-3">
       {field.notice && (
         <p className="flex items-start gap-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-          <Info className="w-4 h-4 shrink-0 mt-0.5" /> {field.notice}
+          <Info className="w-4 h-4 shrink-0 mt-0.5" /> {ayudaEn(lang, field.notice)}
         </p>
       )}
       {items.map((item, index) => (
@@ -232,9 +271,9 @@ const RepeatGroup: React.FC<RepeatProps> = ({ field, items, onChange, missingKey
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-semibold text-pink-700">{itemLabelText()} {index + 1}</span>
             <div className="flex items-center gap-1">
-              <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label="Subir" className="p-1.5 rounded-lg text-gray-500 hover:bg-white disabled:opacity-30"><ChevronUp className="w-4 h-4" /></button>
-              <button type="button" onClick={() => move(index, 1)} disabled={index === items.length - 1} aria-label="Bajar" className="p-1.5 rounded-lg text-gray-500 hover:bg-white disabled:opacity-30"><ChevronDown className="w-4 h-4" /></button>
-              <button type="button" onClick={() => removeAt(index)} aria-label={`Quitar ${field.itemLabel || 'elemento'} ${index + 1}`} className="p-1.5 rounded-lg text-gray-500 hover:bg-white hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
+              <button type="button" onClick={() => move(index, -1)} disabled={index === 0} aria-label={lang === 'en' ? 'Move up' : 'Subir'} className="p-1.5 rounded-lg text-gray-500 hover:bg-white disabled:opacity-30"><ChevronUp className="w-4 h-4" /></button>
+              <button type="button" onClick={() => move(index, 1)} disabled={index === items.length - 1} aria-label={lang === 'en' ? 'Move down' : 'Bajar'} className="p-1.5 rounded-lg text-gray-500 hover:bg-white disabled:opacity-30"><ChevronDown className="w-4 h-4" /></button>
+              <button type="button" onClick={() => removeAt(index)} aria-label={lang === 'en' ? `Remove ${nombreItem()} ${index + 1}` : `Quitar ${field.itemLabel || 'elemento'} ${index + 1}`} className="p-1.5 rounded-lg text-gray-500 hover:bg-white hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -244,7 +283,7 @@ const RepeatGroup: React.FC<RepeatProps> = ({ field, items, onChange, missingKey
               return (
                 <div key={f.key} className={`flex flex-col gap-1 ${wide ? 'sm:col-span-2' : ''}`}>
                   <Label field={f} htmlFor={id} />
-                  <FieldInput field={f} id={id} data={data} value={item[f.key] ?? ''} invalid={missingKeys.has(`${field.key}.${index}.${f.key}`)} onChange={(v) => update(index, f.key, v)} />
+                  <FieldInput field={f} id={id} data={data} evento={evento} value={item[f.key] ?? ''} invalid={missingKeys.has(`${field.key}.${index}.${f.key}`)} onChange={(v) => update(index, f.key, v)} />
                 </div>
               );
             })}
@@ -252,7 +291,7 @@ const RepeatGroup: React.FC<RepeatProps> = ({ field, items, onChange, missingKey
         </div>
       ))}
       {atMax ? (
-        <p className="text-xs text-gray-500">{field.maxNotice || `Máximo ${field.max}.`}</p>
+        <p className="text-xs text-gray-500">{ayudaEn(lang, field.maxNotice) || (lang === 'en' ? `Maximum ${field.max}.` : `Máximo ${field.max}.`)}</p>
       ) : (
         <button type="button" onClick={add} className={`self-start flex items-center gap-2 px-4 py-2 rounded-xl border-2 border-dashed ${groupMissing ? 'border-red-300 text-red-500' : 'border-pink-300 text-pink-600'} hover:bg-pink-50 text-sm font-semibold transition-colors`}>
           <Plus className="w-4 h-4" /> {items.length === 0 ? `${lang === 'en' ? 'Add' : 'Agregar'} ${String(ayudaEn(lang, field.itemLabel) || field.itemLabel || '').toLowerCase()}` : ayudaEn(lang, field.addLabel) || (lang === 'en' ? 'Add another' : 'Agregar otro')}
@@ -262,10 +301,10 @@ const RepeatGroup: React.FC<RepeatProps> = ({ field, items, onChange, missingKey
   );
 };
 
-const Section: React.FC<{ section: SectionDef; data: EventFormData; set: (k: string, v: EventFormData[string]) => void; missingKeys: Set<string> }> = ({ section, data, set, missingKeys }) => {
+const Section: React.FC<{ section: SectionDef; data: EventFormData; set: (k: string, v: EventFormData[string]) => void; missingKeys: Set<string>; evento?: string }> = ({ section, data, set, missingKeys, evento }) => {
   const { lang } = useLanguage();
   return (
-  <section className="bg-white/80 rounded-3xl border border-pink-200 shadow-sm p-5 flex flex-col gap-4" aria-labelledby={`sec-${section.id}`}>
+    <section className="bg-white/80 rounded-3xl border border-pink-200 shadow-sm p-5 flex flex-col gap-4" aria-labelledby={`sec-${section.id}`}>
     <div>
       <h3 id={`sec-${section.id}`} className="text-lg font-bold text-gray-800">{lang === 'en' ? (SECTION_TITLE_EN[section.title.trim()] || section.title) : section.title}</h3>
       {section.description && lang !== 'en' && <p className="text-sm text-gray-500 mt-0.5">{section.description}</p>}
@@ -275,7 +314,7 @@ const Section: React.FC<{ section: SectionDef; data: EventFormData; set: (k: str
         return (
           <div key={field.key} className="flex flex-col gap-2">
             {field.title && <h4 className="text-sm font-semibold text-gray-700">{ayudaEn(lang, field.title)}</h4>}
-            <RepeatGroup field={field} items={(data[field.key] as RepeatItem[]) || []} onChange={(items) => set(field.key, items)} missingKeys={missingKeys} data={data} />
+            <RepeatGroup field={field} items={(data[field.key] as RepeatItem[]) || []} onChange={(items) => set(field.key, items)} missingKeys={missingKeys} data={data} evento={evento} />
           </div>
         );
       }
@@ -283,7 +322,7 @@ const Section: React.FC<{ section: SectionDef; data: EventFormData; set: (k: str
       return (
         <div key={field.key} className="flex flex-col gap-1">
           <Label field={field} htmlFor={id} />
-          <FieldInput field={field} id={id} data={data} value={(data[field.key] as string | boolean) ?? ''} invalid={missingKeys.has(field.key)} onChange={(v) => set(field.key, v)} />
+          <FieldInput field={field} id={id} data={data} evento={evento} value={(data[field.key] as string | boolean) ?? ''} invalid={missingKeys.has(field.key)} onChange={(v) => set(field.key, v)} />
         </div>
       );
     })}
@@ -295,7 +334,7 @@ export const DynamicEventForm: React.FC<Props> = ({ pack, data, onChange, missin
   const set = (key: string, value: EventFormData[string]) => onChange({ ...data, [key]: value });
   return (
     <div className="flex flex-col gap-4">
-      {pack.sections.map((s) => <Section key={s.id} section={s} data={data} set={set} missingKeys={missingKeys} />)}
+      {pack.sections.map((s) => <Section key={s.id} section={s} data={data} set={set} missingKeys={missingKeys} evento={pack.id} />)}
     </div>
   );
 };

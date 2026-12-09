@@ -9,7 +9,7 @@ import { EventWizard, WizardResult } from './wizard/EventWizard';
 import { SelectedElement, Attachment, ProjectPage, InvitationMetadata, EditorConfig, LocalImageFile } from '../types';
 import { IMAGE_SOURCES } from '../constants';
 import { generateWebProject, addModuleToProject, modifyProjectDesign, iterateModule, aiFillEventData } from '../services/aiService';
-import { resolveSchema, missingRequired, applyDeterministicData, adaptContextoEvento, adaptarVocabularioEvento, collectTextTargets, applyTextByIndex } from '../server/eventDataSchema.js';
+import { resolveSchema, missingRequired, applyDeterministicData, adaptContextoEvento, adaptarVocabularioEvento, collectTextTargets, applyTextByIndex, parecePlaceholder } from '../server/eventDataSchema.js';
 import type { MetricasElemento } from './editor/friendlyStyles';
 import {
   aplicarEdicionEnElemento, alternarOculto, buscarElemento, cambiarElementoEnCodigo,
@@ -51,10 +51,18 @@ export const EditorView: React.FC = () => {
   const { user: authUser, token } = useAuth();
   const userId = authUser?.id.toString() || '';
   const purchaseId = searchParams.get('purchaseId') || '';
-  const activePlan = authUser?.plans?.find(p => p.purchase_id === purchaseId)
+  // El plan de la dirección manda. Su identificador llega como texto en la
+  // dirección y la sesión lo trae como número: comparados tal cual nunca
+  // coincidían y el editor tomaba otro plan del usuario.
+  const activePlan = authUser?.plans?.find(p => String(p.purchase_id) === String(purchaseId))
     || authUser?.plans?.find(p => (p.iteration_credits - p.iteration_used) > 0)
     || authUser?.plans?.[0];
-  const iterationAvailable = activePlan ? Math.max(0, activePlan.iteration_credits - activePlan.iteration_used) : 0;
+  // Iteraciones hechas en esta visita, por plan. El usuario de la sesión trae
+  // el conteo de cuando entró: sin esto, el contador seguía marcando las que ya se gastaron.
+  const [iteracionesHechas, setIteracionesHechas] = useState<Record<string, number>>({});
+  const iterationAvailable = activePlan
+    ? Math.max(0, activePlan.iteration_credits - activePlan.iteration_used - (iteracionesHechas[String(activePlan.purchase_id)] || 0))
+    : 0;
   const effectivePurchaseId = activePlan?.purchase_id || purchaseId;
   
   const [hasStarted, setHasStarted] = useState(false);
@@ -426,10 +434,14 @@ export const EditorView: React.FC = () => {
       let ops: { i: number; t: string }[] = [];
       try {
         const targets = collectTextTargets(doc);
-        if (targets.length > 0) {
-          const res = await aiFillEventData(editorConfig.eventType, currentData, targets);
-          ops = res.items || [];
-        }
+      if (targets.length > 0) {
+        const res = await aiFillEventData(editorConfig.eventType, currentData, targets);
+        // Fuera del final de la generación (la ventana "Completar datos del
+        // evento"), la IA solo escribe sobre textos de ejemplo. Sin esto
+        // reescribía textos de verdad: llegó a poner "Lluvia de sobres" en
+        // el rótulo "Teléfono" de la confirmación.
+        ops = (res.items || []).filter((op) => opts?.force || parecePlaceholder(targets[Number(op.i)]?.t || ''));
+      }
       } catch (err: any) {
         console.warn('[EVENT-DATA] pase IA no disponible, continúo con determinista:', err?.message);
       }
@@ -730,13 +742,15 @@ export const EditorView: React.FC = () => {
 
     let moduleHtml = '';
     let imageMap: Record<string, string> = {};
+    // En modo modificación, el módulo tal como está ahora en la invitación.
+    let rawModuleHtml = '';
 
     try {
       if (mode === 'modify') {
         if (!targetModuleName) {
           throw new Error('Debes seleccionar un módulo para modificar.');
         }
-        const rawModuleHtml = extractModuleHtml(activePage.code, targetModuleName);
+        rawModuleHtml = extractModuleHtml(activePage.code, targetModuleName);
         if (!rawModuleHtml) {
           throw new Error('No se pudo extraer el HTML del módulo seleccionado.');
         }
@@ -774,7 +788,13 @@ export const EditorView: React.FC = () => {
 
       // Ningún elemento del módulo nuevo puede repetir un identificador que ya
       // está en la invitación: el editor tomaría siempre el primero que encuentre.
-      const idsEnUso = new Set(contextoDeEstilo.ids);
+      // Al MODIFICAR, los del módulo que se va a reemplazar no cuentan: si no,
+      // el módulo corregido volvía con todos sus identificadores renombrados
+      // ("itinerario-agenda-2") por chocar consigo mismo.
+      const idsDelModulo = new Set(Array.from(rawModuleHtml.matchAll(/data-gemini-id="([^"]+)"/g)).map((m) => m[1]));
+      const idsEnUso = new Set(mode === 'modify'
+        ? contextoDeEstilo.ids.filter((id) => !idsDelModulo.has(id) || contextoDeEstilo.ids.indexOf(id) !== contextoDeEstilo.ids.lastIndexOf(id))
+        : contextoDeEstilo.ids);
       const moduloSinChoques = generatedModuleHtml.replace(/data-gemini-id="([^"]+)"/g, (entero, id: string) => {
         if (!idsEnUso.has(id)) { idsEnUso.add(id); return entero; }
         let n = 2;
@@ -797,6 +817,9 @@ export const EditorView: React.FC = () => {
       setHasUnsavedChanges(true);
       setSelectedModuleName(null);
       setIsModuleSelectionMode(false);
+      // La iteración se cobró en el servidor: el contador la descuenta desde ya.
+      const planIterado = String(effectivePurchaseId);
+      setIteracionesHechas((prev) => ({ ...prev, [planIterado]: (prev[planIterado] || 0) + 1 }));
     } catch (error: any) {
       console.error(error);
       alert(`Error al iterar módulo: ${error.message}`);
@@ -1412,7 +1435,10 @@ export const EditorView: React.FC = () => {
         isSelectionMode={isSelectionMode}
         selectedElementId={selectedElement?.geminiId || null}
         isModuleSelectionMode={isModuleSelectionMode}
-        onModuleClick={(moduleName) => setSelectedModuleName(moduleName)}
+        // Al elegir un módulo se deja de elegir: el panel pasa a decir cuál quedó
+        // ("Seleccionado: …") y ofrece cambiarlo. Antes el modo seguía activo y
+        // no se sabía qué módulo se iba a modificar.
+        onModuleClick={(moduleName) => { setSelectedModuleName(moduleName); setIsModuleSelectionMode(false); }}
       />
 
       {/* Al crear la invitación: su enlace y cómo compartirlo. */}

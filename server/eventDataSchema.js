@@ -302,7 +302,8 @@ export const DETERMINISTIC_RULES = [
 // placeholder-ish (nunca encima de datos reales ya escritos).
 // ---------------------------------------------------------------------------
 const PLACEHOLDER_ISH = /^(nombre|nombres|pap[áa]s?|mam[áa]|madrina|padrino|padres|lugar|direcci[oó]n|calle|avenida|camino|hora|fecha|dd\b|c[oó]digo|formal|vestimenta|pendiente|por confirmar|tu presencia|escribe aqu[ií]|mis padres|mis padrinos)/i;
-const parecePlaceholder = (t) => {
+/** Si un texto es un ejemplo del diseño ("Nombre Apellido", "Fecha del evento", "17:00 hrs") y no un dato. */
+export const parecePlaceholder = (t) => {
   const s = norm(t);
   if (!s) return true;
   if (s.length > 64) return false;

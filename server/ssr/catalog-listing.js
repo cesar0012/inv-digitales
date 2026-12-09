@@ -19,6 +19,7 @@ import { fileURLToPath } from 'url';
 import { hasOgScreenshot, ogScreenshotFile } from '../screenshotService.js';
 import { getExploreEvents } from './product-page.js';
 import { PLANES_PUBLICOS } from './sitePlans.js';
+import { eventoEnFrase } from './designProfile.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRAND_NAME = 'Invitaciones Modernas';
@@ -83,14 +84,14 @@ export function renderCatalogListing(items, ctx = {}) {
   const canonical = isCategory ? `${publicUrl}/catalogo/${ctx.eventKey}/` : `${publicUrl}/catalogo/`;
 
   const pageTitle = isCategory
-    ? `Invitaciones digitales de ${eventLabel.toLowerCase()} | ${BRAND_NAME}`
+    ? `Invitaciones digitales de ${eventoEnFrase(eventLabel)} | ${BRAND_NAME}`
     : `Catálogo de invitaciones digitales | ${BRAND_NAME}`;
   // C9: promesas alineadas al inventario (hoy: bodas y XV años)
   const pageDesc = isCategory
-    ? `Invitaciones digitales de ${eventLabel.toLowerCase()} listas para personalizar: cambia nombres, fecha y fotos, y compártela por WhatsApp en minutos.`
+    ? `Invitaciones digitales de ${eventoEnFrase(eventLabel)} listas para personalizar: cambia nombres, fecha y fotos, y compártela por WhatsApp en minutos.`
     : 'Explora diseños de invitaciones digitales para bodas y XV años. Personalízalas en minutos con tus datos y compártelas por WhatsApp.';
   const h1 = isCategory
-    ? `Invitaciones digitales de ${eventLabel.toLowerCase()}`
+    ? `Invitaciones digitales de ${eventoEnFrase(eventLabel)}`
     : 'Invitaciones digitales para tu celebración';
 
   // Nombre limpio para la tarjeta: el seo_title puede traer el sufijo de
@@ -252,14 +253,14 @@ ${crumbs}
         <h1 id="cat-h" style="font-size:clamp(2rem,5vw,3.4rem)">${esc(h1)}</h1>
         <div class="lead" style="max-width:640px;margin:0 auto 20px">
           <p>${isCategory
-            ? `Diseños de invitaciones digitales de ${eventLabel.toLowerCase()} listos para personalizar con tus datos, tus fotos y tus colores. Tus invitados las abren desde un enlace de WhatsApp, sin descargas.`
+            ? `Diseños de invitaciones digitales de ${eventoEnFrase(eventLabel)} listos para personalizar con tus datos, tus fotos y tus colores. Tus invitados las abren desde un enlace de WhatsApp, sin descargas.`
             : 'Diseños listos para bodas y XV años. Cada invitación se personaliza en minutos con tus datos y se comparte por WhatsApp.'}</p>
         </div>
         ${precio ? `<p class="cat-precio" style="margin:0 0 24px"><strong>${esc(precio.txt)}</strong> · ${esc(precio.nota)}</p>` : ''}
         <!-- Dos caminos, cada uno con su precio claro: elegir un diseño de este
              catálogo (el "desde" de arriba) o crearlo con IA (plan aparte). -->
         <div class="cta-row" style="justify-content:center">
-          <a class="btn btn-primary" href="#disenos" data-hva="cta_click" data-hva-cta="pick_design" data-hva-location="catalog_hero">${isCategory ? `Ver diseños de ${esc(eventLabel.toLowerCase())}` : 'Elegir un diseño'}</a>
+          <a class="btn btn-primary" href="#disenos" data-hva="cta_click" data-hva-cta="pick_design" data-hva-location="catalog_hero">${isCategory ? `Ver diseños de ${esc(eventoEnFrase(eventLabel))}` : 'Elegir un diseño'}</a>
           ${precioIA != null ? `<a class="btn btn-ghost" href="${DIGITAL_PRECIOS}" data-hva="cta_click" data-hva-cta="generate_ai" data-hva-location="catalog_hero">O créalo con IA · desde $${precioIA} USD</a>` : ''}
         </div>
       </div>
@@ -278,7 +279,7 @@ ${crumbs}
 
     <section class="alt" id="disenos" aria-labelledby="grid-h" style="padding-top:0">
       <div class="wrap">
-        <h2 id="grid-h" style="text-align:center">${isCategory ? `Diseños de ${esc(eventLabel.toLowerCase())}` : 'Diseños disponibles'}</h2>
+        <h2 id="grid-h" style="text-align:center">${isCategory ? `Diseños de ${esc(eventoEnFrase(eventLabel))}` : 'Diseños disponibles'}</h2>
         <div class="rule" style="margin:0 auto 20px"></div>
         <p style="text-align:center;color:var(--ink-soft);max-width:520px;margin:0 auto 32px">Toca un diseño para verlo en vivo y personalizarlo${precio ? ' · ' + esc(precio.txt.toLowerCase()) : ''}.</p>
         <div class="cards cards--catalog">

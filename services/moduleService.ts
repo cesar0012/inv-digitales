@@ -39,8 +39,17 @@ const findModuleContainer = (
   doc: Document,
   moduleName: string
 ): HTMLElement | null => {
+  const nombre = String(moduleName || '').trim();
+  if (!nombre) return null;
+  // Un módulo es una <section> con ese identificador exacto. Se busca así
+  // primero porque por prefijo "ubicacion-mapa" también casa con su copia
+  // "ubicacion-mapa-2" y el contenedor común era todo el cuerpo.
+  const seccion = Array.from(doc.querySelectorAll('section[data-gemini-id]'))
+    .find((el) => (el.getAttribute('data-gemini-id') || '') === nombre) as HTMLElement | undefined;
+  if (seccion) return seccion;
+  // Diseños sin <section> por módulo: el ancestro común de lo que empieza por el nombre.
   const allElements = Array.from(
-    doc.querySelectorAll(`[data-gemini-id^="${moduleName}"]`)
+    doc.querySelectorAll(`[data-gemini-id^="${nombre.replace(/(["\\])/g, '\\$1')}"]`)
   ) as HTMLElement[];
 
   if (allElements.length === 0) return null;

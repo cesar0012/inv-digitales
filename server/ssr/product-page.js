@@ -20,7 +20,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { hasOgScreenshot, ogScreenshotFile } from '../screenshotService.js';
-import { extraerPerfilDiseno, construirSeoDesdePerfil, construirZonaDeDiseno, notaDeSeccion } from './designProfile.js';
+import { extraerPerfilDiseno, construirSeoDesdePerfil, construirZonaDeDiseno, notaDeSeccion, eventoEnFrase, sujetoDeEvento, nombreDeSeccion, frasesDelDiseno } from './designProfile.js';
 // import { PLANES_PUBLICOS } from './sitePlans.js'; — NO: los planes salen del
 // ADMIN (plan_config, dinámicos) como el usuario pidió. sitePlans.js queda
 // solo como referencia del sitio de precios.
@@ -247,7 +247,7 @@ export function getExploreEvents(db) {
     });
     return [...counts.entries()]
       .filter(([, n]) => n >= 2)
-      .map(([k, n]) => ({ key: k, url: `/catalogo/${k}/`, label: EVENT_LABELS[k] || (rows.find((r) => eventKeyOf(r) === k)?.event_type ? `Invitaciones de ${rows.find((r) => eventKeyOf(r) === k).event_type.toLowerCase()}` : 'Invitaciones'), n }));
+      .map(([k, n]) => ({ key: k, url: `/catalogo/${k}/`, label: EVENT_LABELS[k] || (rows.find((r) => eventKeyOf(r) === k)?.event_type ? `Invitaciones de ${eventoEnFrase(rows.find((r) => eventKeyOf(r) === k).event_type)}` : 'Invitaciones'), n }));
   } catch { return []; }
 }
 
@@ -289,7 +289,7 @@ export function renderProductPage(item, ctx = {}) {
   // sin truncados "..." ni fugas de placeholders del demo). El copy guardado
   // solo se usa como fallback cuando no hay perfil.
   const title = limpiarVacios(seoPerfil?.title || item.seo_title || item.title || 'Invitación digital');
-  const metaDesc = limpiarVacios(seoPerfil?.meta || item.meta_description || `Invitación digital de ${(item.event_type || 'celebración').toLowerCase()}. Personalízala en minutos y compártela por WhatsApp.`);
+  const metaDesc = limpiarVacios(seoPerfil?.meta || item.meta_description || `Invitación digital de ${eventoEnFrase(item.event_type || 'celebración')}. Personalízala en minutos y compártela por WhatsApp.`);
   const h1Text = limpiarVacios(seoPerfil?.h1 || seo?.h1 || item.h1 || item.seo_title || item.title || 'Invitación digital');
   const h1 = esc(h1Text);
 
@@ -299,7 +299,10 @@ export function renderProductPage(item, ctx = {}) {
   const esEventoGenerico = !item.event_type || /^(invitaci[oó]n digital|general|invitaci[oó]n|evento)$/i.test(item.event_type.trim());
   const eventoKey = perfil?.event?.key || eventKeyOf(item);
   const eventoLabel = perfil?.event?.label || (esEventoGenerico ? (EVENTO_DE_SLUG[eventoKey] || 'Invitación digital') : item.event_type);
-  const eventoLow = eventoLabel.toLowerCase();
+  // En minúsculas para ir dentro de las frases, con "XV" como se escribe: "XV años".
+  const eventoLow = eventoEnFrase(eventoLabel);
+  // De qué evento se habla: "unos XV años", "una boda", "un cumpleaños".
+  const sujetoEvento = sujetoDeEvento(eventoLabel);
   // colors viene como texto plano o como JSON ('[]' vacío, '["rosa","coral"]'):
   // nunca se usa crudo — el "[]" se ve como símbolos raros en la página.
   // Con perfil, los colores son los REALES del CSS de la invitación (F7).
@@ -553,8 +556,8 @@ ${exploreEvents.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)
           ${themeLabel ? `<div><dt>Tema</dt><dd>${esc(themeLabel)}</dd></div>` : ''}
           <div><dt>Estilo</dt><dd>${esc(styleLabel)}</dd></div>
           ${colorsLabel ? `<div><dt>Colores principales</dt><dd>${esc(colorsLabel)}</dd></div>` : ''}
-          ${perfil?.sections_actual?.length ? `<div><dt>Secciones de este diseño</dt><dd>${esc(perfil.sections_actual.map((s) => s.own_title).join(', '))}</dd></div>` : (modulos.includedLabel ? `<div><dt>Secciones incluidas</dt><dd>${esc(modulos.includedLabel)}</dd></div>` : '')}
-          ${perfil?.signature_lines?.filter(Boolean).length ? `<div><dt>Frases del diseño</dt><dd>${esc(perfil.signature_lines.filter(Boolean).slice(0, 3).map((l) => `“${l}”`).join(' '))}</dd></div>` : ''}
+          ${perfil?.sections_actual?.length ? `<div><dt>Secciones de este diseño</dt><dd>${esc(perfil.sections_actual.map((s) => nombreDeSeccion(s.key)).join(', '))}</dd></div>` : (modulos.includedLabel ? `<div><dt>Secciones incluidas</dt><dd>${esc(modulos.includedLabel)}</dd></div>` : '')}
+          ${frasesDelDiseno(perfil).length ? `<div><dt>Frases del diseño</dt><dd>${esc(frasesDelDiseno(perfil).slice(0, 3).map((l) => `“${l}”`).join(' '))}</dd></div>` : ''}
           ${perfil?.itinerary_sample?.length ? `<div><dt>Programa de ejemplo</dt><dd>${esc(perfil.itinerary_sample.join(' · '))}</dd></div>` : ''}
           ${modulos.agregables.length ? `<div><dt>Puedes agregar</dt><dd>${esc(modulos.agregables.map((s) => s.label).join(', '))} (según plan)</dd></div>` : ''}
           <div><dt>Idioma</dt><dd>Español (puedes agregar textos en inglés)</dd></div>
@@ -571,10 +574,10 @@ ${exploreEvents.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)
         <div>
           <h2 id="sobre">Cómo es esta invitación digital de ${esc(eventoLow)}${themeLabel ? ` con tema de ${esc(themeLabel.toLowerCase())}` : ''}</h2>
           <div class="rule"></div>
-          <div data-slot="copy.about_html"><!--dz-->${zona ? `<p>${esc(zona.about1)}</p><p>${esc(zona.about2)}</p>${(perfil?.signature_lines || []).filter(Boolean).length > 1 ? `<blockquote style="margin:14px 0 0;padding:10px 16px;border-left:3px solid var(--accent);font-style:italic;color:var(--ink-soft)">${perfil.signature_lines.filter(Boolean).slice(0, 3).map((l) => `“${esc(l)}”`).join(' · ')}</blockquote>` : ''}` : (secHtml(4) || `<p>Esta invitación fue creada para ${eventoLow === 'xv años' ? 'unos XV años' : `una ${eventoLow}`}${colorsLabel ? ` en ${colorsLabel}` : ''}, pensada para que la primera pantalla se sienta como la entrada a la fiesta.</p><p>Tus invitados ven la presentación con tus nombres, siguen la cuenta regresiva y revisan cada momento de la celebración. Con un toque abren el mapa del lugar y saben qué código de vestimenta llevar.</p>`)}<!--/dz--></div>
+          <div data-slot="copy.about_html"><!--dz-->${zona ? `<p>${esc(zona.about1)}</p><p>${esc(zona.about2)}</p>${frasesDelDiseno(perfil).length > 1 ? `<blockquote style="margin:14px 0 0;padding:10px 16px;border-left:3px solid var(--accent);font-style:italic;color:var(--ink-soft)">${frasesDelDiseno(perfil).slice(0, 3).map((l) => `“${esc(l)}”`).join(' · ')}</blockquote>` : ''}` : (secHtml(4) || `<p>Esta invitación fue creada para ${sujetoEvento}${colorsLabel ? ` en ${colorsLabel}` : ''}, pensada para que la primera pantalla se sienta como la entrada a la fiesta.</p><p>Tus invitados ven la presentación con tus nombres, siguen la cuenta regresiva y revisan cada momento de la celebración. Con un toque abren el mapa del lugar y saben qué código de vestimenta llevar.</p>`)}<!--/dz--></div>
         </div>
         <div>
-          <h3>Por qué funciona para ${eventoLow === 'xv años' ? 'unos XV años' : `una ${eventoLow}`} ${styleLabel.split(',')[0]}</h3>
+          <h3>Por qué funciona para ${sujetoEvento} con estilo ${esc(styleLabel.split(',')[0])}</h3>
           <ul class="ticks" data-slot="copy.fit_points"><!--dz-->
 ${(zona?.porQue || [
               'Todo lo importante de la fiesta en un solo enlace, fácil de reenviar.',
@@ -813,7 +816,7 @@ ${related.length >= 2 ? `
 // JSON-LD — un @graph por página (guía §8)
 // ---------------------------------------------------------------------------
 function buildProductSchema(item, { h1, title, metaDesc, canonical, ogImage, faqs, planes, publicUrl, dateModified, eventoLabel, colorsLabel, modulos }) {
-  const desc = `Invitación digital de ${(eventoLabel || 'celebración').toLowerCase()}${colorsLabel ? ` que combina ${colorsLabel}` : ''}${item.theme ? ` con tema de ${item.theme.toLowerCase()}` : ''}.${modulos.includedLabel ? ` Incluye ${modulos.includedLabel.toLowerCase()}.` : ''} Se personaliza y se comparte por WhatsApp.`;
+  const desc = `Invitación digital de ${eventoEnFrase(eventoLabel || 'celebración')}${colorsLabel ? ` que combina ${colorsLabel}` : ''}${item.theme ? ` con tema de ${item.theme.toLowerCase()}` : ''}.${modulos.includedLabel ? ` Incluye ${modulos.includedLabel.toLowerCase()}.` : ''} Se personaliza y se comparte por WhatsApp.`;
   const graph = [
     {
       '@type': 'Organization',
@@ -849,7 +852,7 @@ function buildProductSchema(item, { h1, title, metaDesc, canonical, ogImage, faq
       itemListElement: [
         { '@type': 'ListItem', position: 1, name: 'Inicio', item: `${publicUrl}/` },
         { '@type': 'ListItem', position: 2, name: 'Catálogo', item: `${publicUrl}/catalogo/` },
-        { '@type': 'ListItem', position: 3, name: `Invitaciones de ${(eventoLabel || 'invitación').toLowerCase()}`, item: `${publicUrl}/catalogo/${eventKeyOf(item)}/` },
+        { '@type': 'ListItem', position: 3, name: `Invitaciones de ${eventoEnFrase(eventoLabel || 'invitación')}`, item: `${publicUrl}/catalogo/${eventKeyOf(item)}/` },
         { '@type': 'ListItem', position: 4, name: h1 }
       ]
     },
@@ -869,7 +872,7 @@ function buildProductSchema(item, { h1, title, metaDesc, canonical, ogImage, faq
       url: canonical,
       ...(ogImage ? { image: { '@id': `${canonical}#primaryimage` } } : {}),
       brand: { '@type': 'Brand', name: BRAND_NAME },
-      category: `Invitaciones digitales de ${(eventoLabel || 'celebración').toLowerCase()}`,
+      category: `Invitaciones digitales de ${eventoEnFrase(eventoLabel || 'celebración')}`,
       ...(colorsLabel ? { color: colorsLabel } : {})
       // Sin offers: las cards no muestran precio (se consulta en la página de
       // planes) y la guía §8 exige que sin precio visible no haya Offer.

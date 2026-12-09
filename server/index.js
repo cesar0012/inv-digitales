@@ -2290,14 +2290,36 @@ app.post('/api/admin/catalogo/:id/generate-seo', adminMiddleware, async (req, re
       tags = [];
     }
 
+    // El perfil del diseño se lee ANTES de generar: trae los colores reales
+    // de su CSS. Sin él, al modelo iba el color de muestra y el slug hablaba de
+    // un color que el diseño no tiene ("…-rosa" en un diseño negro y dorado),
+    // y la fila quedaba con "Sin color primario" en el administrador.
+    const { extraerPerfilDiseno, construirSeoDesdePerfil } = await import('./ssr/designProfile.js');
+    let perfilDiseno = null;
+    try {
+      perfilDiseno = catalogoItem.design_profile
+        ? JSON.parse(catalogoItem.design_profile)
+        : extraerPerfilDiseno(htmlContent, { ...catalogoItem, slug: catalogoItem.slug || '' });
+    } catch (perfilError) {
+      console.warn('[PERFIL] no se pudo leer antes del SEO:', perfilError.message);
+    }
+    const tonos = ((perfilDiseno && perfilDiseno.colors && perfilDiseno.colors.main) || [])
+      .filter((c) => c && /^#[0-9a-f]{6}$/i.test(c.hex || ''));
+    const colorPrincipal = catalogoItem.primary_color || (tonos[0] && tonos[0].hex) || '';
+    const colorSecundario = catalogoItem.secondary_color || (tonos[1] && tonos[1].hex) || '';
+    const nombreDeTono = (hex) => { const t = tonos.find((x) => x.hex === String(hex || '').toLowerCase()); return t ? t.name : ''; };
+    if (!colors.length && tonos.length) colors = tonos.map((c) => c.name);
+
     // Se pasa SOLO el card + metadata mínima (eventType/colors/modules para
     // validación de slug). NUNCA htmlContent ni cleanHtml a generateSEOPage.
     // Sin userData de evento: la página de producto promociona la plantilla.
     const metadata = {
       eventType: seoCard.eventType || 'General',
       theme: seoCard.theme || 'Elegante',
-      primaryColor: seoCard.primaryColor || '',
-      secondaryColor: seoCard.secondaryColor || '',
+      primaryColor: colorPrincipal,
+      secondaryColor: colorSecundario,
+      primaryColorName: nombreDeTono(colorPrincipal),
+      secondaryColorName: nombreDeTono(colorSecundario),
       colors: colors,
       modules: tags.length > 0 ? tags : ['RSVP', 'Countdown', 'Map', 'Event Details'],
       title: seoCard.title || '',
@@ -2340,7 +2362,10 @@ app.post('/api/admin/catalogo/:id/generate-seo', adminMiddleware, async (req, re
         structured_data = ?,
         event_date = COALESCE(NULLIF(event_date, ''), ?),
         event_time = COALESCE(NULLIF(event_time, ''), ?),
-        user_data = COALESCE(NULLIF(user_data, ''), ?)
+        user_data = COALESCE(NULLIF(user_data, ''), ?),
+        primary_color = COALESCE(NULLIF(primary_color, ''), ?),
+        secondary_color = COALESCE(NULLIF(secondary_color, ''), ?),
+        colors = COALESCE(NULLIF(colors, ''), NULLIF(?, '[]'))
       WHERE id = ?
     `).run(
       finalSlug,
@@ -2353,6 +2378,9 @@ app.post('/api/admin/catalogo/:id/generate-seo', adminMiddleware, async (req, re
       seoCard.eventDate || '',
       seoCard.eventTime || '',
       JSON.stringify(seoCard),
+      colorPrincipal,
+      colorSecundario,
+      JSON.stringify(colors || []),
       id
     );
 
@@ -2376,11 +2404,11 @@ app.post('/api/admin/catalogo/:id/generate-seo', adminMiddleware, async (req, re
     try {
       const fila = db.prepare('SELECT design_profile, slug FROM catalogo WHERE id = ?').get(id);
       if (fila && !fila.design_profile) {
-        const { extraerPerfilDiseno, construirSeoDesdePerfil } = await import('./ssr/designProfile.js');
         const historicoDir = join(DATA_DIR, 'storage', 'historico');
         const f = join(historicoDir, catalogoItem.filename);
-        if (existsSync(f)) {
-          const perfilNuevo = extraerPerfilDiseno(readFileSync(f, 'utf-8'), { ...catalogoItem, slug: fila.slug || finalSlug });
+        // El perfil ya se leyó para los colores; solo se vuelve a extraer si eso falló.
+        const perfilNuevo = perfilDiseno || (existsSync(f) ? extraerPerfilDiseno(readFileSync(f, 'utf-8'), { ...catalogoItem, slug: fila.slug || finalSlug }) : null);
+        if (perfilNuevo) {
           const seoNuevo = construirSeoDesdePerfil(perfilNuevo);
           db.prepare('UPDATE catalogo SET design_profile = ?, seo_title = ?, meta_description = ?, h1 = ?, event_type = ?, theme = ? WHERE id = ?').run(
             JSON.stringify(perfilNuevo), seoNuevo.title, seoNuevo.meta, seoNuevo.h1,
@@ -4532,8 +4560,10 @@ if (process.env.NODE_ENV === 'production') {
 
   // ─── /en/catalogo/:eventType/:slug — página de producto EN INGLÉS ───────
   // Espejo bilingüe: misma fuente (render ES + traducción Gemini), servida
-  // desde catalogo.product_page_en (pre-generada en build-profile). Si aún
-  // no existe (ítems viejos), se genera al vuelo y se cachea en la fila.
+  // desde catalogo.product_page_en. La ES se renderiza en cada visita y su
+  // huella se compara con la que dejó la EN guardada: si la ES cambió
+  // (plantilla, datos del diseño), la EN se vuelve a traducir. Antes la EN
+  // guardada se servía siempre, aunque ya no se pareciera a la ES.
   // hreflang es/en/x-default conecta ambas; el ES es la base (x-default).
   app.get('/en/catalogo/:eventType/:slug', async (req, res) => {
     if (req.path.endsWith('/')) return res.redirect(301, req.path.replace(/\/+$/, ''));
@@ -4544,13 +4574,6 @@ if (process.env.NODE_ENV === 'production') {
       const slugFinal = item.slug;
       const publicUrl = getPublicUrl();
 
-      if (item.product_page_en) {
-        console.log(`[CATALOGO-EN] Producto EN (cacheado): ${slugFinal}`);
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.send(item.product_page_en);
-      }
-
-      // Generación al vuelo (primera visita de un ítem sin build-profile)
       let invitationHtml = '';
       try {
         const historicoPath = join(DATA_DIR, 'storage', 'historico', item.filename);
@@ -4558,13 +4581,21 @@ if (process.env.NODE_ENV === 'production') {
       } catch { /* sin invitación */ }
       const { renderProductPage } = await import('./ssr/product-page.js');
       const htmlEs = renderProductPage(item, { db, publicUrl, requestPath: `/catalogo/${slugFinal}`, invitationHtml });
+      const { generarPaginaEn, huellaDePaginaEs, huellaGuardadaEn } = await import('./ssr/productPageEn.js');
+
+      if (item.product_page_en && huellaGuardadaEn(item.product_page_en) === huellaDePaginaEs(htmlEs)) {
+        console.log(`[CATALOGO-EN] Producto EN (vigente): ${slugFinal}`);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(item.product_page_en);
+      }
+
+      // Sin página EN todavía, o la ES cambió desde que se tradujo.
       const config = db.prepare('SELECT html_google_api_key, html_google_model FROM admin_config WHERE id = 1').get() || {};
-      const { generarPaginaEn } = await import('./ssr/productPageEn.js');
-      const { html, traducidos } = await generarPaginaEn(htmlEs, { publicUrl, slug: slugFinal }, { geminiKey: config.html_google_api_key, geminiModel: config.html_google_model });
-      if (html && traducidos > 0) {
+      const { html, traducidos, completa } = await generarPaginaEn(htmlEs, { publicUrl, slug: slugFinal }, { geminiKey: config.html_google_api_key, geminiModel: config.html_google_model });
+      if (html && completa) {
         db.prepare('UPDATE catalogo SET product_page_en = ? WHERE id = ?').run(html, item.id);
       }
-      console.log(`[CATALOGO-EN] Producto EN generado al vuelo: ${slugFinal} (${traducidos} textos)`);
+      console.log(`[CATALOGO-EN] Producto EN ${item.product_page_en ? 'actualizado' : 'generado'} al vuelo: ${slugFinal} (${traducidos} textos${completa ? '' : ' — traducción incompleta, no se guarda'})`);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(html || htmlEs);
     } catch (error) {

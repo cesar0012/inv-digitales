@@ -22,6 +22,75 @@ const sinTags = (h) => String(h || '')
   .replace(/&[a-z#0-9]+;/gi, ' ')
   .replace(/\s+/g, ' ')
   .trim();
+/** Lo que la sección muestra: sin <script>, <style> ni comentarios. El código de un módulo llegó a colarse como "frase del diseño". */
+const sinCodigo = (cuerpo) => String(cuerpo || '')
+  .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+  .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+  .replace(/<!--[\s\S]*?-->/g, ' ');
+
+// ---------------------------------------------------------------------------
+// El nombre del evento dentro de una frase. En minúsculas, salvo "XV": se
+// escribe "XV años", nunca "xv años".
+// ---------------------------------------------------------------------------
+export const eventoEnFrase = (label) => String(label || '').toLowerCase().replace(/\bxv\b/g, 'XV');
+export const esXv = (label) => /\bxv\b/i.test(String(label || ''));
+/** Para hablar DEL evento: "unos XV años", "una boda", "un cumpleaños", "un baby shower". */
+export const sujetoDeEvento = (label) => {
+  if (esXv(label)) return 'unos XV años';
+  const low = eventoEnFrase(label);
+  return /^(cumpleaños|baby shower|bautizo|evento|coctel|bridal shower|graduacion)/i.test(String(label || '').trim()) ? `un ${low}` : `una ${low}`;
+};
+
+/** Recorta un texto por oraciones completas: nunca a media palabra. */
+const ajustar = (texto, max, colaOpcional = '') => {
+  let t = String(texto || '');
+  if (t.length <= max) return t;
+  if (colaOpcional && t.endsWith(colaOpcional)) t = t.slice(0, -colaOpcional.length);
+  if (t.length <= max) return t;
+  const oraciones = t.match(/[^.]+\.?/g) || [];
+  let out = '';
+  for (const o of oraciones) {
+    if ((out + o).length > max) break;
+    out += o;
+  }
+  out = out.trim();
+  if (out) return out;
+  // Sin punto donde cortar: se recorta en el último enlace ("…en flor bajo un
+  // cielo de primavera" → "…en flor"), no con una frase a medias.
+  const corto = t.slice(0, t.lastIndexOf(' ', max));
+  const enlaces = [...corto.matchAll(/\s+(?:de|del|en|bajo|con|sobre|para|y)\s+/g)];
+  const ultimo = enlaces.length ? enlaces[enlaces.length - 1].index : -1;
+  return (ultimo >= max * 0.6 ? corto.slice(0, ultimo) : corto).trim();
+};
+
+// ---------------------------------------------------------------------------
+// Nombre propio de cada tipo de sección. Los diseños ponen a cada sección un
+// título suyo ("Había una vez… mis XV años", "El Palacio"): va bien como
+// titular de la sección en una lista, pero dentro de una frase hay que nombrar
+// la sección ("cuenta regresiva, padres e itinerario").
+// ---------------------------------------------------------------------------
+const NOMBRE_SECCION = {
+  portada: 'portada', padres: 'padres', padrinos: 'padrinos', countdown: 'cuenta regresiva', itinerario: 'itinerario',
+  ubicacion: 'ubicación con mapa', corte: 'corte de honor', detalles: 'detalles del evento', confirmacion: 'confirmación de asistencia',
+  galeria: 'galería de fotos', vestimenta: 'código de vestimenta', regalos: 'mesa de regalos'
+};
+const CON_ARTICULO = {
+  portada: 'la portada', padres: 'los padres', padrinos: 'los padrinos', countdown: 'la cuenta regresiva', itinerario: 'el itinerario',
+  ubicacion: 'la ubicación con mapa', corte: 'el corte de honor', detalles: 'los detalles del evento', confirmacion: 'la confirmación de asistencia',
+  galeria: 'la galería de fotos', vestimenta: 'el código de vestimenta', regalos: 'la mesa de regalos'
+};
+export const nombreDeSeccion = (clave, conArticulo = false) => (conArticulo ? CON_ARTICULO : NOMBRE_SECCION)[clave] || String(clave || '');
+/** Lista en texto de varias secciones: "cuenta regresiva, padres e itinerario". */
+export const listaDeSecciones = (claves, max = 3, conArticulo = false) => {
+  const nombres = claves.filter(Boolean).slice(0, max).map((k) => nombreDeSeccion(k, conArticulo));
+  if (nombres.length <= 1) return nombres.join('');
+  const ultimo = nombres.pop();
+  return `${nombres.join(', ')}${/^(i|hi)/i.test(ultimo) ? ' e ' : ' y '}${ultimo}`;
+};
+
+/** Las frases de la portada que son texto de verdad: nunca código (`' + parts[0].trim() + '`). */
+const pareceCodigo = (t) => /[{}<>=+;[\]$]|\w+\(\)/.test(String(t || '').replace(/&[a-z#0-9]+;/gi, ''));
+export const frasesDelDiseno = (p) => ((p && p.signature_lines) || []).filter((t) => t && !pareceCodigo(t));
 
 // ---------------------------------------------------------------------------
 // Color hex → nombre en español (para copy y confirmación humana)
@@ -144,7 +213,8 @@ export function extraerPerfilDiseno(html, item = {}) {
   // 4) Títulos propios de las secciones (los que el cliente verá)
   const TIPOS = ['portada', 'padres', 'countdown', 'itinerario', 'ubicacion', 'padrinos', 'corte', 'detalles', 'confirmacion', 'galeria', 'vestimenta', 'regalos'];
   const TITULOS_FALLBACK = { portada: 'Portada', padres: 'Mis padres', countdown: 'Cuenta regresiva', itinerario: 'Itinerario', ubicacion: 'Ubicación', padrinos: 'Mis padrinos', corte: 'Corte de honor', detalles: 'Detalles', confirmacion: 'Confirmación', galeria: 'Galería', vestimenta: 'Código de vestimenta', regalos: 'Mesa de regalos' };
-  const secs = [...html.matchAll(/<section[^>]*data-gemini-id="([a-z]+)-[^"]*"[^>]*>([\s\S]*?)<\/section>/gi)];
+  const secs = [...html.matchAll(/<section[^>]*data-gemini-id="([a-z]+)-[^"]*"[^>]*>([\s\S]*?)<\/section>/gi)]
+    .map((m) => [m[0], m[1], sinCodigo(m[2])]);
   const vistos = new Set();
   for (const [, tipo, cuerpo] of secs) {
     if (!TIPOS.includes(tipo) || vistos.has(tipo)) continue;
@@ -167,11 +237,12 @@ export function extraerPerfilDiseno(html, item = {}) {
   }
   if (!perfil.sections_actual.length) perfil.sections_actual = TIPOS.slice(0, 7).map((k) => ({ key: k, own_title: TITULOS_FALLBACK[k] || k }));
 
-  // 5) Taglines de la portada (frases propias del diseño)
+  // 5) Taglines de la portada (frases propias del diseño). El cuerpo ya viene
+  // sin <script>: una frase del código llegó a salir como "frase del diseño".
   const portada = secs.find((s) => s[1] === 'portada');
   if (portada) {
     const frases = [...portada[2].matchAll(/<(?:p|h[1-3]|span|em)[^>]*>([^<]{8,70})</g)].map((m) => norm(m[1])).filter((t) => /[a-záéíóúñ]{3}/i.test(t) && !/^\s*(nombre|title|tu )/i.test(t));
-    perfil.signature_lines = [...new Set(frases)].slice(0, 3);
+    perfil.signature_lines = [...new Set(frases)].filter((t) => !pareceCodigo(t)).slice(0, 3);
   }
 
   // 6) Itinerario real (primeros 6 hitos)
@@ -182,7 +253,7 @@ export function extraerPerfilDiseno(html, item = {}) {
   }
 
   // 7) Intención de búsqueda primaria (F2): evento + tema — única por página
-  const evLow = perfil.event.label.toLowerCase();
+  const evLow = eventoEnFrase(perfil.event.label);
   perfil.primary_query = perfil.theme.label
     ? `invitación digital ${evLow} ${perfil.theme.label.toLowerCase()}`
     : `invitación digital de ${evLow}`;
@@ -204,16 +275,17 @@ const fraseColores = (p) => {
 
 export function construirSeoDesdePerfil(p) {
   const ev = p.event.label;
-  const evLow = ev.toLowerCase();
+  const evLow = eventoEnFrase(ev);
   const tema = p.theme.label;
   const colores = listaColores(p);
-  const que = tema ? `${evLow} con tema de ${tema.toLowerCase()}` : evLow;
-  const title = `${tema ? `Invitación Digital ${ev} ${tema}` : `Invitación Digital ${ev} Elegante`} | Personalízala`.slice(0, 60);
+  // Dentro de la descripción se nombran las secciones (no los títulos sueltos
+  // de la muestra) y el texto se ajusta por oraciones: nunca a media palabra.
+  const secciones = listaDeSecciones((p.sections_actual || []).map((s) => s.key).filter((k) => k !== 'portada'), 3);
+  const title = ajustar(`Invitación Digital ${ev}${tema ? ` ${tema}` : ' Elegante'} | Personalízala`, 60, ' | Personalízala');
   const h1 = tema
-    ? `Invitación de ${evLow} ${colores ? `con toques ${colores} y ` : ''}tema de ${tema.toLowerCase()}`
+    ? `Invitación de ${evLow} con tema de ${tema.toLowerCase()}${colores ? ` y toques ${colores}` : ''}`
     : `Invitación digital de ${evLow} para tu celebración`;
-  const secciones = (p.sections_actual || []).slice(0, 3).map((s) => s.own_title.toLowerCase()).join(', ');
-  const meta = `Invitación digital de ${evLow}${tema ? ` con tema de ${tema.toLowerCase()}` : ''}${colores ? ` y detalles ${colores}` : ''}. Incluye ${secciones || 'cuenta regresiva, itinerario y mapa'}. Personalízala hoy.`.slice(0, 160);
+  const meta = ajustar(`Invitación digital de ${evLow}${tema ? ` con tema de ${tema.toLowerCase()}` : ''}${colores ? ` y detalles ${colores}` : ''}. Incluye ${secciones || 'cuenta regresiva, itinerario y mapa'}. Personalízala hoy.`, 155, '. Personalízala hoy.');
   return { title, h1, meta, primary_query: p.primary_query };
 }
 
@@ -258,16 +330,22 @@ export function notaDeSeccion(tipo, eventoKey, perfil) {
 
 export function construirZonaDeDiseno(p) {
   const ev = p.event.label;
-  const evLow = ev.toLowerCase();
+  const evLow = eventoEnFrase(ev);
   const tema = p.theme.label;
   const temaLow = tema ? tema.toLowerCase() : '';
   const colores = listaColores(p);
-  const taglines = (p.signature_lines || []).filter(Boolean);
+  const taglines = frasesDelDiseno(p);
   const tagline = taglines[0] || '';
-  const seccionesTodas = (p.sections_actual || []).map((s) => s.own_title);
-  const incluye = seccionesTodas.slice(0, 4).join(', ').toLowerCase();
+  // Dentro de las frases las secciones se nombran (con artículo o sin él);
+  // los títulos propios del diseño ("El Palacio", "Antes de la Medianoche")
+  // describen a la muestra y no dicen de qué sección se trata.
+  const claves = (p.sections_actual || []).map((s) => s.key);
+  const seccionesTodas = claves.map((k) => nombreDeSeccion(k, true));
+  const incluye = listaDeSecciones(claves.filter((k) => k !== 'portada'), 4) || 'los momentos de la celebración';
   const itin = (p.itinerary_sample || []).slice(0, 3).join(', ');
   const itinFull = (p.itinerary_sample || []).slice(0, 6).join(', ');
+  // "tu fiesta de XV años" se lee mejor que "tu XV años".
+  const tuEvento = esXv(ev) ? 'tu fiesta de XV años' : `tu ${evLow}`;
 
   // Variantes de scaffold por diseño (deterministas por design_id): dos
   // diseños no comparten ni el esqueleto de sus frases — la zona de diseño
@@ -280,10 +358,10 @@ export function construirZonaDeDiseno(p) {
 
   const hero = elegir([
     `Esta invitación digital de ${evLow}${temaLow ? ` con tema de ${temaLow}` : ''}${fraseColores(p)}${tagline ? `, que abre con “${tagline}”` : ''}, reúne ${incluye || 'los momentos de la celebración'} en un solo enlace. Quien la recibe por WhatsApp ${itin ? `recorre el programa — ${itin} —` : 've cada detalle del evento'} sin descargar nada.`,
-    `Diseñada para ${evLow === 'xv años' ? 'unos XV años' : `una ${evLow}`}${temaLow ? ` con espíritu de ${temaLow}` : ''}${fraseColores(p)}${tagline ? ` y la frase “${tagline}” en la portada` : ''}: ${incluye || 'cada momento de la celebración'} en un enlace que se abre al instante. ${itin ? `El programa va de ${itin}.` : 'Nada se pierde: cada dato está a un toque.'}`,
-    `Una invitación de ${evLow}${temaLow ? ` inspirada en ${temaLow}` : ''}${fraseColores(p)}${taglines[1] ? `, donde “${taglines[1]}” acompaña la bienvenida` : ''}. Incluye ${incluye || 'todas las secciones de la celebración'} y se lee en cualquier celular; ${itin ? `el programa avanza con ${itin}` : 'todos los datos del evento quedan a la vista'}.`,
-    `Todo tu ${evLow === 'xv años' ? 'XV' : evLow} cabe aquí: ${incluye || 'la celebración completa'}${temaLow ? ` bajo la atmósfera de ${temaLow}` : ''}${fraseColores(p)}${tagline ? ` y el saludo “${tagline}”` : ''}. Un enlace la entrega en el celular de cada invitado${itin ? `; el programa incluye ${itin}` : ''}.`,
-    `De la primera pantalla — ${tagline ? `“${tagline}”` : (temaLow || evLow)} — al mapa del lugar: ${incluye || 'cada sección de la celebración'}${temaLow ? ` con el sello de ${temaLow}` : ''}${fraseColores(p)}. Por WhatsApp, ${itin ? `con el programa a la vista (${itin})` : 'con cada dato listo'}, llega a todos tus invitados.`
+    `Diseñada para ${sujetoDeEvento(ev)}${temaLow ? ` con espíritu de ${temaLow}` : ''}${fraseColores(p)}${tagline ? ` y la frase “${tagline}” en la portada` : ''}: ${incluye} en un enlace que se abre al instante. ${itin ? `El programa va de ${itin}.` : 'Nada se pierde: cada dato está a un toque.'}`,
+    `Una invitación de ${evLow}${temaLow ? ` inspirada en ${temaLow}` : ''}${fraseColores(p)}${taglines[1] ? `, donde “${taglines[1]}” acompaña la bienvenida` : ''}. Incluye ${incluye} y se lee en cualquier celular; ${itin ? `el programa avanza con ${itin}` : 'todos los datos del evento quedan a la vista'}.`,
+    `Todo lo que importa para ${tuEvento} cabe aquí: ${incluye}${temaLow ? ` bajo la atmósfera de ${temaLow}` : ''}${fraseColores(p)}${tagline ? ` y el saludo “${tagline}”` : ''}. Un enlace la entrega en el celular de cada invitado${itin ? `; el programa incluye ${itin}` : ''}.`,
+    `De la primera pantalla — ${tagline ? `“${tagline}”` : (temaLow || evLow)} — al mapa del lugar: ${incluye}${temaLow ? ` con el sello de ${temaLow}` : ''}${fraseColores(p)}. Por WhatsApp, ${itin ? `con el programa a la vista (${itin})` : 'con cada dato listo'}, llega a todos tus invitados.`
   ]);
 
   const about1 = elegir([
@@ -292,25 +370,27 @@ export function construirZonaDeDiseno(p) {
       : `Esta invitación de ${evLow} se diseñó para leerse clara y elegante en el celular${fraseColores(p)}: la tipografía, los acentos y el ritmo visual acompañan la celebración de la primera pantalla al mapa final.`,
     temaLow
       ? `El tema de ${temaLow} no es un adorno: define la paleta${colores ? ` (${colores})` : ''}, las letras y cada ilustración de la invitación. ${taglines[1] ? `Frases como “${taglines[1]}” aparecen donde el invitado menos las espera y le meten en la fiesta desde el primer toque.` : 'Cada sección retoma la misma atmósfera, para que la invitación se sienta como un solo diseño y no como piezas sueltas.'}`
-      : `Pensada para ${evLow === 'xv años' ? 'una quinceañera' : `una ${evLow}`}${colores ? ` que ama los tonos ${colores}` : ''}: la invitación mantiene un estilo uniforme en cada sección y un cuidado tipográfico que se nota desde la portada.`,
+      : `Pensada para ${esXv(ev) ? 'una quinceañera' : sujetoDeEvento(ev)}${colores ? ` que ama los tonos ${colores}` : ''}: la invitación mantiene un estilo uniforme en cada sección y un cuidado tipográfico que se nota desde la portada.`,
     temaLow
       ? `La idea de ${temaLow} recorre la invitación completa${colores ? ` con su paleta ${colores}` : ''}: portada, cuenta regresiva y mapa comparten ilustraciones y letras del mismo mundo. ${tagline ? `El saludo “${tagline}” resume el ambiente que tus invitados encontrarán.` : 'El resultado es una invitación que se reconoce de un vistazo.'}`
       : `Una invitación de ${evLow} con oficio: jerarquía clara, ${colores ? `paleta ${colores} bien dosificada` : 'paleta bien dosificada'} y secciones que se descubren una tras otra con naturalidad.`
   ]);
 
+  const sinPortada = claves.filter((k) => k !== 'portada');
+  const masSecciones = (n) => (sinPortada.length > n ? ` y ${sinPortada.length - n} secciones más` : '');
   const about2 = elegir([
-    `El recorrido de tus invitados pasa por ${seccionesTodas.slice(0, 6).join(', ').toLowerCase() || 'portada, itinerario y ubicación'}${itinFull ? `; el programa de la celebración incluye ${itinFull}` : ''}, y el mapa del lugar se abre con un toque desde el propio teléfono.`,
-    `De la portada al mapa: ${(seccionesTodas.slice(0, 3).join(', ') || 'portada, itinerario, mapa').toLowerCase()}${seccionesTodas.length > 3 ? ` y ${seccionesTodas.length - 3} secciones más` : ''}. ${itinFull ? `El itinerario marca el paso — ${itinFull} —` : 'Cada dato del evento está donde se espera'} y la ubicación llega con su mapa listo para abrir.`,
-    `Tus invitados entran por la portada y siguen ${seccionesTodas.slice(1, 5).join(', ').toLowerCase() || 'la cuenta regresiva y el itinerario'}${itinFull ? `, con el programa completo: ${itinFull}` : ''}; al final, el mapa del salón se abre en su celular sin buscar direcciones.`,
-    `Sección tras sección — ${seccionesTodas.slice(0, 4).join(', ').toLowerCase() || 'portada, cuenta regresiva, itinerario'}${seccionesTodas.length > 4 ? '…' : ''} — la invitación va guiando la celebración${itinFull ? `: ${itinFull}` : ''}, hasta dejar a cada invitado frente al mapa del lugar.`,
-    `Nada de PDFs ni fotografías sueltas: aquí la invitación se recorre viva, de ${seccionesTodas[0] ? seccionesTodas[0].toLowerCase() : 'la portada'} a ${seccionesTodas.length ? seccionesTodas[seccionesTodas.length - 1].toLowerCase() : 'el mapa'}${itinFull ? `, con el programa (${itinFull}) dentro` : ''}.`
+    `El recorrido de tus invitados pasa por ${listaDeSecciones(claves, 6, true) || 'la portada, el itinerario y la ubicación'}${itinFull ? `; el programa de la celebración incluye ${itinFull}` : ''}, y el mapa del lugar se abre con un toque desde el propio teléfono.`,
+    `De la portada al mapa: ${listaDeSecciones(sinPortada, 3) || 'itinerario y mapa'}${masSecciones(3)}. ${itinFull ? `El itinerario marca el paso — ${itinFull} —` : 'Cada dato del evento está donde se espera'} y la ubicación llega con su mapa listo para abrir.`,
+    `Tus invitados entran por la portada y siguen ${listaDeSecciones(claves.slice(1), 4, true) || 'la cuenta regresiva y el itinerario'}${itinFull ? `, con el programa completo: ${itinFull}` : ''}; al final, el mapa del salón se abre en su celular sin buscar direcciones.`,
+    `Sección tras sección — ${listaDeSecciones(claves, 4) || 'portada, cuenta regresiva e itinerario'}${claves.length > 4 ? '…' : ''} — la invitación va guiando la celebración${itinFull ? `: ${itinFull}` : ''}, hasta dejar a cada invitado frente al mapa del lugar.`,
+    `Nada de PDFs ni fotografías sueltas: aquí la invitación se recorre viva, de ${seccionesTodas[0] || 'la portada'} a ${seccionesTodas.length ? seccionesTodas[seccionesTodas.length - 1] : 'el mapa'}${itinFull ? `, con el programa (${itinFull}) dentro` : ''}.`
   ]);
 
   const porQue = [
     elegir([
-      temaLow ? `El tema de ${temaLow} le da a tu ${evLow} una identidad que tus invitados recuerdan.` : `Todo lo importante de tu ${evLow} queda en un solo enlace.`,
-      temaLow ? `Ninguna otra invitación de ${evLow} se confunde con la tuya: ${temaLow} la hace inconfundible.` : `Tu ${evLow} tiene su propio sello en cada sección.`,
-      temaLow ? `${tema} no es solo el nombre: es lo que tus invitados ven en cada sección.` : `La invitación cuenta tu ${evLow} con un estilo propio.`
+      temaLow ? `El tema de ${temaLow} le da a ${tuEvento} una identidad que tus invitados recuerdan.` : `Todo lo importante de ${tuEvento} queda en un solo enlace.`,
+      temaLow ? `Ninguna otra invitación de ${evLow} se confunde con la tuya: ${temaLow} la hace inconfundible.` : `${tuEvento.charAt(0).toUpperCase()}${tuEvento.slice(1)} tiene su propio sello en cada sección.`,
+      temaLow ? `${tema} no es solo el nombre: es lo que tus invitados ven en cada sección.` : `La invitación cuenta ${tuEvento} con un estilo propio.`
     ]),
     elegir([
       colores ? `La paleta ${colores} se mantiene en cada sección y combina con tu decoración.` : `El estilo visual se mantiene idéntico de la portada al mapa.`,

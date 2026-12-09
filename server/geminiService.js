@@ -1241,8 +1241,8 @@ export const generateSEOPage = async (card, apiKey, model = 'gemini-2.5-flash') 
   }
 
   const {
-    eventType = 'General', theme = 'Elegante', primaryColor = '#f472b6',
-    secondaryColor = '#fb7185', colors = [], modules = [], names = '',
+    eventType = 'General', theme = 'Elegante', primaryColor = '', secondaryColor = '',
+    primaryColorName = '', secondaryColorName = '', colors = [], modules = [], names = '',
     title = '', slugSuggestion = '', description = ''
   } = (card || {});
 
@@ -1293,6 +1293,10 @@ export const generateSEOPage = async (card, apiKey, model = 'gemini-2.5-flash') 
 
   const pc = colorName(primaryColor);
   const sc = colorName(secondaryColor);
+  // Los colores tal como los tiene el diseño (nombre en español cuando se
+  // conoce). Antes, un tono que no estaba en la tabla salía como "rosa
+  // (#f472b6)" y el modelo metía "rosa" en el slug de un diseño negro y dorado.
+  const tono = (hex, nombre) => (nombre && hex ? `${nombre} (${hex})` : (nombre || hex)) || 'a elección del cliente';
 
   // ---- Sanitización de campos de identidad --------------------------------
   // Los seo_cards guardados en catálogo (filas antiguas) pueden traer campos
@@ -1329,8 +1333,8 @@ export const generateSEOPage = async (card, apiKey, model = 'gemini-2.5-flash') 
 
 Evento: ${eventLabel}${cleanEventType ? ` (${cleanEventType})` : ''}
 Tema: ${cleanTheme || 'Elegante'}
-Colores: primario ${pc ? pc+' ('+primaryColor+')' : 'rosa (#f472b6)'},
-         secundario ${sc ? sc+' ('+secondaryColor+')' : 'coral (#fb7185)'}
+Colores: primario ${tono(primaryColor, primaryColorName || pc)},
+         secundario ${tono(secondaryColor, secondaryColorName || sc)}
 Título sugerido: ${cleanTitle || ''}
 ${cleanNames ? `Nombres (identidad demo de la plantilla, SOLO para h1/seo_title/slug): ${cleanNames}` : ''}
 ${cleanColors.length ? `Paleta: ${cleanColors.join(', ')}` : ''}
@@ -1338,6 +1342,7 @@ ${cleanModules.length ? `Módulos incluidos: ${cleanModules.join(', ')}` : ''}
 Instrucción: devuelve SOLO el JSON con claves slug, seo_title, meta_description, h1,
 sections (12, con titles en español), structured_data. NO markdown, NO explicaciones.
 Recuerda: SIN fechas, horas ni lugares específicos — habla de "tus datos", "tu fecha".
+Si el slug menciona un color, que sea el color primario de arriba (nunca inventes otro).
 Search intent: informational + transactional (quieren ver la plantilla y personalizarla).`;
 
   console.log('=== SEO PAGE GENERATION (card mode, español) ===');
@@ -1425,14 +1430,23 @@ Search intent: informational + transactional (quieren ver la plantilla y persona
     throw new Error(`SEO sections missing: ${missingSections.join(', ')}`);
   }
 
+  // Ni el título ni la descripción se cortan a media palabra: se recortan en
+  // el último separador que quepa.
+  const recortar = (texto, max) => {
+    const t = String(texto || '').trim();
+    if (t.length <= max) return t;
+    const corto = t.slice(0, max);
+    const corte = Math.max(corto.lastIndexOf('. '), corto.lastIndexOf('; '), corto.lastIndexOf(', '), corto.lastIndexOf(' '));
+    return corte > max * 0.6 ? corto.slice(0, corte).replace(/[.,;:\s]+$/, '') : corto;
+  };
   if (seoData.seo_title && seoData.seo_title.length > 60) {
-    console.warn(`SEO title too long (${seoData.seo_title.length} chars), truncating`);
-    seoData.seo_title = seoData.seo_title.substring(0, 57) + '...';
+    console.warn(`SEO title too long (${seoData.seo_title.length} chars), trimming`);
+    seoData.seo_title = recortar(seoData.seo_title, 60);
   }
 
   if (seoData.meta_description && seoData.meta_description.length > 160) {
-    console.warn(`Meta description too long (${seoData.meta_description.length} chars), truncating`);
-    seoData.meta_description = seoData.meta_description.substring(0, 157) + '...';
+    console.warn(`Meta description too long (${seoData.meta_description.length} chars), trimming`);
+    seoData.meta_description = recortar(seoData.meta_description, 158);
   }
 
   // Fallback de slug: si el modelo no generó slug, usar card.slugSuggestion
