@@ -9,6 +9,8 @@ const dataDir = mkdtempSync(join(tmpdir(), 'im-traductor-'));
 process.env.DATA_DIR = dataDir;
 const { traducirInvitacionAIngles, extraerTextos, esTraduccionValida } = await import('../server/invitationTranslator.js');
 
+// Más letras de las que el traductor toma en un solo bloque (600).
+const parrafoLargo = 'Palabras para ti, '.repeat(45).trim();
 const html = `<!DOCTYPE html><html lang="es"><head><title>Invitación Digital XV años Mariposas | Personalízala</title>
 <meta name="description" content="Invitación digital de XV años con tema de mariposas.">
 <meta property="og:title" content="Invitación de XV años con toques púrpura">
@@ -27,6 +29,10 @@ const html = `<!DOCTYPE html><html lang="es"><head><title>Invitación Digital XV
 <p class="malo">Cuenta regresiva 15</p>
 <p class="mala-etiqueta">Mis padrinos</p>
 <p class="mala-marca">Mis <em>padrinos</em> de arras</p>
+<p class="mapa"><a rel="noopener" target="_blank" class="mapa" href="https://www.google.com/maps/search/?api=1&amp;query=Av.+Ju%C3%A1rez+88" title="Abrir el mapa">Cómo llegar</a></p>
+<p><a class="lugar" title="Ver la ubicación &amp; el mapa" href="#l">Salón Jardines del Bosque</a></p>
+<p><a class="malo-numero" title="Lugar 1" href="#n">Parroquia de San Miguel Arcángel</a></p>
+<p class="largo">${parrafoLargo} <a title="Abrir el mapa" href="#x">Ver mapa</a></p>
 </body></html>`;
 
 // --- 1. Extracción -----------------------------------------------------------
@@ -40,7 +46,12 @@ check(textos.includes('<span>Evento:</span> <span>XV años</span>'), 'etiquetas 
 check(textos.includes('Mis <em>padrinos</em> de arras'), 'bloque con una etiqueta en medio');
 check(textos.includes('Sábado 12 de junio de 2027 · 4:30 p.m. <time datetime="2027-06-12T16:30:00">Sábado 12 de junio de 2027</time>'), '<time> dentro del bloque, con su atributo');
 check(!textos.some((t) => /Mis padres en el script|color:red/.test(t)), 'script y style no se extraen');
-check(new Set(atributos.map((a) => a.fuente)).size === 4 && atributos.every((a) => ['Invitación digital de XV años con tema de mariposas.', 'Invitación de XV años con toques púrpura', 'Retrato de la quinceañera', 'Ver invitación — abrir'].includes(a.fuente)), 'atributos: description, og:title, alt y aria-label (y nada más)');
+check(new Set(atributos.map((a) => a.fuente)).size === 5 && atributos.every((a) => ['Invitación digital de XV años con tema de mariposas.', 'Invitación de XV años con toques púrpura', 'Retrato de la quinceañera', 'Ver invitación — abrir', 'Abrir el mapa'].includes(a.fuente)), 'atributos sueltos: description, og:title, alt, aria-label y el title del párrafo largo (los de las etiquetas con texto van con su bloque)');
+const enlaceMapa = bloques.find((b) => b.fuente.startsWith('<a rel="noopener" target="_blank" class="mapa"'));
+check(!!enlaceMapa && enlaceMapa.atributos.length === 1 && enlaceMapa.atributos[0].fuente === 'Abrir el mapa', 'el title de un enlace con texto se extrae, junto a su bloque');
+check(!!enlaceMapa && html.slice(enlaceMapa.atributos[0].i, enlaceMapa.atributos[0].f) === 'Abrir el mapa', '…y señala su lugar en el documento');
+check(bloques.find((b) => b.fuente.startsWith('<a class="lugar"')).atributos[0].fuente === 'Ver la ubicación & el mapa', 'un atributo con acento y &amp; se lee como texto');
+check(atributos.some((a) => a.fuente === 'Abrir el mapa') && !bloques.some((b) => b.fuente.startsWith('Palabras para ti')), 'en un párrafo demasiado largo (no se traduce) el title de su enlace va con los atributos sueltos');
 check(atributos.some((a) => a.fuente === 'Invitación digital de XV años con tema de mariposas.'), 'meta description entre los atributos');
 check(atributos.some((a) => a.fuente === 'Retrato de la quinceañera'), 'alt entre los atributos');
 check(atributos.some((a) => a.fuente === 'Ver invitación — abrir'), 'aria-label de un enlace sin texto entre los atributos');
@@ -68,7 +79,12 @@ const REEMPLAZOS = [
   ['Invitación de XV años con toques púrpura', 'Sweet Fifteen invitation with purple touches'],
   ['Retrato de la quinceañera', 'Portrait of the quinceañera'],
   ['Ver invitación — abrir', 'View invitation — open'],
-  // Dos respuestas a propósito malas: el traductor debe conservar el original.
+  // El title de un enlace con texto: se traduce dentro de su bloque.
+  ['<a rel="noopener" target="_blank" class="mapa" href="https://www.google.com/maps/search/?api=1&amp;query=Av.+Ju%C3%A1rez+88" title="Abrir el mapa">Cómo llegar</a>', '<a rel="noopener" target="_blank" class="mapa" href="https://www.google.com/maps/search/?api=1&amp;query=Av.+Ju%C3%A1rez+88" title="Abrir el mapa">Get directions</a>'],
+  ['Abrir el mapa', 'Open map'],
+  ['Ver la ubicación & el mapa', 'See the location & map'],
+  // Cuatro respuestas a propósito malas: el traductor debe conservar el original.
+  ['Lugar 1', 'Venue 2'],
   ['Cuenta regresiva 15', 'Countdown 16'],
   ['Mis padrinos', 'My <b>Godparents</b>'],
   ['Mis <em>padrinos</em> de arras', 'My Godparents of the arras coins']
@@ -107,13 +123,19 @@ check(r1.html.includes('<p class="mala-marca">Mis <em>padrinos</em> de arras</p>
 check(r1.html.includes(`var s = '<p>Mis padres en el script</p>';`), 'el script queda intacto');
 check(r1.html.includes(".a{color:red;background-image:url('data:image/png;base64,AAAA')}"), 'el estilo queda intacto');
 check((r1.html.match(/data:image/g) || []).length === (html.match(/data:image/g) || []).length, 'misma cantidad de data:image');
-check(r1.traducidos === REEMPLAZOS.length - 3, `traducidos: ${r1.traducidos} (los tres malos no cuentan)`);
+check(r1.html.includes('title="Open map">Get directions</a>'), 'el title de un enlace con texto se traduce junto con él');
+check(r1.html.includes('title="See the location &amp; map" href="#l">Salón Jardines del Bosque</a>'), 'si el texto del enlace no cambia (es un nombre), su title se traduce igual y el &amp; queda codificado');
+check(r1.html.includes('title="Lugar 1" href="#n">Parroquia de San Miguel Arcángel</a>'), 'si el modelo cambia un número en un atributo, se conserva el original');
+check(r1.html.includes(`<p class="largo">${parrafoLargo} <a title="Open map" href="#x">Ver mapa</a></p>`), 'el párrafo largo queda como estaba; solo se traduce el title de su enlace');
+check(!/Abrir el mapa|Ver la ubicación/.test(r1.html), 'no queda ningún atributo en español');
+check(r1.traducidos === REEMPLAZOS.length - 4 + 1, `traducidos: ${r1.traducidos} (los cuatro malos no cuentan; el title "Abrir el mapa" cuenta en sus dos enlaces)`);
 check(r1.errores === 0, 'sin lotes fallidos');
 
-// 2ª pasada: solo se vuelve a pedir lo que el modelo contestó mal (una vez más).
+// 2ª pasada: solo se vuelve a pedir lo que el modelo contestó mal (una vez más):
+// los tres bloques en un lote y el atributo en otro.
 const antes = llamadas;
 const r2 = await traducirInvitacionAIngles(html, { geminiKey: 'clave-de-prueba', geminiModel: 'gemini-flash-latest' });
-check(llamadas - antes === 1, `2ª pasada: una sola llamada, para los tres textos rechazados (${llamadas - antes} nuevas)`);
+check(llamadas - antes === 2, `2ª pasada: dos llamadas, para los cuatro textos rechazados (${llamadas - antes} nuevas)`);
 check(r2.html === r1.html, 'resultado idéntico con caché');
 // Un dato distinto en la página: solo se pide lo nuevo.
 const html3 = html.replace('Isabella Martínez &amp; Daniel Torres', 'Ana López &amp; Luis Pérez');

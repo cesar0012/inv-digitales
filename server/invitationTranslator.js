@@ -20,7 +20,8 @@
  *      traduce entera y no a pedazos.
  *   2. También traduce lo que va en atributos: descripciones meta
  *      (description, og:title, og:description) y alt / aria-label /
- *      placeholder / title.
+ *      placeholder / title, también cuando la etiqueta lleva texto (el
+ *      title de un enlace con su texto).
  *   3. Cada traducción se revisa: las etiquetas deben quedar idénticas y los
  *      números deben ser los mismos. Si no, se conserva el texto original.
  *   4. Caché por texto (no por página): lo que ya se tradujo una vez no se
@@ -133,7 +134,9 @@ export function extraerTextos(html) {
   const atributos = [];
 
   // Lo que está escrito en los atributos de una etiqueta (alt, aria-label…).
-  const leerAtributos = (p) => {
+  // Cada atributo recuerda su etiqueta: los de una etiqueta en línea con
+  // texto pertenecen al bloque y se traducen dentro de su traducción.
+  const leerAtributos = (p, destino = atributos) => {
     // Una foto incrustada puede pesar megas: se mira igual (sus alt y title
     // también se traducen); el tope solo evita trabajar con algo roto.
     if (p.cierre || p.f - p.i > 10000000) return;
@@ -143,7 +146,7 @@ export function extraerTextos(html) {
       const m = nombre && META_TRADUCIR.has(nombre) ? /\scontent="([^"]*)"/.exec(etiqueta) : null;
       if (m && TIENE_LETRAS.test(m[1])) {
         const inicioValor = p.i + m.index + m[0].indexOf('"') + 1;
-        atributos.push({ i: inicioValor, f: inicioValor + m[1].length, fuente: decodificar(m[1]) });
+        destino.push({ i: inicioValor, f: inicioValor + m[1].length, fuente: decodificar(m[1]), etiqueta: { i: p.i, f: p.f } });
       }
       return;
     }
@@ -152,11 +155,11 @@ export function extraerTextos(html) {
     while ((m = ATRIBUTOS.exec(etiqueta)) !== null) {
       if (!TIENE_LETRAS.test(m[2]) || m[2].length > 300) continue;
       const inicioValor = p.i + m.index + m[0].indexOf('"') + 1;
-      atributos.push({ i: inicioValor, f: inicioValor + m[2].length, fuente: decodificar(m[2]) });
+      destino.push({ i: inicioValor, f: inicioValor + m[2].length, fuente: decodificar(m[2]), etiqueta: { i: p.i, f: p.f } });
     }
   };
 
-  let abierto = null;       // bloque abierto: { i, f }
+  let abierto = null;       // bloque abierto: { i, f, etiquetas }
   const enLinea = [];       // etiquetas en línea vistas desde el último corte, sin texto todavía
   const cerrar = () => {
     const b = abierto;
@@ -167,23 +170,30 @@ export function extraerTextos(html) {
     const recortado = html.slice(b.i, b.f).trim();
     if (recortado.length <= LARGO_MAX_BLOQUE && textoPlano(recortado).length <= 600) {
       const i = b.i + html.slice(b.i, b.f).indexOf(recortado);
-      bloques.push({ i, f: i + recortado.length, fuente: recortado });
+      // Los atributos de sus etiquetas en línea (el title de un enlace con
+      // texto) se traducen dentro de la traducción del bloque.
+      const propios = [];
+      for (const etiqueta of b.etiquetas) leerAtributos(etiqueta, propios);
+      bloques.push({ i, f: i + recortado.length, fuente: recortado, atributos: propios });
+    } else {
+      // El bloque no se traduce: sus etiquetas quedan sueltas.
+      for (const etiqueta of b.etiquetas) leerAtributos(etiqueta);
     }
   };
 
   for (const p of piezas) {
     if (p.t === 'etiqueta' && !ETIQUETAS_BLOQUE.has(p.nombre) && !ELEMENTOS_CORTANTES.has(p.nombre)) {
       // Etiqueta en línea: si hay bloque abierto le pertenece; si no, podría
-      // abrir el siguiente (entonces sus atributos van dentro del bloque) o
-      // quedarse sola (entonces sus atributos sí se traducen).
-      if (abierto) abierto.f = p.f;
+      // abrir el siguiente (sus atributos se traducen dentro de él) o quedarse
+      // sola (sus atributos se traducen en su lugar).
+      if (abierto) { abierto.f = p.f; abierto.etiquetas.push(p); }
       else enLinea.push(p);
       continue;
     }
     if (p.t === 'texto') {
       if (TIENE_LETRAS.test(html.slice(p.i, p.f))) {
         // El bloque empieza en su primera etiqueta en línea (o en el texto).
-        if (!abierto) abierto = { i: enLinea.length ? enLinea[0].i : p.i, f: p.f };
+        if (!abierto) abierto = { i: enLinea.length ? enLinea[0].i : p.i, f: p.f, etiquetas: enLinea.slice() };
         else abierto.f = p.f;
         enLinea.length = 0;
       } else if (abierto) {
@@ -375,6 +385,9 @@ export async function traducirInvitacionAIngles(html, { geminiKey, geminiModel }
   };
   for (const b of bloques) pedir(b);
   for (const a of atributos) pedir({ ...a, atributo: true });
+  // Los atributos que van dentro de un bloque se piden igual: son texto plano.
+  const dentro = bloques.flatMap((b) => b.atributos);
+  for (const a of dentro) pedir({ ...a, atributo: true });
 
   let llamadas = 0;
   const errores = [];
@@ -408,14 +421,60 @@ export async function traducirInvitacionAIngles(html, { geminiKey, geminiModel }
 
   // Se aplica sobre la cadena original: cada bloque y cada atributo se
   // sustituye en su lugar. El texto de los atributos se codifica de vuelta.
+  // Los atributos de las etiquetas en línea de un bloque (el title de un
+  // enlace con texto) van dentro de su traducción: allí las etiquetas son las
+  // mismas, solo cambia el valor del atributo.
+  const conAtributos = (texto, propios) => {
+    let cambiados = 0;
+    const porEtiqueta = new Map();
+    for (const a of propios) {
+      const t = cache.get(a.fuente);
+      if (!t || t === a.fuente || !esTraduccionValida(a.fuente, t)) continue;
+      if (!porEtiqueta.has(a.etiqueta.i)) porEtiqueta.set(a.etiqueta.i, { de: html.slice(a.etiqueta.i, a.etiqueta.f), cambios: [] });
+      porEtiqueta.get(a.etiqueta.i).cambios.push({ i: a.i - a.etiqueta.i, f: a.f - a.etiqueta.i, texto: escaparAtributo(t) });
+    }
+    if (!porEtiqueta.size) return { texto, cambiados };
+    const pares = new Map();
+    for (const { de, cambios: lista } of porEtiqueta.values()) {
+      let a = de;
+      for (const c of [...lista].sort((x, y) => y.i - x.i)) a = a.slice(0, c.i) + c.texto + a.slice(c.f);
+      pares.set(de, a);
+    }
+    const nuevo = texto.replace(/<[^>]*>/g, (etiqueta) => {
+      const t = pares.get(etiqueta);
+      if (!t) return etiqueta;
+      cambiados++;
+      return t;
+    });
+    return { texto: nuevo, cambiados };
+  };
+
   const cambios = [];
+  let traducidos = 0;
   for (const b of bloques) {
     const t = cache.get(b.fuente);
-    if (t && t !== b.fuente && esTraduccionValida(b.fuente, t)) cambios.push({ i: b.i, f: b.f, texto: t });
+    if (t && t !== b.fuente && esTraduccionValida(b.fuente, t)) {
+      // El bloque se reemplaza entero: los atributos de sus etiquetas, dentro.
+      const r = b.atributos.length ? conAtributos(t, b.atributos) : { texto: t, cambiados: 0 };
+      cambios.push({ i: b.i, f: b.f, texto: r.texto });
+      traducidos += 1 + r.cambiados;
+    } else {
+      // El bloque queda como estaba: sus atributos se cambian en su lugar.
+      for (const a of b.atributos) {
+        const ta = cache.get(a.fuente);
+        if (ta && ta !== a.fuente && esTraduccionValida(a.fuente, ta)) {
+          cambios.push({ i: a.i, f: a.f, texto: escaparAtributo(ta) });
+          traducidos++;
+        }
+      }
+    }
   }
   for (const a of atributos) {
     const t = cache.get(a.fuente);
-    if (t && t !== a.fuente && esTraduccionValida(a.fuente, t)) cambios.push({ i: a.i, f: a.f, texto: escaparAtributo(t) });
+    if (t && t !== a.fuente && esTraduccionValida(a.fuente, t)) {
+      cambios.push({ i: a.i, f: a.f, texto: escaparAtributo(t) });
+      traducidos++;
+    }
   }
   cambios.sort((x, y) => y.i - x.i);
   let htmlFinal = html;
@@ -434,8 +493,8 @@ export async function traducirInvitacionAIngles(html, { geminiKey, geminiModel }
   }
 
   // Lo que no entró en la caché (lote fallido o dos malas respuestas) sigue en español.
-  const sinTraducir = [...bloques, ...atributos].filter((x) => !cache.has(x.fuente)).length;
+  const sinTraducir = [...bloques, ...atributos, ...dentro].filter((x) => !cache.has(x.fuente)).length;
   if (errores.length) console.warn(`[TRANSLATE] ⚠ ${errores.length} lote(s) fallaron:`, errores[0]);
-  console.log(`[TRANSLATE] es→en: ${cambios.length} textos traducidos (${bloques.length} bloques, ${atributos.length} atributos; ${llamadas} llamadas, ${pendientes.size} textos nuevos)${errores.length ? ` — ${errores.length} lote(s) sin traducir` : ''}${sinTraducir && !errores.length ? ` — ${sinTraducir} sin traducir` : ''}`);
-  return { html: htmlFinal, traducidos: cambios.length, cache: pendientes.size === 0, errores: errores.length, sinTraducir };
+  console.log(`[TRANSLATE] es→en: ${traducidos} textos traducidos (${bloques.length} bloques, ${atributos.length + dentro.length} atributos; ${llamadas} llamadas, ${pendientes.size} textos nuevos)${errores.length ? ` — ${errores.length} lote(s) sin traducir` : ''}${sinTraducir && !errores.length ? ` — ${sinTraducir} sin traducir` : ''}`);
+  return { html: htmlFinal, traducidos, cache: pendientes.size === 0, errores: errores.length, sinTraducir };
 }
