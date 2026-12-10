@@ -92,6 +92,22 @@ try {
   await entrar();
   check(plan(32).generation_credits === 9, `las 9 generaciones que le puso el administrador siguen (${plan(32).generation_credits})`);
 
+  console.log('El administrador da de alta después un plan que ya tenían comprado:');
+  insertar('oro', 'Plan Oro', 3, 6, 0, 0);
+  ejecutar('UPDATE user_plans SET generation_used = 2 WHERE user_id = ? AND purchase_id = 34', U);
+  await entrar();
+  p = plan(34);
+  check(p.plan_name === 'Plan Oro' && p.generation_credits === 3 && p.generation_used === 2, `al volver a entrar pasa a tener lo configurado, sin perder lo usado (${p.plan_name}, ${p.generation_credits} generaciones, ${p.generation_used} usadas)`);
+
+  console.log('Un plan que no estaba en la lista y el administrador da de alta después (con la sesión abierta):');
+  ejecutar(planViejo, U, 39, 'free', 'free', 1);
+  await elPanel(cookie);
+  check(plan(39).generation_credits === 5, `mientras no está en la lista no se toca (${plan(39).generation_credits})`);
+  insertar('free', 'Gratis', 1, 2, 0, 0);
+  delPanel = (await elPanel(cookie)).find((x) => String(x.purchase_id) === '39') || {};
+  p = plan(39);
+  check(p.plan_name === 'Gratis' && p.generation_credits === 1 && p.generation_used === 1 && delPanel.generation_available === 0, `al cargar el panel pasa a lo configurado (${p.plan_name}, ${p.generation_credits} generaciones, ${p.generation_used} usadas, ${delPanel.generation_available} disponibles)`);
+
   console.log('Con una sesión ya abierta (sin volver a entrar por Laravel):');
   ejecutar(planViejo, U, 36, 'catalogo', 'catalogo', 2);
   delPanel = (await elPanel(cookie)).find((x) => String(x.purchase_id) === '36') || {};

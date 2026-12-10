@@ -574,6 +574,15 @@ const resolverPlan = (item) => {
   }
   return { slug: normalizarPlanSlug(item), config: null };
 };
+// Lo que recibe una compra cuyo plan no está en la lista del administrador.
+const VALORES_POR_DEFECTO = { invites_included: 1, generation_credits: 5, iteration_credits: 10 };
+// Un plan que se asignó con esos valores se reconoce porque quedó con el nombre
+// igual al código y con 5 generaciones y 10 cambios. El nombre de un plan de la
+// lista no es igual a su código; y si lo fuera, poner lo configurado no cambia nada.
+const asignadoPorDefecto = (plan) => plan.plan_name === plan.plan_slug
+  && plan.generation_credits === VALORES_POR_DEFECTO.generation_credits
+  && plan.iteration_credits === VALORES_POR_DEFECTO.iteration_credits
+  && (plan.invites_included ?? 1) === VALORES_POR_DEFECTO.invites_included;
 /** Pone un plan del usuario con lo configurado en la lista. Lo que el cliente ya usó no se toca. */
 const aplicarPlanDeLaLista = (userId, purchaseId, slug, config) => {
   db.prepare(
@@ -582,14 +591,17 @@ const aplicarPlanDeLaLista = (userId, purchaseId, slug, config) => {
   ).run(slug, config.plan_name || slug, config.invites_included ?? 1, config.generation_credits ?? 5, config.iteration_credits ?? 10, userId, String(purchaseId));
   db.prepare('UPDATE invitations SET plan_slug = ? WHERE user_id = ? AND purchase_id = ?').run(slug, userId, String(purchaseId));
 };
-// Un plan del usuario cuyo código no está en la lista del administrador (por
-// eso quedó con los valores por defecto) pasa al plan de la lista que le
-// corresponde. Así se corrige también al entrar con una sesión ya abierta.
+// Los planes del usuario que se asignaron con los valores por defecto pasan a
+// lo configurado: si su código no está en la lista, al plan que le corresponde;
+// y si el administrador da de alta ese plan más tarde, a lo que tenga configurado.
+// Así se corrige también al entrar con una sesión ya abierta.
 const alinearPlanesConLaLista = (userId) => {
   try {
-    const planes = db.prepare('SELECT purchase_id, plan_slug FROM user_plans WHERE user_id = ?').all(userId);
+    const planes = db.prepare('SELECT purchase_id, plan_slug, plan_name, invites_included, generation_credits, iteration_credits FROM user_plans WHERE user_id = ?').all(userId);
     for (const plan of planes) {
-      if (!plan.plan_slug || db.prepare('SELECT 1 FROM plan_config WHERE plan_slug = ?').get(plan.plan_slug)) continue;
+      if (!plan.plan_slug) continue;
+      const enLaLista = !!db.prepare('SELECT 1 FROM plan_config WHERE plan_slug = ?').get(plan.plan_slug);
+      if (enLaLista && !asignadoPorDefecto(plan)) continue;
       const { slug, config } = resolverPlan({ metadata: { plan_slug: plan.plan_slug } });
       if (!config) continue;
       aplicarPlanDeLaLista(userId, plan.purchase_id, slug, config);
@@ -653,12 +665,7 @@ const syncUserPlansFromBilling = async (userId, token) => {
 
       // 4. El plan de la lista del administrador que corresponde a esta compra
       const { slug: planSlug, config } = resolverPlan(item);
-      const planConfig = config || {
-        plan_name: planSlug,
-        invites_included: 1,
-        generation_credits: 5,
-        iteration_credits: 10
-      };
+      const planConfig = config || { plan_name: planSlug, ...VALORES_POR_DEFECTO };
       if (!config) console.log(`⚠️ El plan "${planSlug}" (purchase ${purchase.id}) no está en la lista de planes del administrador: se asignan los valores por defecto`);
       comprasValidas.add(String(purchase.id));
 
@@ -670,11 +677,11 @@ const syncUserPlansFromBilling = async (userId, token) => {
       ).get(userId, String(purchase.id));
 
       if (existingPlan) {
-        // El plan quedó con un código que no está en la lista del administrador
-        // (por eso recibió los valores por defecto en vez de los configurados):
-        // se pone lo que dice la lista. Lo que el cliente ya usó no se toca.
-        const enLaLista = db.prepare('SELECT 1 FROM plan_config WHERE plan_slug = ?').get(existingPlan.plan_slug);
-        if (config && !enLaLista) {
+        // El plan se asignó con los valores por defecto (su código no estaba en
+        // la lista del administrador): se pone lo que dice la lista. Lo que el
+        // cliente ya usó no se toca.
+        const enLaLista = !!db.prepare('SELECT 1 FROM plan_config WHERE plan_slug = ?').get(existingPlan.plan_slug);
+        if (config && (!enLaLista || asignadoPorDefecto(existingPlan))) {
           aplicarPlanDeLaLista(userId, purchase.id, planSlug, planConfig);
           console.log(`🔧 Plan de la compra ${purchase.id} alineado con "${planSlug}" de la lista de planes (antes "${existingPlan.plan_slug}")`);
         } else {
