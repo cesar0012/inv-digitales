@@ -1213,9 +1213,12 @@ export function asegurarEventAffinity() {
 }
 
 /**
- * Query módulos por tipo desde knowledge_base_modules
+ * Query módulos por tipo desde knowledge_base_modules.
+ * Solo salen módulos con textos editables (memory_key): los wireframes
+ * "universales" del rack no los tienen, así que la sección no podía recibir
+ * los datos del cliente y se perdía (el programa, los padrinos…).
  */
-const queryRAGModules = async (moduleType, tags = null, category = null, limit = 5, familia = null, affinity = null) => {
+export const queryRAGModules = async (moduleType, tags = null, category = null, limit = 5, familia = null, affinity = null) => {
   try {
     asegurarEventAffinity();
 
@@ -1225,6 +1228,7 @@ const queryRAGModules = async (moduleType, tags = null, category = null, limit =
              category, filename, event_affinity, html_content, html_size
       FROM knowledge_base_modules
       WHERE is_active = 1 AND module_type = ?
+        AND html_content LIKE '%memory_key=%'
     `;
 
     const correr = (conFamilia, conAffinity) => {

@@ -461,7 +461,9 @@ function groupLabel(ctx, group) {
   if (ctx.pack.honorees === 2 && group[0] && group[0].lado && group.every((p) => p.lado === group[0].lado) && labels.parentGroup) {
     return template(labels.parentGroup, { lado: ladoName(ctx, group[0].lado) });
   }
-  const roles = group.map((p) => norm(p.rol).toLowerCase());
+  // En inglés el formulario manda los roles ya traducidos ("Mom", "Dad"): es
+  // la misma pareja de papás y lleva la misma etiqueta.
+  const roles = group.map((p) => ({ mom: 'mamá', dad: 'papá' })[norm(p.rol).toLowerCase()] || norm(p.rol).toLowerCase());
   const both = roles.length === 2 && roles.includes('mamá') && roles.includes('papá') && !group.some((p) => p.en_memoria);
   return both && labels.parentGroupBoth ? labels.parentGroupBoth : group.map((p) => parentRoleText(ctx, p)).filter(Boolean).join(' y ');
 }

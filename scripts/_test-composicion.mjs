@@ -125,6 +125,9 @@ console.log('3. Padres: un solo padre no deja un "y" suelto');
 {
   igual(textosDe(llenar(BASE, { ...base, padres: [{ nombre: 'Daniel Gutiérrez', rol: 'Papá' }] }), 'padres-padre'), ['Mis Padres', 'Mi papá', 'Daniel Gutiérrez'], 'un padre');
   igual(textosDe(llenar(BASE, { ...base, padres: [{ nombre: 'Ana Lozano', rol: 'Mamá' }, { nombre: 'Daniel Gutiérrez', rol: 'Papá' }] }), 'padres-padre'), ['Mis Padres', 'Mis papás', 'Ana Lozano', 'Daniel Gutiérrez'], 'dos padres (el "y" de en medio no es editable y no aparece en la lista)');
+  // En inglés el formulario manda los roles ya traducidos: es la misma pareja de papás.
+  igual(textosDe(llenar(BASE, { ...base, padres: [{ nombre: 'Ana Lozano', rol: 'Mom' }, { nombre: 'Daniel Gutiérrez', rol: 'Dad' }] }), 'padres-padre'), ['Mis Padres', 'Mis papás', 'Ana Lozano', 'Daniel Gutiérrez'], 'con los roles en inglés ("Mom" y "Dad") va la misma etiqueta de pareja');
+  igual(textosDe(llenar(BASE, { ...base, padres: [{ nombre: 'Daniel Gutiérrez', rol: 'Dad' }] }), 'padres-padre'), ['Mis Padres', 'Mi dad', 'Daniel Gutiérrez'], 'un solo padre en inglés conserva su rol (en minúscula, como "Mi papá")');
 }
 
 console.log('4. Segunda ubicación: su copia conserva los estilos del módulo');
@@ -241,6 +244,16 @@ console.log('7. Sección que queda vacía y datos sin sección en el diseño');
   check(omitidos(conDatos, 'vestimenta')[0] === 'El diseño no tiene esta sección.', 'un diseño sin dónde poner el código de vestimenta: se avisa');
   check(omitidos(conDatos, 'regalos').length === 0, 'los regalos sí tienen tarjeta: no se avisa');
   check(omitidos(conDatos, 'padrinos').length === 0 && omitidos(conDatos, 'detalles').length === 0, 'una sección sin datos del cliente no se confunde con una sección ausente, y la de detalles se quedó con el regalo');
+}
+
+console.log('7b. Una sección sin textos editables (módulo de alambre del rack)');
+{
+  // Como los wireframes "universales": <section> con tipo conocido, pero sin memory_key.
+  const ALAMBRE = seccion('itinerario-universal', `<style>.module-itinerario-universal{display:block}</style><h2>Itinerario</h2><ul><li>18:00 · Misa</li></ul><script>const moduleMetadata = { tags: ["itinerario"], descripcion: "Wireframe universal" };</script>`);
+  const r = llenar(documento(PORTADA, ALAMBRE, UBICACION), { ...base, itinerario: [{ hora: '18:00', actividad: 'Misa', descripcion: 'Acción de gracias' }] });
+  igual(omitidos(r, 'itinerario'), ['El diseño no tiene esta sección.'], 'con datos del cliente: se avisa de que falta la sección (se puede agregar en el editor), no de que "no tiene espacio"');
+  check(!cuerpo(r).innerHTML.includes('itinerario-universal'), 'y el módulo de alambre, con su texto de muestra, no se queda en la invitación');
+  igual(omitidos(llenar(documento(PORTADA, ALAMBRE, UBICACION), base), 'itinerario'), ['Sin datos para esta sección.'], 'sin datos del cliente: se retira como cualquier otra sección sin datos');
 }
 
 console.log('8. Lo que ya funcionaba sigue igual');

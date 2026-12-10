@@ -105,7 +105,8 @@ const OTROS_EN: Record<string, string> = {
   'Recepción, cena, vals…': 'Reception, dinner, waltz…',
   'Tienda y número de evento, o una nota': 'Store and event number, or a note',
   'Lo que escribas aquí será visible para cualquiera que tenga el enlace de la invitación. Evita publicar números de cuenta completos.': 'Anything you write here will be visible to anyone with the invitation link. Avoid posting full account numbers.',
-  'Puedes agregar hasta 4 lugares.': 'You can add up to 4 places.'
+  'Puedes agregar hasta 4 lugares.': 'You can add up to 4 places.',
+  'Ej.: 5': 'E.g. 5'
 };
 /** Un texto de ayuda en el idioma elegido; si no hay traducción, tal como vino. */
 const ayudaEn = (lang: string, texto?: string): string | undefined => (lang === 'en' && texto ? OTROS_EN[texto.trim()] || texto : texto);
@@ -119,7 +120,10 @@ const OPCION_EN: Record<string, string> = {
   'Velación': 'Wedding witnesses', 'Anillos': 'Rings', 'Anillo': 'Ring', 'Arras': 'Arras coins', 'Lazo': 'Lasso', 'Biblia y rosario': 'Bible and rosary',
   'Cojines': 'Cushions', 'Ramo': 'Bouquet', 'Brindis': 'Toast', 'Pastel': 'Cake', 'Testigos civiles': 'Civil witnesses',
   'Bautizo': 'Baptism', 'Confirmación': 'Confirmation', 'Primera comunión': 'First Communion', 'Medalla': 'Medal', 'Recuerdos': 'Keepsakes',
-  'Ceremonia religiosa': 'Religious ceremony', 'Misa': 'Mass', 'Ceremonia civil': 'Civil ceremony', 'Recepción': 'Reception', 'Fiesta': 'Party',
+  'Ceremonia religiosa': 'Religious ceremony', 'Misa': 'Mass', 'Misa de acción de gracias': 'Thanksgiving Mass', 'Ceremonia civil': 'Civil ceremony', 'Recepción': 'Reception', 'Fiesta': 'Party',
+  // Padrinos de XV, bautizo y confirmación
+  'Corona': 'Crown', 'Cojín': 'Cushion', 'Última muñeca': 'Last doll', 'Zapatillas': 'Shoes', 'Vestido': 'Dress', 'Música': 'Music',
+  'Vela': 'Candle', 'Ropón': 'Christening gown', 'Concha': 'Baptismal shell',
   'Formal': 'Formal', 'Etiqueta / Black tie': 'Black tie', 'Cóctel': 'Cocktail', 'Casual elegante': 'Smart casual', 'Vaquero': 'Western', 'Temático': 'Themed',
   'Mesa de regalos': 'Gift table', 'Lluvia de sobres': 'Card box', 'Transferencia': 'Bank transfer'
 };

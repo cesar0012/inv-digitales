@@ -237,7 +237,12 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     const done = llenar(plantilla, type, id, extra);
     // A section that ended up empty (all of it was sample content) is not a
     // design without room for the data: the two are told apart in the report.
-    if (!done) { report.skipped.push({ type, reason: step ? SKIP_REASONS.noSlots : SKIP_REASONS.emptySection }); continue; }
+    if (!done) {
+      // Una sección sin textos editables (un módulo de alambre) es lo mismo
+      // que no tenerla: se avisa de que falta y se puede agregar en el editor.
+      report.skipped.push({ type, reason: step ? (claves ? SKIP_REASONS.noSlots : SKIP_REASONS.missingModule) : SKIP_REASONS.emptySection });
+      continue;
+    }
     const last = insertarEn(done.html, siguiente && siguiente.parentNode === body ? siguiente : null);
     for (const t of done.cubre) cubierto.add(t);
     // El molde de las copias es la sección del tipo con más textos editables
