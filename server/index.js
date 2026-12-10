@@ -4839,6 +4839,13 @@ Prefer the same CSS variables / color tokens the sample uses (for example var(--
     promptText += `Load fonts with <link href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(iterFontBase).replace(/%20/g, '+')}${iterFontHeading ? `&family=${encodeURIComponent(iterFontHeading).replace(/%20/g, '+')}` : ''}&display=swap" rel="stylesheet"> only if the module needs its own <head> (normally NOT required).\n`;
     promptText += `===== END TYPOGRAPHY =====`;
 
+    // BILINGÜE: una invitación hecha en inglés no puede recibir un módulo en
+    // español (el nuevo salía con "Corte de Honor", "Damas de Honor"…). El
+    // editor manda el idioma en que está escrita la invitación.
+    if (editorConfig?.language === 'en') {
+      promptText += `\n\n===== LANGUAGE (MANDATORY) =====\nThe invitation is written in ENGLISH. Write every visible text of the module (titles, labels, button texts, sample names, image alt texts) in natural English. The "Changes requested" or "Module to generate" description may be written in Spanish: it is only the instruction; the module itself goes in English.\n===== END LANGUAGE =====`;
+    }
+
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
     const response = await fetch(url, {
       method: 'POST',

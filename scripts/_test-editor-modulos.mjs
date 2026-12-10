@@ -353,6 +353,7 @@ async function ejecutar() {
     const p = peticionesIa[0];
     check(!!p && p.mode === 'add' && p.purchaseId === servidor.planId, `se cobra el plan de la dirección ( purchaseId ${p ? p.purchaseId : '?'} ) y no el otro`);
     check(!!p && Array.isArray(p.styleContext?.ids) && p.styleContext.ids.includes('portada-nombre__portada-intro__p-1'), 'a la IA le llega la lista completa de identificadores en uso (con los jerárquicos)');
+    check(!!p && p.editorConfig?.language === 'es', 'y el idioma de la invitación (español): el módulo sale en el mismo idioma');
     check((await contador()) === 2, `el contador baja en el momento: 3 → ${await contador()}`);
     const g = await grupos();
     const nuevo = g.find((x) => x.nombre === 'Regalos-Mesa');
@@ -386,6 +387,7 @@ async function ejecutar() {
     check(!!sinTocar && sinTocar.cambiado === '' && JSON.stringify(sinTocar.ids) === JSON.stringify(idsAntes.segunda), 'la segunda ubicación no se toca');
     const p = peticionesIa[peticionesIa.length - 1];
     check(!!p && p.mode === 'modify' && /^<section data-gemini-id="ubicacion-mapa"/.test(String(p.moduleHtml || '').trim()), 'a la IA le llega el módulo elegido (la primera ubicación, no la otra)');
+    check(!!p && p.editorConfig?.language === 'es', 'y el idioma de la invitación (español) también al modificar');
     check((await contador()) === 1, `el contador baja: 2 → ${await contador()}`);
 
     // Ahora la copia ("ubicacion-mapa-2").
@@ -439,6 +441,27 @@ async function ejecutar() {
     const g = await grupos();
     check(g.some((x) => x.nombre === 'Regalos-Mesa') && JSON.stringify(await ordenDeSecciones()) === JSON.stringify(['portada-nombre', 'padres-padre', 'regalos-mesa', 'ubicacion-mapa', 'ubicacion-mapa-2', 'itinerario-agenda', 'itinerario-agenda-2']), 'el módulo agregado sigue en su lugar');
     check((await contador()) === 0, 'las iteraciones gastadas siguen gastadas (0)');
+  }
+
+  console.log('\nUna invitación escrita en inglés:');
+  {
+    // El mismo diseño, declarado en inglés: el módulo nuevo tiene que pedirse en inglés
+    // (antes salía en español dentro de la invitación en inglés).
+    const archivoEn = 'modulos_test_en.html';
+    writeFileSync(join(carpeta, archivoEn), INVITACION.replace('<html lang="es">', '<html lang="en">'));
+    const dbEn = new Database(servidor.dbFile);
+    dbEn.pragma('busy_timeout = 3000');
+    dbEn.prepare("INSERT OR REPLACE INTO invitations (user_id, filename, slug, event_type, purchase_id, plan_slug) VALUES (?, ?, 'prueba-modulos-en-999999', 'XV años', ?, 'prueba-2')").run(servidor.usuarioId, archivoEn, PLAN_OTRO);
+    dbEn.close();
+    await page.goto(`${BASE}/editor/${archivoEn}?purchaseId=${PLAN_OTRO}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await esperar(() => page.$('[data-elemento="padres-padre"]').then((h) => !!h && true), 60000);
+    await dormir(800);
+    await tocarBoton('Agregar Módulo');
+    const antes = peticionesIa.length;
+    check(await escribir('.w-80 textarea[placeholder^="Ej. Una sección"]', 'A court of honor section.') && (await tocarBoton('Generar Módulo')) === 'ok', 'se pide un módulo');
+    const pedido = await esperar(async () => peticionesIa.length === antes + 1, 20000);
+    const p = peticionesIa[peticionesIa.length - 1];
+    check(!!pedido && p.mode === 'add' && p.editorConfig?.language === 'en', `a la IA le llega el idioma de la invitación (inglés): ${p ? (p.editorConfig?.language || 'no llegó') : 'no se pidió'}`);
   }
 
   check(erroresJs.length === 0, `sin errores de JavaScript${erroresJs.length ? ' → ' + erroresJs.join(' | ') : ''}`);

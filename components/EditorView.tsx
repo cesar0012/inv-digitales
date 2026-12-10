@@ -729,6 +729,9 @@ export const EditorView: React.FC = () => {
     setIsGenerating(true);
     setGeneratingMessage(mode === 'add' ? 'Agregando Módulo...' : 'Modificando Módulo...');
 
+    // El idioma en que está escrita la invitación: un diseño hecho en inglés
+    // tiene que recibir el módulo nuevo (o el modificado) también en inglés.
+    const idiomaInvitacion = /<html[^>]*\slang="en"/i.test(codigoRef.current || '') ? 'en' : 'es';
     const editorConfigForApi = editorConfig ? {
       eventType: editorConfig.eventType,
       theme: editorConfig.theme,
@@ -737,7 +740,8 @@ export const EditorView: React.FC = () => {
       visualStyle: editorConfig.visualStyle,
       mood: editorConfig.mood,
       fontBase: editorConfig.fontBase,
-      fontHeading: editorConfig.fontHeading
+      fontHeading: editorConfig.fontHeading,
+      language: idiomaInvitacion
     } : undefined;
 
     let moduleHtml = '';

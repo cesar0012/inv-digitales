@@ -169,7 +169,8 @@ export const iterateModule = async (
   mode: 'add' | 'modify',
   moduleHtml: string,
   iterationDescription: string,
-  editorConfig?: { eventType: string; theme: string; primaryColor: string; secondaryColor: string; visualStyle?: string; mood?: string },
+  /** `language`: 'en' cuando la invitación está escrita en inglés (el módulo sale en inglés). */
+  editorConfig?: { eventType: string; theme: string; primaryColor: string; secondaryColor: string; visualStyle?: string; mood?: string; language?: string },
   purchaseId?: string,
   imageMap?: Record<string, string>,
   /** Cómo es la invitación ahora: para que el módulo siga su estilo y no repita identificadores. */
