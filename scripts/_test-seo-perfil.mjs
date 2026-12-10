@@ -96,6 +96,23 @@ check(/rel="alternate" hreflang="es" href="https:\/\/generador\.invitacionesmode
 check(/<a class="btn btn-primary" href="\/editor\/xv\.html" data-slot="urls.customize"/.test(hx), 'el botón de personalizar abre el editor de esta invitación (sin parámetros que abran el generador)');
 check(/"category":"Invitaciones digitales de XV años"/.test(hx), 'categoría del esquema con "XV"');
 
+// Las tarjetas de planes dicen lo que el administrador configuró, con el
+// código que sea ("catalog", "creative"): un 0 ya no se convierte en 5.
+db.exec(`DELETE FROM plan_config;
+INSERT INTO plan_config VALUES ('premium','Plan Premium',10,20,100,'2026-12-09 10:00:00');
+INSERT INTO plan_config VALUES ('catalog','Catálogo',0,0,30,'2026-12-09 10:00:01');
+INSERT INTO plan_config VALUES ('creative','Creativa',2,10,55,'2026-12-09 10:00:02');`);
+const tarjetas = [...pagina(fila()).matchAll(/<article class="plan( is-featured)?">([\s\S]*?)<\/article>/g)].map((m) => ({
+  destacada: !!m[1], nombre: /<h3>([^<]*)<\/h3>/.exec(m[2])?.[1], texto: m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+}));
+check(tarjetas.map((t) => t.nombre).join(' | ') === 'Catálogo | Creativa | Plan Premium', `orden de menor a mayor: Catálogo, Creativa, Premium (${tarjetas.map((t) => t.nombre).join(' | ')})`);
+check(tarjetas[1]?.destacada && tarjetas.filter((t) => t.destacada).length === 1, 'Creativa es la recomendada');
+check(/No incluye diseños nuevos con IA/.test(tarjetas[0]?.texto) && /No incluye cambios de sección con IA/.test(tarjetas[0]?.texto) && !/\b[15] diseños|\b10 cambios/.test(tarjetas[0]?.texto), `Catálogo con 0 configurado: "${tarjetas[0]?.texto}"`);
+check(/2 diseños nuevos con IA/.test(tarjetas[1]?.texto) && /10 cambios de sección con IA/.test(tarjetas[1]?.texto), 'Creativa: 2 diseños y 10 cambios');
+check(/10 diseños nuevos con IA/.test(tarjetas[2]?.texto) && /20 cambios de sección con IA/.test(tarjetas[2]?.texto), 'Premium: 10 diseños y 20 cambios');
+check(/<a class="btn btn-primary" href="[^"]*" data-slot="plans\.creative\.url"[^>]*>Elegir Creativa<\/a>/.test(pagina(fila())), 'el botón de la recomendada lleva a la página de planes');
+db.exec(`DELETE FROM plan_config; INSERT INTO plan_config VALUES ('premium','Plan Premium',10,20,55,'2026-01-01');`);
+
 const sinPerfil = pagina(fila({ design_profile: null }), { ...ctx, invitationHtml: '' });
 check(/Por qué funciona para unos XV años con estilo elegante/.test(sinPerfil), 'sin poder leer la invitación, la redacción sigue siendo correcta');
 for (const [tipo, titulo, esperado] of [['Cumpleaños', 'Cumpleaños - Divertido', 'un cumpleaños'], ['Baby shower', 'Baby shower - Tierno', 'un baby shower'], ['Boda', 'Boda - Elegante', 'una boda']]) {

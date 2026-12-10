@@ -124,6 +124,17 @@ const PLAN_DEFAULTS = [
   { key: 'premium', name: 'Plan Premium', featured: false, designs: 10, changes: 20 }
 ];
 
+// El mismo plan puede estar con el código de Laravel ("catalog", "creative") o
+// con el del generador ("catalogo", "creativa"): el orden de la cuadrícula y el
+// plan recomendado no dependen de cuál se use.
+function rangoDePlan(slug) {
+  const s = String(slug || '').toLowerCase();
+  if (/^cat/.test(s)) return 1;
+  if (/^creativ/.test(s)) return 2;
+  if (/^premium/.test(s)) return 3;
+  return 4;
+}
+
 function getPlanes(db) {
   // TODOS los planes configurados en el admin (1..N): la página refleja la
   // tabla plan_config tal cual en cada request — si el admin crea, borra o
@@ -131,14 +142,17 @@ function getPlanes(db) {
   // adapta al número de planes (CSS auto-fit). Fallback a los 3 defaults
   // solo si la tabla está vacía (instalación fresca).
   try {
-    const rows = db.prepare("SELECT * FROM plan_config ORDER BY CASE plan_slug WHEN 'catalogo' THEN 1 WHEN 'creativa' THEN 2 WHEN 'premium' THEN 3 ELSE 4 END, created_at, rowid").all();
+    const rows = db.prepare('SELECT * FROM plan_config ORDER BY created_at, rowid').all();
     if (rows.length) {
+      // Un 0 configurado se respeta: antes "0 || 5" lo convertía en 5 y el plan
+      // se anunciaba con diseños y cambios que no incluye.
+      const numero = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       return rows.map((r) => ({
         key: r.plan_slug, name: r.plan_name || r.plan_slug,
-        featured: r.plan_slug === 'creativa',
-        designs: r.generation_credits || 5, changes: r.iteration_credits || 10,
+        featured: rangoDePlan(r.plan_slug) === 2,
+        designs: numero(r.generation_credits), changes: numero(r.iteration_credits),
         price: r.price ?? null, url: 'https://app.invitacionesmodernas.com/app/planes'
-      }));
+      })).sort((a, b) => rangoDePlan(a.key) - rangoDePlan(b.key));
     }
   } catch { /* usar defaults */ }
   return PLAN_DEFAULTS.map((p) => ({ ...p, price: null, url: 'https://app.invitacionesmodernas.com/app/planes' }));
@@ -392,14 +406,16 @@ export function renderProductPage(item, ctx = {}) {
   // Cards de planes SIN precio: del admin (plan_config) con nombre y
   // beneficios (créditos). El precio se consulta en la página de planes,
   // a donde lleva el botón de cada card.
+  // Lo que el plan no incluye se dice tal cual ("No incluye…"), no con un 0.
+  const lineaDeCredito = (n, singular, plural) => (n > 0 ? `${n} ${n === 1 ? singular : plural}` : `No incluye ${plural}`);
   const planesHtml = planes.map((p) => `
           <article class="plan${p.featured ? ' is-featured' : ''}">
             ${p.featured ? '<span class="badge">Recomendado</span>' : ''}
             <h3>${esc(p.name)}</h3>
             <ul class="ticks">
               <li>1 invitación con este diseño</li>
-              <li>${p.designs} diseños nuevos con IA</li>
-              <li>${p.changes} cambios de sección con IA</li>
+              <li>${lineaDeCredito(p.designs, 'diseño nuevo con IA', 'diseños nuevos con IA')}</li>
+              <li>${lineaDeCredito(p.changes, 'cambio de sección con IA', 'cambios de sección con IA')}</li>
             </ul>
             <a class="btn ${p.featured ? 'btn-primary' : 'btn-ghost'}" href="${esc(p.url)}" data-slot="plans.${p.key}.url"
                data-hva="cta_click" data-hva-cta="plan_${p.key}" data-hva-location="plans">Elegir ${esc(p.name)}</a>

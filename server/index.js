@@ -211,6 +211,7 @@ const validateInternalToken = (token) => {
 
   // El plan más reciente (compra con número mayor) va primero: es el que el
   // panel y el editor toman por defecto.
+  alinearPlanesConLaLista(userId);
   const rawPlans = db.prepare('SELECT * FROM user_plans WHERE user_id = ? ORDER BY CAST(purchase_id AS INTEGER) DESC, id DESC').all(userId);
   const plans = rawPlans.map(p => getPlanWithInvitation(p, userId));
 
@@ -536,6 +537,69 @@ const normalizarPlanSlug = (item) => {
   return dicho || 'basic';
 };
 
+// Un mismo plan puede estar en la lista del administrador con el código de
+// Laravel o con el del generador. Se elige el que exista: primero el código que
+// manda Laravel, luego su equivalente y por último el que se deduce del nombre
+// del artículo. Si se traduce siempre al del generador y el administrador tiene
+// el plan con el otro, no se encuentra y el cliente queda con los valores por
+// defecto (5 generaciones y 10 cambios) en vez de los configurados.
+const FAMILIAS_DE_PLAN = [
+  ['catalogo', 'catalog', 'catalogs', 'catalogue'],
+  ['creativa', 'creativo', 'creative'],
+  ['basic', 'basico', 'básico', 'basica'],
+  ['standard', 'estandar', 'estándar'],
+  ['premium']
+];
+const codigoDePlan = (item) => String(item?.metadata?.plan_slug || '').trim().toLowerCase().replace(/\s+/g, '_');
+const familiaDe = (codigo) => FAMILIAS_DE_PLAN.find((f) => f.includes(codigo));
+const candidatosDePlan = (item) => {
+  const dicho = codigoDePlan(item);
+  let inicial = dicho;
+  // Sin código (o con uno que no es de un plan conocido): se deduce por el
+  // nombre del artículo, como antes.
+  if (!familiaDe(dicho) && /cat[aá]log|creativ|premium|est[aá]ndar|b[aá]sic/i.test(String(item?.item_name || item?.description || ''))) inicial = normalizarPlanSlug(item);
+  const out = dicho ? [dicho] : [];
+  if (inicial) {
+    out.push(inicial);
+    const familia = familiaDe(inicial);
+    if (familia) out.push(...familia);
+  }
+  return [...new Set(out)];
+};
+/** El plan de la lista del administrador que corresponde a una compra; si no hay ninguno, el código de antes y sin configuración. */
+const resolverPlan = (item) => {
+  for (const codigo of candidatosDePlan(item)) {
+    const config = db.prepare('SELECT * FROM plan_config WHERE plan_slug = ?').get(codigo);
+    if (config) return { slug: codigo, config };
+  }
+  return { slug: normalizarPlanSlug(item), config: null };
+};
+/** Pone un plan del usuario con lo configurado en la lista. Lo que el cliente ya usó no se toca. */
+const aplicarPlanDeLaLista = (userId, purchaseId, slug, config) => {
+  db.prepare(
+    `UPDATE user_plans SET last_synced_at = datetime('now'), plan_slug = ?, plan_name = ?, invites_included = ?, generation_credits = ?, iteration_credits = ?
+     WHERE user_id = ? AND purchase_id = ?`
+  ).run(slug, config.plan_name || slug, config.invites_included ?? 1, config.generation_credits ?? 5, config.iteration_credits ?? 10, userId, String(purchaseId));
+  db.prepare('UPDATE invitations SET plan_slug = ? WHERE user_id = ? AND purchase_id = ?').run(slug, userId, String(purchaseId));
+};
+// Un plan del usuario cuyo código no está en la lista del administrador (por
+// eso quedó con los valores por defecto) pasa al plan de la lista que le
+// corresponde. Así se corrige también al entrar con una sesión ya abierta.
+const alinearPlanesConLaLista = (userId) => {
+  try {
+    const planes = db.prepare('SELECT purchase_id, plan_slug FROM user_plans WHERE user_id = ?').all(userId);
+    for (const plan of planes) {
+      if (!plan.plan_slug || db.prepare('SELECT 1 FROM plan_config WHERE plan_slug = ?').get(plan.plan_slug)) continue;
+      const { slug, config } = resolverPlan({ metadata: { plan_slug: plan.plan_slug } });
+      if (!config) continue;
+      aplicarPlanDeLaLista(userId, plan.purchase_id, slug, config);
+      console.log(`🔧 Plan de la compra ${plan.purchase_id} alineado con "${slug}" de la lista de planes (antes "${plan.plan_slug}")`);
+    }
+  } catch (e) {
+    console.warn('No se pudieron alinear los planes con la lista del administrador:', e.message);
+  }
+};
+
 /**
  * ✅ Sincroniza planes del usuario desde Laravel billing/history
  * Se ejecuta AUTOMATICAMENTE despues de CUALQUIER login
@@ -587,14 +651,15 @@ const syncUserPlansFromBilling = async (userId, token) => {
       const item = purchase.items?.[0];
       if (!item) continue;
 
-      const planSlug = normalizarPlanSlug(item);
-      // 4. Buscar configuración del plan en nuestra tabla local
-      const planConfig = db.prepare('SELECT * FROM plan_config WHERE plan_slug = ?').get(planSlug) || {
+      // 4. El plan de la lista del administrador que corresponde a esta compra
+      const { slug: planSlug, config } = resolverPlan(item);
+      const planConfig = config || {
         plan_name: planSlug,
         invites_included: 1,
         generation_credits: 5,
         iteration_credits: 10
       };
+      if (!config) console.log(`⚠️ El plan "${planSlug}" (purchase ${purchase.id}) no está en la lista de planes del administrador: se asignan los valores por defecto`);
       comprasValidas.add(String(purchase.id));
 
       // 5. Un plan por compra. La base no permite dos planes con la misma
@@ -605,13 +670,22 @@ const syncUserPlansFromBilling = async (userId, token) => {
       ).get(userId, String(purchase.id));
 
       if (existingPlan) {
-        // Ya existe: no se tocan los créditos usados. Solo se corrige el plan
-        // si Laravel lo tiene con otro código o nombre (p. ej. "catalog" → "catalogo").
-        db.prepare(
-          `UPDATE user_plans SET last_synced_at = datetime('now'), plan_slug = ?, plan_name = ?
-           WHERE user_id = ? AND purchase_id = ? AND (plan_slug != ? OR plan_name != ?)`
-        ).run(planSlug, planConfig.plan_name || planSlug, userId, String(purchase.id), planSlug, planConfig.plan_name || planSlug);
-        console.log(`ℹ️ Plan ${planSlug} (purchase ${purchase.id}) ya existe`);
+        // El plan quedó con un código que no está en la lista del administrador
+        // (por eso recibió los valores por defecto en vez de los configurados):
+        // se pone lo que dice la lista. Lo que el cliente ya usó no se toca.
+        const enLaLista = db.prepare('SELECT 1 FROM plan_config WHERE plan_slug = ?').get(existingPlan.plan_slug);
+        if (config && !enLaLista) {
+          aplicarPlanDeLaLista(userId, purchase.id, planSlug, planConfig);
+          console.log(`🔧 Plan de la compra ${purchase.id} alineado con "${planSlug}" de la lista de planes (antes "${existingPlan.plan_slug}")`);
+        } else {
+          // Ya existe: no se tocan los créditos usados. Solo se corrige el plan
+          // si Laravel lo tiene con otro código o nombre (p. ej. "catalog" → "catalogo").
+          db.prepare(
+            `UPDATE user_plans SET last_synced_at = datetime('now'), plan_slug = ?, plan_name = ?
+             WHERE user_id = ? AND purchase_id = ? AND (plan_slug != ? OR plan_name != ?)`
+          ).run(planSlug, planConfig.plan_name || planSlug, userId, String(purchase.id), planSlug, planConfig.plan_name || planSlug);
+          console.log(`ℹ️ Plan ${planSlug} (purchase ${purchase.id}) ya existe`);
+        }
       } else {
         // La persona compró este plan en Laravel y el generador aún no lo
         // tiene: se le asigna. Solo llega aquí lo que está pagado y sin
@@ -3864,10 +3938,15 @@ app.post('/api/admin/users/:id/plans', adminMiddleware, (req, res) => {
     const pid = purchase_id || Date.now(); // ID único si no viene de checkout
     const existing = db.prepare('SELECT id FROM user_plans WHERE user_id = ? AND purchase_id = ?').get(userId, pid);
     if (existing) return res.status(409).json({ error: 'Ya existe un plan con ese purchase_id para este usuario' });
-    const pc = db.prepare('SELECT * FROM plan_config WHERE plan_slug = ?').get(plan_slug) || {};
+    // El formulario puede mandar el código con que el generador nombraba el
+    // plan ("catalogo") aunque en la lista esté con el de Laravel ("catalog"):
+    // se guarda con el de la lista.
+    const resuelto = resolverPlan({ metadata: { plan_slug } });
+    const slugFinal = resuelto.config ? resuelto.slug : plan_slug;
+    const pc = resuelto.config || {};
     db.prepare(`INSERT INTO user_plans (user_id, purchase_id, plan_slug, plan_name, invites_included, invites_used, generation_credits, generation_used, iteration_credits, iteration_used, last_synced_at)
       VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, 0, datetime('now'))`).run(
-      userId, pid, plan_slug, pc.plan_name || plan_slug,
+      userId, pid, slugFinal, pc.plan_name || slugFinal,
       invites_included ?? pc.invites_included ?? 1,
       generation_credits ?? pc.generation_credits ?? 0,
       iteration_credits ?? pc.iteration_credits ?? 0
