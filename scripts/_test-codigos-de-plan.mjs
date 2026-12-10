@@ -7,9 +7,12 @@
 // "catalog" y 0 generaciones. El generador traducía lo que manda Laravel a
 // "catalogo", no lo encontraba y le ponía 5 generaciones y 10 cambios.
 //
+// Requiere `npm run build` previo (abre el panel).
+//
 //   node scripts/_test-codigos-de-plan.mjs
 import { createServer } from 'http';
 import Database from 'better-sqlite3';
+import puppeteer from 'puppeteer';
 import { iniciarServidorDePrueba } from './_test-helpers/servidor-de-prueba.mjs';
 
 let fallos = 0;
@@ -114,6 +117,29 @@ try {
   delPanel = (await elPanel(cookie)).find((x) => String(x.purchase_id) === '38') || {};
   check(plan(38).plan_slug === 'catalogo' && plan(38).generation_credits === 4 && plan(38).iteration_credits === 8, `el plan con el código de Laravel pasa al de la lista, con sus créditos (${plan(38).plan_slug}, ${plan(38).generation_credits} y ${plan(38).iteration_credits})`);
   check(delPanel.generation_available === 4, `y el panel le muestra 4 (${delPanel.generation_available})`);
+
+  console.log('El panel nombra el plan como en la lista del administrador (antes salía "Básico"):');
+  ejecutar('DELETE FROM plan_config');
+  insertar('premium', 'Plan Premium', 10, 20, 1, 100);
+  insertar('catalog', 'Catálogo', 0, 0, 0, 30);
+  insertar('creative', 'Creativa', 2, 10, 1, 55);
+  ejecutar("UPDATE user_plans SET plan_slug = 'catalog', plan_name = 'Catálogo', generation_credits = 0, iteration_credits = 0 WHERE user_id = ? AND purchase_id = ?", servidor.usuarioId, servidor.planId);
+  const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'], protocolTimeout: 60000 });
+  try {
+    const page = await browser.newPage();
+    await page.setCookie({ name: 'auth_token', value: servidor.token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' });
+    await page.goto(`${servidor.baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForFunction(() => /0\/0/.test(document.body.innerText), { timeout: 60000 });
+    await new Promise((r) => setTimeout(r, 800));
+    const texto = await page.evaluate(() => document.body.innerText);
+    check(/Catálogo/.test(texto) && !/Básico/.test(texto) && !/0\/5|0\/10/.test(texto), `la tarjeta dice "Catálogo" con 0/0 y no "Básico" (${texto.replace(/\s+/g, ' ').slice(0, 110)})`);
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.offsetParent !== null && b.textContent.trim().toLowerCase() === 'en').click());
+    await new Promise((r) => setTimeout(r, 700));
+    const en = await page.evaluate(() => document.body.innerText);
+    check(/Catalog/.test(en) && !/Basic/.test(en), `en inglés dice "Catalog" y no "Basic" (${en.replace(/\s+/g, ' ').slice(0, 110)})`);
+  } finally {
+    await browser.close();
+  }
 } finally {
   await servidor.detener();
   laravel.close();

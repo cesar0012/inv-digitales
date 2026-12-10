@@ -23,7 +23,26 @@ const PLAN_STYLE: Record<string, { label: string; labelEn: string; tag: string; 
   standard: { label: 'Estándar', labelEn: 'Standard', tag: 'from-fuchsia-400 to-pink-400', chip: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200' },
   basic: { label: 'Básico', labelEn: 'Basic', tag: 'from-rose-300 to-pink-300', chip: 'bg-rose-50 text-gray-600 border-rose-200' }
 };
-const planStyle = (slug: string) => PLAN_STYLE[slug] || PLAN_STYLE.basic;
+// El mismo plan puede llegar con el código de Laravel ("catalog", "creative") o
+// con el del generador ("catalogo", "creativa"): ambos tienen su estilo.
+const EQUIVALENTES_DE_PLAN: Record<string, string> = {
+  catalog: 'catalogo', catalogs: 'catalogo', catalogue: 'catalogo',
+  creative: 'creativa', creativo: 'creativa',
+  estandar: 'standard', 'estándar': 'standard',
+  basico: 'basic', 'básico': 'basic', basica: 'basic'
+};
+const estiloDePlan = (slug: string) => {
+  const clave = String(slug || '').toLowerCase();
+  const equivalente = EQUIVALENTES_DE_PLAN[clave] || clave;
+  return { estilo: PLAN_STYLE[equivalente] || PLAN_STYLE.basic, conocido: !!PLAN_STYLE[equivalente] };
+};
+const planStyle = (slug: string) => estiloDePlan(slug).estilo;
+// Nombre del plan: el que le puso el administrador cuando su código no es de un
+// plan conocido (antes esos salían como "Básico").
+const nombreDePlan = (plan: { plan_slug?: string; plan_name?: string }, lang: Lang) => {
+  const { estilo, conocido } = estiloDePlan(plan?.plan_slug || '');
+  return conocido ? (lang === 'en' ? estilo.labelEn : estilo.label) : (plan?.plan_name || estilo.label);
+};
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -201,7 +220,7 @@ export const Dashboard: React.FC = () => {
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <span className={`w-8 h-1.5 rounded-full bg-gradient-to-r ${st.tag}`} />
-                      <span className="font-bold text-sm text-gray-800">{lang === 'en' ? st.labelEn : st.label}</span>
+                      <span className="font-bold text-sm text-gray-800">{nombreDePlan(plan, lang)}</span>
                     </div>
                     {active && <span className="text-[10px] font-semibold text-white bg-pink-600 px-2.5 py-0.5 rounded-full shadow-sm">{t('dash.active')}</span>}
                   </div>
@@ -254,7 +273,7 @@ export const Dashboard: React.FC = () => {
                     <div className="p-4">
                       <div className="flex items-center justify-between mb-3">
                         <p className="text-sm font-medium text-gray-700">{eventLabel(inv.event_type, lang)}</p>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${planStyle(selectedPlan.plan_slug).chip}`}>{lang === 'en' ? planStyle(selectedPlan.plan_slug).labelEn : planStyle(selectedPlan.plan_slug).label}</span>
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${planStyle(selectedPlan.plan_slug).chip}`}>{lang === 'en' ? estiloDePlan(selectedPlan.plan_slug).estilo.labelEn : nombreDePlan(selectedPlan, lang)}</span>
                       </div>
                       <div className="flex gap-2">
                         <button onClick={() => setPreviewInvitation(invFile)} className="flex-1 py-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"><Eye className="w-3.5 h-3.5" /> {t('dash.view')}</button>
