@@ -18,9 +18,9 @@ interface Props {
  * el panel (y había que encontrarlos).
  */
 export const InvitationReady: React.FC<Props> = ({ publicUrl, eventType, onSeguirEditando, onMisInvitaciones }) => {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const [copiado, setCopiado] = useState(false);
-  const enlaces = enlacesParaCompartir(publicUrl, eventType);
+  const enlaces = enlacesParaCompartir(publicUrl, eventType, lang);
 
   // El botón principal es "Seguir editando": un toque accidental no debería
   // quitársela a quien está leyendo.

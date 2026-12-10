@@ -72,6 +72,18 @@ async function ejecutar() {
   const restos = sobran(panelEn, ['Mis Invitaciones', 'Crear nueva', 'Sin créditos', 'Sin invitaciones', 'Mi plan', 'Mis planes', 'Salir', 'Invitación destacada', 'Genera tu primera', 'Pública', 'Activo', 'Catálogo', 'Creativa', 'Estándar', 'Básico', 'Cambios IA', 'Idioma']);
   check(restos.length === 0, `panel: no queda ningún texto en español${restos.length ? ' (' + restos.join(' | ') + ')' : ''}`);
   check(await page.evaluate(() => localStorage.getItem('im_lang') === 'en'), 'la preferencia queda guardada');
+  const hayDestacada = await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => b.offsetParent !== null && b.innerText.trim() === 'View'));
+  if (hayDestacada) {
+    // El lápiz de la invitación destacada y su ventana de vista previa.
+    check(await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => b.offsetParent !== null && b.title === 'Edit')), 'el aviso del lápiz dice "Edit"');
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.offsetParent !== null && b.innerText.trim() === 'View').click());
+    await dormir(600);
+    const vista = await page.evaluate(() => document.querySelector('.fixed.inset-0')?.innerText || '');
+    for (const frase of ['Invitation preview', 'Share', 'Copy', 'Open in new tab']) check(vista.includes(frase), `vista previa: "${frase}"`);
+    check(sobran(vista, ['Vista Previa', 'Nueva pestaña', 'Copiar', 'Compartir', 'Boda', 'XV Años', 'Bautizo', 'Quinceañera', 'Cumpleaños']).length === 0, `vista previa: nada en español${sobran(vista, ['Vista Previa', 'Nueva pestaña', 'Copiar', 'Compartir', 'Boda', 'XV Años', 'Bautizo', 'Quinceañera', 'Cumpleaños']).length ? ' (' + vista.replace(/\n/g, ' | ').slice(0, 120) + ')' : ''}`);
+    await page.evaluate(() => [...document.querySelectorAll('.fixed.inset-0 button')].filter((b) => b.offsetParent !== null && b.innerText.trim() === '').forEach((b) => b.click()));
+    await dormir(400);
+  } else console.log('  (sin invitación destacada en esta base: sin comprobar la vista previa)');
 
   console.log('\nVentana de compartir en inglés');
   if (await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Share'))) {
@@ -79,7 +91,13 @@ async function ejecutar() {
     await dormir(800);
     const compartir = await texto();
     for (const frase of ['Share Invitation', 'Public link', 'Copy', 'Share on social media', 'Anyone with the link']) check(compartir.includes(frase), `compartir: "${frase}"`);
-    check(sobran(compartir, ['Compartir Invitación', 'URL pública', 'Copiar', 'redes sociales', 'Cualquier persona']).length === 0, 'compartir: nada en español');
+    check(sobran(compartir, ['Compartir Invitación', 'URL pública', 'Copiar', 'redes sociales', 'Cualquier persona', 'Boda', 'XV Años', 'Bautizo', 'Quinceañera', 'Cumpleaños']).length === 0, 'compartir: nada en español (tampoco el tipo de evento)');
+    // El mensaje que se abre en WhatsApp: se intercepta la ventana nueva.
+    await page.evaluate(() => { window.__abiertos = []; window.open = (u) => { window.__abiertos.push(String(u)); return null; }; });
+    await page.evaluate(() => [...document.querySelectorAll('.fixed.inset-0 button')].find((b) => b.innerText.trim() === 'WhatsApp')?.click());
+    await dormir(200);
+    const whatsapp = await page.evaluate(() => decodeURIComponent((window.__abiertos || [])[0] || ''));
+    check(/invited( to my .+)?!/i.test(whatsapp) && whatsapp.includes('Click here to view the invitation') && !/Te invito|Haz clic/.test(whatsapp), `el mensaje de WhatsApp va en inglés ("${whatsapp.split('\n')[0]}")`);
     await page.keyboard.press('Escape');
     await page.evaluate(() => [...document.querySelectorAll('.fixed.inset-0 button')].filter((b) => b.offsetParent !== null && b.innerText.trim() === '').forEach((b) => b.click()));
     await dormir(400);
@@ -137,6 +155,9 @@ async function ejecutar() {
   const lista = await texto();
   for (const frase of ['Your invitation is ready!', 'Link to share', 'Copy', 'Share on', 'WhatsApp', 'Keep editing', 'View invitation', 'My invitations']) check(lista.includes(frase), `invitación lista: "${frase}"`);
   check(sobran(lista, ['Tu invitación está lista', 'Enlace para compartir', 'Copiar', 'Seguir editando', 'Ver invitación', 'Mis invitaciones']).length === 0, 'invitación lista: nada en español');
+  // Los enlaces para compartir llevan el mensaje: también en inglés.
+  const mensajeLista = await page.evaluate(() => decodeURIComponent([...document.querySelectorAll('[role="dialog"] a')].find((a) => a.href.includes('wa.me'))?.href || ''));
+  check(/invited( to my .+)?!/i.test(mensajeLista) && mensajeLista.includes('Click here to view the invitation') && !/Te invito|Haz clic/.test(mensajeLista), `el mensaje para compartir va en inglés ("${mensajeLista.split('\n')[0]}")`);
 
   console.log('\nAviso al reemplazar un enlace publicado, en inglés');
   // (Un diseño del catálogo guardado como nuevo: el plan ya tiene una invitación publicada.)

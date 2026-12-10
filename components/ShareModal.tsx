@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Copy, Check, MessageCircle, Facebook, Twitter } from 'lucide-react';
 import { enlacesParaCompartir } from '../services/compartir';
-import { useLanguage } from '../i18n';
+import { useLanguage, eventLabel } from '../i18n';
 
 interface ShareModalProps {
   publicUrl: string;
@@ -15,7 +15,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   onClose
 }) => {
   const [copied, setCopied] = useState(false);
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
 
   const handleCopyUrl = async () => {
     try {
@@ -27,7 +27,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     }
   };
 
-  const shareLinks = enlacesParaCompartir(publicUrl, eventType);
+  const shareLinks = enlacesParaCompartir(publicUrl, eventType, lang);
 
   const handleShareWhatsApp = () => {
     window.open(shareLinks.whatsapp, '_blank');
@@ -54,7 +54,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             </div>
             <div>
               <h2 className="font-display text-xl font-semibold text-gray-800">{t('share.title')}</h2>
-              <p className="text-sm text-gray-500">{eventType}</p>
+              <p className="text-sm text-gray-500">{eventLabel(eventType, lang)}</p>
             </div>
           </div>
           <button

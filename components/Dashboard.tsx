@@ -259,7 +259,7 @@ export const Dashboard: React.FC = () => {
                       <div className="flex gap-2">
                         <button onClick={() => setPreviewInvitation(invFile)} className="flex-1 py-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"><Eye className="w-3.5 h-3.5" /> {t('dash.view')}</button>
                         <button onClick={() => { setPreviewInvitation(null); setShareInvitation(invFile); }} className="flex-1 py-2 bg-pink-600 text-white hover:bg-pink-700 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-md shadow-pink-500/20"><Share2 className="w-3.5 h-3.5" /> {t('dash.share')}</button>
-                        <button onClick={() => handleOpenEditor(invFile)} className="py-2 px-3 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl transition-colors" title="Editar"><Pencil className="w-3.5 h-3.5" /></button>
+                        <button onClick={() => handleOpenEditor(invFile)} className="py-2 px-3 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl transition-colors" title={t('dash.edit')}><Pencil className="w-3.5 h-3.5" /></button>
                       </div>
                     </div>
                   </div>

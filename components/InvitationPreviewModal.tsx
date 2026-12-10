@@ -1,5 +1,6 @@
 import React from 'react';
 import { X, Share2, ExternalLink, Copy, Check } from 'lucide-react';
+import { useLanguage, eventLabel } from '../i18n';
 
 interface InvitationPreviewModalProps {
   slug: string;
@@ -19,6 +20,7 @@ export const InvitationPreviewModal: React.FC<InvitationPreviewModalProps> = ({
   onShare
 }) => {
   const [copied, setCopied] = React.useState(false);
+  const { t, lang } = useLanguage();
 
   const handleCopyUrl = async () => {
     try {
@@ -44,8 +46,8 @@ export const InvitationPreviewModal: React.FC<InvitationPreviewModalProps> = ({
               <span className="text-white text-lg">✓</span>
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-gray-800">Vista Previa</h2>
-              <p className="text-sm text-gray-500">{eventType}</p>
+              <h2 className="text-lg font-semibold text-gray-800">{t('dash.preview')}</h2>
+              <p className="text-sm text-gray-500">{eventLabel(eventType, lang)}</p>
             </div>
           </div>
           
@@ -55,7 +57,7 @@ export const InvitationPreviewModal: React.FC<InvitationPreviewModalProps> = ({
               className="flex items-center gap-2 px-4 py-2 bg-pink-600 text-white rounded-xl font-medium hover:bg-pink-700 transition-all shadow-lg shadow-pink-500/25"
             >
               <Share2 className="w-4 h-4" />
-              <span>Compartir</span>
+              <span>{t('dash.share')}</span>
             </button>
             <button
               onClick={onClose}
@@ -71,7 +73,7 @@ export const InvitationPreviewModal: React.FC<InvitationPreviewModalProps> = ({
             <iframe
               src={previewUrl || publicUrl}
               className="w-full h-full border-0"
-              title="Vista previa de invitación"
+              title={t('dash.viewInvitation')}
             />
           </div>
         </div>
@@ -88,12 +90,12 @@ export const InvitationPreviewModal: React.FC<InvitationPreviewModalProps> = ({
               {copied ? (
                 <>
                   <Check className="w-4 h-4 text-green-500" />
-                  <span className="text-sm text-green-600">Copiado</span>
+                  <span className="text-sm text-green-600">{t('share.copied')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-4 h-4 text-gray-500" />
-                  <span className="text-sm text-gray-600">Copiar</span>
+                  <span className="text-sm text-gray-600">{t('share.copy')}</span>
                 </>
               )}
             </button>
@@ -102,7 +104,7 @@ export const InvitationPreviewModal: React.FC<InvitationPreviewModalProps> = ({
               className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
             >
               <ExternalLink className="w-4 h-4 text-gray-500" />
-              <span className="text-sm text-gray-600">Nueva pestaña</span>
+              <span className="text-sm text-gray-600">{t('dash.newTab')}</span>
             </button>
           </div>
         </div>
