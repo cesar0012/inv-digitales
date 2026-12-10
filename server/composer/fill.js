@@ -970,13 +970,17 @@ function writeConfirmacion(root, ctx) {
 // Without this writer the customer's dress code and gifts were dropped without
 // a trace, and the design's sample gift ("CLABE: 0000…") and its "Solo
 // adultos" card went out even when the customer asked for neither.
-const DET_TITULO = /(?:titulo|title|card-?\d+)(?:-\d+)?$/;
-const DET_TEXTO = /(?:texto|text|desc|detalle)(?:-\d+)?$/;
+// The cards are named with a number or a letter ("detalles-titulo-2",
+// "detalles-titulo-a"): with only numbers, the lettered cards went unseen and
+// the design's "Celebración para adultos" card was published unasked.
+const DET_TITULO = /(?:titulo|title|card-?\d+)(?:-(?:\d+|[a-z]))?$/;
+const DET_TEXTO = /(?:texto|text|desc|detalle)(?:-(?:\d+|[a-z]))?$/;
 const DET_CABECERA = /^(?:detalles-(?:titulo|encabezado)|.*(?:rotulo|intro|kicker|subtitulo|antetitulo|eyebrow|lead))$/;
 const ES_TITULO_DET = (el) => keyOf(el) === 'detalles-vestimenta'
   || (DET_TITULO.test(keyOf(el)) && !DET_CABECERA.test(keyOf(el)) && norm(el.textContent).length <= 80);
-// "Solo adultos", "Celebración para adultos", "Celebraremos solo con adultos"…
-const DET_ADULTOS = /(?:solo|solamente|únicamente)[^.;:]{0,30}adultos|para adultos\b|de adultos\b|sin niños|no (?:hay|habrá) niños/i;
+// "Solo adultos", "Celebración para adultos", "Celebraremos solo con adultos",
+// "No habrán niños", "Mayores de 18"…
+const DET_ADULTOS = /(?:solo|solamente|s[oó]lo|únicamente|exclusiv\w*)[^.;:]{0,30}adultos|para adultos\b|de adultos\b|sin ni[ñn]os|no (?:hay|habr[aá]n?|se admiten|se permiten|podr[aá]n (?:ir|venir|asistir|entrar))\s+(?:los\s+)?ni[ñn]os|mayores de (?:18|dieciocho)/i;
 const DET_REGALO = /regalo|sobres|ba[úu]l|buz[óo]n|obsequio/i;
 const DET_VESTIMENTA = /vestimenta|etiqueta|c[oó]digo|atuento|\bcasual\b|\bformal\b/i;
 

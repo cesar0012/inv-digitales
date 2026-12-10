@@ -181,6 +181,34 @@ console.log('5. Detalles: tarjetas de regalo, solo adultos y código de vestimen
   check(textoDe(mismo, 'detalles-texto-3') === 'Traje oscuro', 'la nota del cliente manda sobre el consejo del diseño');
 }
 
+console.log('5b. Detalles con tarjetas nombradas por letra (otro módulo del rack)');
+{
+  const LETRAS = seccion('detalles-vestimenta', `
+  ${k('detalles-titulo', 'h2')}Detalles para disfrutar</h2>
+  ${k('detalles-intro')}Pequeñas notas para la celebración.</p>
+  <div class="rejilla">
+    <article>${k('detalles-titulo-a', 'h3')}Jardín y pasto</h3>${k('detalles-texto-a')}La ceremonia será sobre pasto.</p></article>
+    <article>${k('detalles-titulo-b', 'h3')}Noche fresca</h3>${k('detalles-texto-b')}Al caer el sol refresca.</p></article>
+    <article>${k('detalles-titulo-c', 'h3')}Celebración para adultos</h3>${k('detalles-texto-c')}Con todo cariño, pensamos esta noche solo para adultos.</p></article>
+  </div>`);
+  const BASE_LETRAS = documento(PORTADA, LETRAS);
+  // Sin pedirlo: la tarjeta de "solo adultos" no se publica (decir a los
+  // invitados que el evento es solo para adultos cuando no lo es).
+  igual(textosDe(llenar(BASE_LETRAS, base), 'detalles-vestimenta'), ['Detalles para disfrutar', 'Pequeñas notas para la celebración.', 'Jardín y pasto', 'La ceremonia será sobre pasto.', 'Noche fresca', 'Al caer el sol refresca.'], 'las tarjetas se reconocen y la de "solo adultos" se retira');
+  const novios = { ...base, persona1: 'Ana López', persona2: 'Luis Pérez' };
+  const pedida = llenar(BASE_LETRAS, { ...novios, solo_adultos: true }, 'boda');
+  check(textosDe(pedida, 'detalles-vestimenta').includes('Celebración para adultos'), 'y se queda cuando el cliente sí lo pide');
+  // Otras formas de decirlo.
+  for (const titulo of ['Solo adultos', 'Celebraremos solo con adultos', 'No habrán niños', 'Fiesta de adultos']) {
+    const html = seccion('detalles-vestimenta', `<article>${k('detalles-titulo-a', 'h3')}${titulo}</h3>${k('detalles-texto-a')}Texto.</p></article>`);
+    check(textosDe(llenar(documento(PORTADA, html), base), 'detalles-vestimenta') === null, `"${titulo}" sin pedirlo: la sección queda vacía y no se publica`);
+    check(llenar(documento(PORTADA, html), { ...novios, solo_adultos: true }, 'boda').html.includes(titulo), `"${titulo}" pedido: se publica`);
+  }
+  // Si una sola tarjeta fuera de adultos, la sección no queda coja.
+  const mixta = seccion('detalles-vestimenta', `<article>${k('detalles-titulo-a', 'h3')}Estacionamiento</h3>${k('detalles-texto-a')}Valet en la entrada.</p></article><article>${k('detalles-titulo-b', 'h3')}Solo adultos</h3>${k('detalles-texto-b')}Solo adultos.</p></article>`);
+  igual(textosDe(llenar(documento(PORTADA, mixta), base), 'detalles-vestimenta'), ['Estacionamiento', 'Valet en la entrada.'], 'la tarjeta que sí es del diseño se queda y la de adultos se retira');
+}
+
 console.log('6. Detalles (forma del rack): bloque de vestimenta y bloque de regalos');
 {
   const conTodo = llenar(BASE_CLASICA, { ...base, codigo_vestimenta: 'Etiqueta', vestimenta_nota: 'Vestido largo', regalos: [REGALO] });
