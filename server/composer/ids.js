@@ -37,10 +37,11 @@ export const unificarDataGeminiId = (doc) => {
  */
 export const moduleMetadataUnicos = (html) => {
   const texto = String(html || '');
-  if (!texto.includes('const moduleMetadata')) return texto;
+  if (!texto.includes('moduleMetadata')) return texto;
   let n = 0;
   return texto.replace(/<script([^>]*)>([\s\S]*?)<\/script>/gi, (todo, attrs, cuerpo) => {
-    if (/\btype\s*=/.test(attrs) || !/^\s*const moduleMetadata\s*=/.test(cuerpo)) return todo;
+    // const, let o var: cualquiera de los tres choca con la primera declaración.
+    if (/\btype\s*=/.test(attrs) || !/^\s*(?:const|let|var)\s+moduleMetadata\s*=/.test(cuerpo)) return todo;
     n += 1;
     return n === 1 ? todo : `<script${attrs}>${cuerpo.replace(/\bmoduleMetadata\b/g, `moduleMetadata_${n}`)}</script>`;
   });

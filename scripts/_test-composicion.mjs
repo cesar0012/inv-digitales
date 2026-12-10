@@ -300,9 +300,9 @@ console.log('9. Un diseño ya llenado (con su copia) que se vuelve a llenar');
 console.log('10. Dos textos con el mismo identificador (como lo dejaba un módulo adaptado por la IA)');
 {
   const { unificarDataGeminiId, moduleMetadataUnicos } = await import('../server/composer/ids.js');
-  const pagina = '<html><body><script>const moduleMetadata = { tags: ["a"] };</script><script>window.x = 1;</script><script>const moduleMetadata = { tags: ["b"] }; console.log(moduleMetadata.tags);</script><script type="application/ld+json">{"a":1}</script><script>const moduleMetadata = { tags: ["c"] };</script></body></html>';
+  const pagina = '<html><body><script>const moduleMetadata = { tags: ["a"] };</script><script>window.x = 1;</script><script>const moduleMetadata = { tags: ["b"] }; console.log(moduleMetadata.tags);</script><script type="application/ld+json">{"a":1}</script><script>var moduleMetadata = { tags: ["c"] };</script><script>let moduleMetadata = { tags: ["d"] };</script></body></html>';
   const unicos = moduleMetadataUnicos(pagina);
-  check((unicos.match(/\bconst moduleMetadata\b/g) || []).length === 1 && (unicos.match(/\bconst moduleMetadata_\d+\b/g) || []).length === 2, 'varios módulos que declaran "moduleMetadata": solo el primero conserva el nombre (los demás daban "already declared")');
+  check((unicos.match(/\b(?:const|let|var) moduleMetadata\s*=/g) || []).length === 1 && (unicos.match(/\b(?:const|let|var) moduleMetadata_\d+\s*=/g) || []).length === 3, 'varios módulos que declaran "moduleMetadata" (con const, let o var): solo el primero conserva el nombre (los demás daban "already declared")');
   check(unicos.includes('console.log(moduleMetadata_2.tags)') && unicos.includes('window.x = 1') && unicos.includes('{"a":1}'), 'el cambio va dentro de cada script (también donde se usa) y no toca los demás');
   check(moduleMetadataUnicos('<html><body><script>const moduleMetadata = { tags: ["a"] };</script></body></html>') === '<html><body><script>const moduleMetadata = { tags: ["a"] };</script></body></html>', 'con una sola declaración no se toca nada');
   const { document: docIds } = parseHTML('<!DOCTYPE html><html><body><p data-gemini-id="a__x" memory_key="x">1</p><p data-gemini-id="a__x" memory_key="y">2</p><p data-gemini-id="a__x" memory_key="x">3</p><p data-gemini-id="b__z">4</p><p data-gemini-id="a__x-2">5</p></body></html>');
