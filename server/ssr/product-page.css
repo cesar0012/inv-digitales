@@ -61,8 +61,9 @@ section{padding:clamp(48px,7vw,84px) 0}
 .cta-row{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:center;margin-top:24px}
 .reassure{font-size:.9rem;color:var(--ink-soft);margin-top:14px}
 
-/* Breadcrumb */
-.crumbs{font-size:.9rem;padding:16px 0}
+/* Breadcrumb. La barra también lleva .wrap: este relleno lo anulaba y en el
+   celular las migas quedaban pegadas al borde, desalineadas con el título. */
+.crumbs{font-size:.9rem;padding:16px 20px}
 .crumbs ol{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0}
 .crumbs li+li::before{content:"›";margin-right:6px;color:var(--ink-soft)}
 .crumbs a{color:var(--ink-soft)}

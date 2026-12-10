@@ -20,6 +20,7 @@ import { resolvePack, validateEventData, moduleConditionMet } from '../eventKnow
 import { adaptarVocabularioEvento } from '../eventDataSchema.js';
 import { getDesign, designsForEvent } from './library.js';
 import { fillModule, joinNames, norm, parseSection } from './fill.js';
+import { unificarDataGeminiId } from './ids.js';
 import { parseHTML } from 'linkedom';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -284,6 +285,11 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     if (!moduleConditionMet(step.when, data, { hasRsvp })) continue;
     report.skipped.push({ type: step.type, reason: SKIP_REASONS.missingModule });
   }
+
+  // Dos textos no pueden compartir identificador (el editor corregía uno al
+  // tocar el otro). Los diseños que adapta la IA a veces lo traían repetido.
+  const repetidos = unificarDataGeminiId(document);
+  if (repetidos) console.log(`🆔 ${repetidos} identificador(es) repetido(s) corregido(s) al llenar`);
 
   let finalHtml = '<!DOCTYPE html>\n' + (document.documentElement ? document.documentElement.outerHTML : body.innerHTML);
   // Paleta del cliente: el mismo bloque que el editor lee y escribe.

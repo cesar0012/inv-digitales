@@ -2,6 +2,7 @@ import https from 'https';
 import db from './database.js';
 import { CODER_SYSTEM_PROMPT, ADAPTER_SYSTEM_PROMPT } from './agents-prompt.js';
 import { parseHTML } from 'linkedom';
+import { unificarDataGeminiId } from './composer/ids.js';
 
 const fetchNoSSL = async (url, options = {}) => {
   return new Promise((resolve, reject) => {
@@ -1522,8 +1523,13 @@ const injectEditableIds = (html) => {
       }
     }
 
-    if (injected > 0) {
-      console.log(`[INJECT-IDS] ${injected} data-gemini-id(s) inyectados en editables modulares`);
+    // Un módulo adaptado por la IA puede traer dos textos con el mismo
+    // identificador: el editor corregía uno al tocar el otro.
+    const repetidos = unificarDataGeminiId(document);
+
+    if (injected > 0 || repetidos > 0) {
+      if (injected > 0) console.log(`[INJECT-IDS] ${injected} data-gemini-id(s) inyectados en editables modulares`);
+      if (repetidos > 0) console.log(`[INJECT-IDS] ${repetidos} data-gemini-id(s) repetido(s) corregido(s)`);
       return document.documentElement.outerHTML;
     }
     return html; // sin cambios, devolver original

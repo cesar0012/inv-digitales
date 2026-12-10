@@ -15,6 +15,7 @@ import './migrate-data.js';
 import db, { DATA_DIR } from './database.js';
 import { analyzeTemplate, validateTemplate, REQUIRED_TAGS } from './ragValidator.js';
 import { DEFAULT_PUBLIC_URL } from './ssr/catalogo-ssr.js';
+import { moduleMetadataUnicos } from './composer/ids.js';
 import { startBatch, getBatchStatus, requestStop } from './moduleGeneratorBatch.js';
 import demoSetRoutes from './demoSetRoutes.js'; // Demo de sets sin IA (proceso independiente)
 // RAG Visual (rack de imágenes): proceso ALTERNO al RAG Modular. Import estático:
@@ -286,7 +287,7 @@ const sendInvitationHtml = (res, html, { noindex = true } = {}) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Security-Policy', INVITATION_CSP);
   if (noindex) res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  res.send(html);
+  res.send(moduleMetadataUnicos(html));
 };
 
 mkdirSync(join(DATA_DIR, 'storage', 'users'), { recursive: true });

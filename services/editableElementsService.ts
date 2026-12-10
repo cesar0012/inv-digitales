@@ -15,6 +15,13 @@ export const normalizeEditableIds = (html: string): string => {
     const doc = parser.parseFromString(html, 'text/html');
     let injected = 0;
     let counter = 0;
+    // Los identificadores que ya trae el documento cuentan: si el contador
+    // empieza en 1, los de un módulo recién agregado repetían los de otra
+    // sección ("edit-txt-12" dos veces) y al corregir uno cambiaba el otro.
+    doc.querySelectorAll('[data-gemini-id]').forEach((el) => {
+      const m = /^edit-(?:txt|img|bg|el)-(\d+)$/.exec(el.getAttribute('data-gemini-id') || '');
+      if (m) counter = Math.max(counter, Number(m[1]));
+    });
 
     const assignIdToLeaf = (leaf: Element, prefix: string, overrideMemoryKey?: string): void => {
       const leafHtml = leaf as HTMLElement;
@@ -127,9 +134,14 @@ export const normalizeEditableIds = (html: string): string => {
       const nombreSeccion = seccion && seccion !== el ? (seccion.getAttribute('data-gemini-id') || '') : '';
       // "ubicacion-mapa-2" nació de "ubicacion-mapa": sus textos empiezan por ese nombre.
       const origen = nombreSeccion.replace(/-\d+$/, '');
-      if (!nombreSeccion || corte <= 0 || !id.startsWith(`${origen}__`)) continue;
-      const nuevo = `${nombreSeccion}${id.slice(corte)}`;
-      if (nuevo === id || vistos.has(nuevo)) continue;
+      let nuevo = nombreSeccion && corte > 0 && id.startsWith(`${origen}__`) ? `${nombreSeccion}${id.slice(corte)}` : '';
+      // Cualquier otro repetido (dos textos del mismo diseño con el mismo
+      // identificador) sale con un número al final: nunca quedan dos iguales.
+      if (!nuevo || nuevo === id || vistos.has(nuevo)) {
+        let n = 2;
+        while (vistos.has(`${id}-${n}`)) n += 1;
+        nuevo = `${id}-${n}`;
+      }
       el.setAttribute('data-gemini-id', nuevo);
       vistos.set(nuevo, el);
       injected += 1;

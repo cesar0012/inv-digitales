@@ -37,6 +37,8 @@ const INVITACION = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><
 
 // Lo que "genera" la IA al pedir un módulo nuevo.
 const MODULO_NUEVO = '<section data-gemini-id="regalos-mesa" memory_type="background" memory_usage="protected" style="min-height:200px;padding:40px 24px;color:#333333"><div><h2 data-gemini-id="regalos-mesa__regalos-titulo__h2-1" memory_type="text" memory_usage="custom" memory_key="regalos-titulo">Mesa de regalos</h2><p data-gemini-id="regalos-mesa__regalos-texto__p-2" memory_type="text" memory_usage="custom" memory_key="regalos-texto">Lluvia de sobres</p></div></section>';
+// Un módulo cuyos textos interiores no traen identificador: el editor se los pone.
+const MODULO_SIN_IDS = '<section data-gemini-id="galeria-fotos" memory_type="background" memory_usage="protected" style="min-height:200px;padding:40px 24px;color:#333333"><div><h2 data-gemini-id="galeria-fotos__galeria-titulo__h2-1" memory_type="text" memory_usage="custom" memory_key="galeria-titulo">Photo gallery</h2>' + ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'].map((p) => `<p>${p} moment</p>`).join('') + '</div></section>';
 
 const servidor = await iniciarServidorDePrueba();
 const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'], protocolTimeout: 60000 });
@@ -81,9 +83,10 @@ async function ejecutar() {
       // Solo si el plan de la dirección es el que se cobró (como hace el servidor).
       if (String(cuerpo.purchaseId) === String(servidor.planId)) cobrarIteracion.run(servidor.usuarioId, servidor.planId);
       // Al modificar devuelve el mismo módulo con una marca: dice cuál se reemplazó.
+      // En inglés responde con textos sin identificador, como puede traerlos la IA.
       const html = cuerpo.mode === 'modify'
         ? String(cuerpo.moduleHtml || '').replace(/^(\s*<section\b)/i, '$1 data-cambiado="si"')
-        : MODULO_NUEVO;
+        : cuerpo.editorConfig?.language === 'en' ? MODULO_SIN_IDS : MODULO_NUEVO;
       req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ html }) });
       return;
     }
@@ -447,8 +450,15 @@ async function ejecutar() {
   {
     // El mismo diseño, declarado en inglés: el módulo nuevo tiene que pedirse en inglés
     // (antes salía en español dentro de la invitación en inglés).
+    // Y como una invitación real: textos de antes con "edit-txt-N" y dos textos que
+    // comparten identificador (cada uno con su clave), como lo dejaba un módulo adaptado por la IA.
+    const previos = Array.from({ length: 20 }, (_, i) => `<span data-gemini-id="edit-txt-${i + 1}">t${i + 1}</span>`).join('');
+    const DUPLICADO = '<section data-gemini-id="detalles-vestimenta" memory_type="background" memory_usage="protected"><div><p data-gemini-id="detalles-vestimenta__detalles-rotulo" memory_type="text" memory_usage="custom" memory_key="detalles-rotulo">Attire and Gifts</p><p data-gemini-id="detalles-vestimenta__detalles-rotulo" memory_type="text" memory_usage="custom" memory_key="detalles-rotulo-2">Dress code</p></div></section>';
     const archivoEn = 'modulos_test_en.html';
-    writeFileSync(join(carpeta, archivoEn), INVITACION.replace('<html lang="es">', '<html lang="en">'));
+    writeFileSync(join(carpeta, archivoEn), INVITACION
+      .replace('<html lang="es">', '<html lang="en">')
+      .replace('<div><p data-gemini-id="portada-nombre__portada-intro__p-1"', `<div>${previos}<p data-gemini-id="portada-nombre__portada-intro__p-1"`)
+      .replace('</body>', `${DUPLICADO}</body>`));
     const dbEn = new Database(servidor.dbFile);
     dbEn.pragma('busy_timeout = 3000');
     dbEn.prepare("INSERT OR REPLACE INTO invitations (user_id, filename, slug, event_type, purchase_id, plan_slug) VALUES (?, ?, 'prueba-modulos-en-999999', 'XV años', ?, 'prueba-2')").run(servidor.usuarioId, archivoEn, PLAN_OTRO);
@@ -456,12 +466,29 @@ async function ejecutar() {
     await page.goto(`${BASE}/editor/${archivoEn}?purchaseId=${PLAN_OTRO}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await esperar(() => page.$('[data-elemento="padres-padre"]').then((h) => !!h && true), 60000);
     await dormir(800);
+    const idsEnVista = () => page.evaluate(() => {
+      const f = document.querySelector('iframe[title="Vista previa de la invitación"]');
+      return [...f.contentDocument.querySelectorAll('[data-gemini-id]')].map((n) => n.getAttribute('data-gemini-id'));
+    });
+    const repetidosDe = (ids) => [...new Set(ids.filter((x, i, a) => a.indexOf(x) !== i))];
+    let ids = await idsEnVista();
+    let repetidos = repetidosDe(ids);
+    check(repetidos.length === 0, `al abrir una invitación con dos textos bajo el mismo identificador, cada uno queda con el suyo${repetidos.length ? ' → repetidos: ' + repetidos.join(', ') : ''}`);
+    check(ids.includes('detalles-vestimenta__detalles-rotulo') && ids.includes('detalles-vestimenta__detalles-rotulo-2'), 'el segundo sale con un número al final (antes al corregir uno cambiaba el otro)');
     await tocarBoton('Agregar Módulo');
     const antes = peticionesIa.length;
-    check(await escribir('.w-80 textarea[placeholder^="Ej. Una sección"]', 'A court of honor section.') && (await tocarBoton('Generar Módulo')) === 'ok', 'se pide un módulo');
-    const pedido = await esperar(async () => peticionesIa.length === antes + 1, 20000);
+    check(await escribir('.w-80 textarea[placeholder^="Ej. Una sección"]', 'A photo gallery section.') && (await tocarBoton('Generar Módulo')) === 'ok', 'se pide un módulo (la IA responde con textos sin identificador)');
+    const nuevo = await esperar(async () => !!(await seccion('galeria-fotos')), 20000);
     const p = peticionesIa[peticionesIa.length - 1];
-    check(!!pedido && p.mode === 'add' && p.editorConfig?.language === 'en', `a la IA le llega el idioma de la invitación (inglés): ${p ? (p.editorConfig?.language || 'no llegó') : 'no se pidió'}`);
+    check(!!nuevo && !!p && p.mode === 'add' && p.editorConfig?.language === 'en', `a la IA le llega el idioma de la invitación (inglés): ${p ? (p.editorConfig?.language || 'no llegó') : 'no se pidió'}`);
+    ids = await idsEnVista();
+    repetidos = repetidosDe(ids);
+    check(repetidos.length === 0, `el módulo agregado no repite identificadores con el resto de la invitación${repetidos.length ? ' → repetidos: ' + repetidos.join(', ') : ''}`);
+    const deGaleria = await page.evaluate(() => {
+      const f = document.querySelector('iframe[title="Vista previa de la invitación"]');
+      return [...f.contentDocument.querySelectorAll('section[data-gemini-id="galeria-fotos"] p')].map((n) => n.getAttribute('data-gemini-id') || '');
+    });
+    check(deGaleria.length === 10 && deGaleria.every((x) => /^edit-txt-(\d+)$/.test(x) && Number(x.slice(9)) > 20), `sus textos reciben identificadores que no estaban usados: ${deGaleria.slice(0, 3).join(', ')}…`);
   }
 
   check(erroresJs.length === 0, `sin errores de JavaScript${erroresJs.length ? ' → ' + erroresJs.join(' | ') : ''}`);

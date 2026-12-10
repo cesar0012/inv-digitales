@@ -51,6 +51,13 @@ async function ejecutar() {
     const h = await r.text();
     check(r.ok && icono.test(h), `responde y declara el icono (${producto[1]})`);
     check(!/#b8324f|#fbeff0/i.test(h), 'no le quedan colores de la identidad anterior');
+    // En el celular, las migas de pan van alineadas con el título (no pegadas al borde).
+    const movil = await browser.newPage();
+    await movil.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await movil.goto(new URL(producto[1], base).toString(), { waitUntil: 'domcontentloaded', timeout: 60000 });
+    const bordes = await movil.evaluate(() => ({ migas: Math.round(document.querySelector('nav.crumbs ol').getBoundingClientRect().left), titulo: Math.round(document.querySelector('h1').getBoundingClientRect().left) }));
+    check(bordes.migas === bordes.titulo, `en el celular las migas de pan empiezan donde el título (${bordes.migas}px y ${bordes.titulo}px)`);
+    await movil.close();
   }
 
   console.log('\nCómo se ve el catálogo');

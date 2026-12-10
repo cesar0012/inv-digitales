@@ -297,6 +297,31 @@ console.log('9. Un diseño ya llenado (con su copia) que se vuelve a llenar');
   igual(secciones(una), ['ubicacion-mapa'], 'con un solo lugar, la copia que traía el diseño se retira');
 }
 
+console.log('10. Dos textos con el mismo identificador (como lo dejaba un módulo adaptado por la IA)');
+{
+  const { unificarDataGeminiId, moduleMetadataUnicos } = await import('../server/composer/ids.js');
+  const pagina = '<html><body><script>const moduleMetadata = { tags: ["a"] };</script><script>window.x = 1;</script><script>const moduleMetadata = { tags: ["b"] }; console.log(moduleMetadata.tags);</script><script type="application/ld+json">{"a":1}</script><script>const moduleMetadata = { tags: ["c"] };</script></body></html>';
+  const unicos = moduleMetadataUnicos(pagina);
+  check((unicos.match(/\bconst moduleMetadata\b/g) || []).length === 1 && (unicos.match(/\bconst moduleMetadata_\d+\b/g) || []).length === 2, 'varios módulos que declaran "moduleMetadata": solo el primero conserva el nombre (los demás daban "already declared")');
+  check(unicos.includes('console.log(moduleMetadata_2.tags)') && unicos.includes('window.x = 1') && unicos.includes('{"a":1}'), 'el cambio va dentro de cada script (también donde se usa) y no toca los demás');
+  check(moduleMetadataUnicos('<html><body><script>const moduleMetadata = { tags: ["a"] };</script></body></html>') === '<html><body><script>const moduleMetadata = { tags: ["a"] };</script></body></html>', 'con una sola declaración no se toca nada');
+  const { document: docIds } = parseHTML('<!DOCTYPE html><html><body><p data-gemini-id="a__x" memory_key="x">1</p><p data-gemini-id="a__x" memory_key="y">2</p><p data-gemini-id="a__x" memory_key="x">3</p><p data-gemini-id="b__z">4</p><p data-gemini-id="a__x-2">5</p></body></html>');
+  const corregidos = unificarDataGeminiId(docIds);
+  igual([corregidos, ...Array.from(docIds.querySelectorAll('p')).map((e) => `${e.getAttribute('data-gemini-id')}=${e.textContent}`)],
+    [3, 'a__x=1', 'a__y=2', 'a__x-2=3', 'b__z=4', 'a__x-2-2=5'],
+    'el repetido toma el nombre de su clave, y si no trae una distinta, un número libre al final; los únicos no se tocan');
+
+  // En una invitación: la etiqueta de la sección y la etiqueta de la tarjeta comparten
+  // identificador, cada una con su clave (visto en producción).
+  const repetido = (clave, etiqueta, texto) => `<${etiqueta} data-gemini-id="detalles-vestimenta__detalles-rotulo" memory_type="text" memory_usage="custom" memory_key="${clave}">${texto}</${etiqueta}>`;
+  const DUPLICADO = seccion('detalles-vestimenta', `${repetido('detalles-rotulo', 'p', 'Detalles importantes')}<ul class="det"><li data-em-row="">${repetido('detalles-titulo-1', 'h3', 'Etiqueta rigurosa')}${k('detalles-texto-1')}Vestido largo para ellas, traje oscuro para ellos.</p></li></ul>`);
+  const r = llenar(documento(PORTADA, DUPLICADO), { ...base, codigo_vestimenta: 'Formal' });
+  const ids = Array.from(cuerpo(r).querySelectorAll('[data-gemini-id]')).map((e) => e.getAttribute('data-gemini-id'));
+  check(new Set(ids).size === ids.length, `la invitación llenada no repite ningún identificador${new Set(ids).size === ids.length ? '' : ' → ' + ids.filter((x, i, a) => a.indexOf(x) !== i).join(', ')}`);
+  igual([textoDe(r, 'detalles-rotulo'), textoDe(r, 'detalles-titulo-1')], ['Detalles importantes', 'Formal'], 'y cada texto conserva el suyo: el título de la sección y el código de vestimenta');
+  check(ids.includes('detalles-vestimenta__detalles-rotulo') && ids.includes('detalles-vestimenta__detalles-titulo-1'), 'el repetido pasa a llamarse por su propia clave');
+}
+
 // La base queda abierta por la conexión del servidor: en Windows no se puede borrar el archivo mientras esté en uso.
 db.close();
 rmSync(dataDir, { recursive: true, force: true });
