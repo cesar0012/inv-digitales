@@ -71,6 +71,31 @@ async function ejecutar() {
   check(medidas.titulo === 'Playfair Display' && medidas.fuente === 'Inter', `títulos en Playfair Display y texto en Inter (${medidas.titulo}, ${medidas.fuente})`);
   check(medidas.boton === 'none', 'los botones son de un solo color, sin degradado');
   await page.close();
+
+  console.log('\nEnlace del administrador a su página de SEO');
+  {
+    // (Solo lectura: se abre el historial y se mira a dónde lleva "Ver página SEO".)
+    const admin = await browser.newPage();
+    await admin.evaluateOnNewDocument((t) => { try { localStorage.setItem('admin_token', t); } catch { /* sin almacenamiento */ } }, servidor.tokenAdmin);
+    await admin.goto(`${base}/admin`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await admin.waitForFunction(() => [...document.querySelectorAll('button, a')].some((b) => b.offsetParent !== null && b.textContent.trim() === 'Historial'), { timeout: 60000 });
+    await admin.evaluate(() => [...document.querySelectorAll('button, a')].find((b) => b.offsetParent !== null && b.textContent.trim() === 'Historial').click());
+    await admin.waitForFunction(() => document.querySelectorAll('table tbody tr').length > 0, { timeout: 60000 });
+    await new Promise((r) => setTimeout(r, 800));
+    const fila = await admin.evaluate(() => {
+      const tr = [...document.querySelectorAll('table tbody tr')].find((x) => x.querySelector('a[title="Ver página SEO"]'));
+      if (!tr) return null;
+      const celdas = [...tr.querySelectorAll('td')].map((td) => td.textContent.trim());
+      return { slug: celdas[5], href: tr.querySelector('a[title="Ver página SEO"]').getAttribute('href') };
+    });
+    if (!fila) console.log('  (sin páginas destacadas en esta base: sin comprobar el enlace del administrador)');
+    else {
+      check(fila.href === `${base}/catalogo/${fila.slug}`, `el botón "Ver página SEO" lleva a la dirección real de la página (${fila.href})`);
+      const resp = await fetch(fila.href);
+      check(resp.ok, `y esa dirección abre (${resp.status})`);
+    }
+    await admin.close();
+  }
 }
 
 try {

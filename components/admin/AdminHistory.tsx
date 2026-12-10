@@ -449,7 +449,9 @@ export const AdminHistory: React.FC = () => {
                       </button>
                       {item.starred && item.slug && (
                         <a
-                          href={`${baseUrl}/catalogo/${item.event_type || 'general'}/${item.slug.split('/').pop()}`}
+                          // La dirección real es el slug entero ("xv-anos/invitacion-…"); con el
+                          // nombre del tipo de evento ("XV años") la página no existía (404).
+                          href={`${baseUrl}/catalogo/${item.slug}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="p-2 bg-emerald-100 text-emerald-600 rounded-lg hover:bg-emerald-200 transition-colors"
