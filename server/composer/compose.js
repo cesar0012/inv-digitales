@@ -190,7 +190,7 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
   const planByType = new Map(pack.modules.map((s) => [s.type, s]));
   const instancias = new Map();   // nº de secciones vistas por tipo
   const cubierto = new Set();     // tipos que el propio diseño muestra en otra sección (ver writeDetalles)
-  const plantillas = new Map();   // última sección del tipo, SIN llenar (molde para clonar)
+  const plantillas = new Map();   // por tipo: { html, claves } de la sección más completa, SIN llenar (molde para clonar)
   const ultimoNodo = new Map();   // último nodo insertado por tipo (ancla para clonar)
 
   // Llena una sección y devuelve { html, warnings } | null (sin insertar nada).
@@ -232,6 +232,7 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     const id = sec.getAttribute('data-gemini-id') || type;
     const siguiente = sec.nextSibling; // hueco exacto de la sección
     const plantilla = sec.outerHTML;
+    const claves = sec.querySelectorAll('[memory_key]').length;
     sec.remove();
     const done = llenar(plantilla, type, id, extra);
     // A section that ended up empty (all of it was sample content) is not a
@@ -239,7 +240,11 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     if (!done) { report.skipped.push({ type, reason: step ? SKIP_REASONS.noSlots : SKIP_REASONS.emptySection }); continue; }
     const last = insertarEn(done.html, siguiente && siguiente.parentNode === body ? siguiente : null);
     for (const t of done.cubre) cubierto.add(t);
-    plantillas.set(type, plantilla);
+    // El molde de las copias es la sección del tipo con más textos editables
+    // (la completa). Si el diseño ya se había llenado, su primera sección pudo
+    // perder los opcionales (una ubicación sin dirección) y los traía la copia.
+    const molde = plantillas.get(type);
+    if (!molde || claves > molde.claves) plantillas.set(type, { html: plantilla, claves });
     if (last) ultimoNodo.set(type, last);
     report.modules.push({ type, id, borrowedFrom: null, instance: n });
     for (const w of done.warnings) report.warnings.push({ type, ...w });
@@ -257,7 +262,7 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     if (!extraItems.length || !plantillas.has(step.type)) continue;
     let ancla = ultimoNodo.get(step.type);
     for (let i = 0; i < extraItems.length; i++) {
-      const done = llenar(plantillas.get(step.type), step.type, step.type, { item: extraItems[i], instance: base + i + 1 });
+      const done = llenar(plantillas.get(step.type).html, step.type, step.type, { item: extraItems[i], instance: base + i + 1 });
       if (!done) continue;
       const last = insertarEn(done.html, ancla && ancla.parentNode === body ? ancla.nextSibling : null);
       if (last) { ancla = last; ultimoNodo.set(step.type, last); }

@@ -30,6 +30,9 @@ const INVITACION = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><
 <section data-gemini-id="padres-padre" memory_type="background" memory_usage="protected">${capaFoto('b0b0b0')}<i aria-hidden="true" style="position:absolute;inset:0;z-index:-1;background:linear-gradient(rgba(20, 20, 40, 0.15), rgba(20, 20, 40, 0.15))"></i><div><h2 data-gemini-id="padres-padre__padres-titulo__h2-1" memory_type="text" memory_usage="custom" memory_key="padres-titulo">Con la bendición de mis padres</h2><img alt="Papá" src="${colorSvg('d16a8a', 120, 80)}" style="width:120px;height:80px;object-fit:cover"><a href="https://ejemplo.com/uno" style="display:block;margin-top:12px">Nuestro enlace</a></div></section>
 <section data-gemini-id="ubicacion-mapa" memory_type="background" memory_usage="protected">${capaFoto('909090')}<div><h2 data-gemini-id="ubicacion-mapa__ubicacion-titulo__h2-1" memory_type="text" memory_usage="custom" memory_key="ubicacion-titulo">Parroquia de la Santa Cruz</h2><p data-gemini-id="ubicacion-mapa__ubicacion-lugar__p-2" memory_type="text" memory_usage="custom" memory_key="ubicacion-lugar">Calle Uno 123</p></div></section>
 <section data-gemini-id="ubicacion-mapa-2" memory_type="background" memory_usage="protected">${capaFoto('a0a0a0')}<div><h2 data-gemini-id="ubicacion-mapa-2__ubicacion-titulo-i2__h2-1" memory_type="text" memory_usage="custom" memory_key="ubicacion-titulo">Salón de fiestas</h2></div></section>
+<section data-gemini-id="itinerario-agenda" memory_type="background" memory_usage="protected">${capaFoto('707070')}<div><h2 data-gemini-id="itinerario-agenda__itinerario-titulo__h2-1" memory_type="text" memory_usage="custom" memory_key="itinerario-titulo">Así será la noche</h2></div></section>
+<!-- Una copia como se guardaban antes (su texto repite el identificador del original). -->
+<section data-gemini-id="itinerario-agenda-2" memory_type="background" memory_usage="protected">${capaFoto('606060')}<div><h2 data-gemini-id="itinerario-agenda__itinerario-titulo__h2-1" memory_type="text" memory_usage="custom" memory_key="itinerario-titulo-i2">El programa del día</h2></div></section>
 </body></html>`;
 
 // Lo que "genera" la IA al pedir un módulo nuevo.
@@ -114,6 +117,7 @@ async function ejecutar() {
       fondo: s.style.backgroundImage || '',
       sombra: s.style.boxShadow || '',
       cambiado: s.getAttribute('data-cambiado') || '',
+      texto: (s.textContent || '').replace(/\s+/g, ' ').trim(),
       capas: [...s.querySelectorAll(':scope > i')].map((i) => ({
         foto: i.getAttribute('data-im-foto') || '',
         velo: i.getAttribute('data-im-velo') || '',
@@ -221,12 +225,40 @@ async function ejecutar() {
   console.log('\nLa lista de módulos (un grupo por sección, con todo lo suyo dentro):');
   {
     const g = await grupos();
-    check(JSON.stringify(g.map((x) => x.nombre)) === JSON.stringify(['Portada-Nombre', 'Padres-Padre', 'Ubicacion-Mapa', 'Ubicacion-Mapa-2']), `un grupo por sección, en orden: ${g.map((x) => x.nombre).join(' · ')}`);
+    check(JSON.stringify(g.map((x) => x.nombre)) === JSON.stringify(['Portada-Nombre', 'Padres-Padre', 'Ubicacion-Mapa', 'Ubicacion-Mapa-2', 'Itinerario-Agenda', 'Itinerario-Agenda-2']), `un grupo por sección, en orden: ${g.map((x) => x.nombre).join(' · ')}`);
     const padres = g.find((x) => x.nombre === 'Padres-Padre');
     check(!!padres && padres.elementos.includes('padres-padre') && padres.elementos.includes('padres-padre__padres-titulo__h2-1'), 'la sección (su fondo) y sus textos van en el mismo grupo');
     check(!!padres && padres.elementos.filter((id) => /^edit-(el|bg)/.test(id)).length >= 3, `la capa de la foto, la foto y el enlace de la sección van en su grupo (antes caían en "Otros Elementos"): ${padres ? padres.elementos.join(', ') : ''}`);
     const ubic2 = g.find((x) => x.nombre === 'Ubicacion-Mapa-2');
     check(!!ubic2 && ubic2.elementos[0] === 'ubicacion-mapa-2', 'la segunda ubicación (copia) es un módulo aparte');
+  }
+
+  console.log('\nUna copia guardada antes (su texto repetía el identificador del original):');
+  {
+    const tarjetas = await page.evaluate(() => ['itinerario-agenda__itinerario-titulo__h2-1', 'itinerario-agenda-2__itinerario-titulo__h2-1'].map((id) => document.querySelectorAll(`[data-elemento="${id}"]`).length));
+    check(JSON.stringify(tarjetas) === JSON.stringify([1, 1]), `al abrir, el texto de la copia recibe su propio identificador (una tarjeta por texto): ${tarjetas.join(' y ')}`);
+    // Se edita el título de la COPIA: solo él debe cambiar.
+    const puso = await page.evaluate(async () => {
+      const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+      const tarjeta = document.querySelector('[data-elemento="itinerario-agenda-2__itinerario-titulo__h2-1"]');
+      if (!tarjeta) return false;
+      tarjeta.querySelector('button[aria-label^="Desplegar"]').click();
+      await pausa(400);
+      const area = tarjeta.querySelector('textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, 'La noche paso a paso');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    });
+    await esperar(async () => { const x = await seccion('itinerario-agenda-2'); return x && x.texto.includes('La noche paso a paso'); }, 8000);
+    const [original, copia] = [await seccion('itinerario-agenda'), await seccion('itinerario-agenda-2')];
+    check(puso && copia.texto.includes('La noche paso a paso'), 'el texto de la copia cambia');
+    check(original.texto.includes('Así será la noche') && !original.texto.includes('La noche paso a paso'), 'y el de la sección original NO (antes cambiaba el de la primera)');
+    const repetidos = await page.evaluate(() => {
+      const f = document.querySelector('iframe[title="Vista previa de la invitación"]');
+      const ids = [...f.contentDocument.querySelectorAll('[data-gemini-id]')].map((e) => e.getAttribute('data-gemini-id'));
+      return ids.filter((x, i) => ids.indexOf(x) !== i);
+    });
+    check(repetidos.length === 0, `ningún identificador repetido en la invitación${repetidos.length ? ' → ' + repetidos.join(', ') : ''}`);
   }
 
   console.log('\nEl ojo de un módulo oculta la sección entera:');
@@ -305,7 +337,7 @@ async function ejecutar() {
       const s = [...document.querySelectorAll('.w-80 select')].find((x) => [...x.options].some((o) => o.value === 'Al principio'));
       return s ? [...s.options].map((o) => `${o.value}=${o.textContent.trim()}`) : null;
     });
-    check(JSON.stringify(opciones) === JSON.stringify(['Al principio=Al principio', 'portada-nombre=Portada-Nombre', 'padres-padre=Padres-Padre', 'ubicacion-mapa=Ubicacion-Mapa', 'ubicacion-mapa-2=Ubicacion-Mapa-2', 'Al final=Al final']), `"Insertar después de" lista cada sección: ${opciones ? opciones.join(' · ') : 'no existe'}`);
+    check(JSON.stringify(opciones) === JSON.stringify(['Al principio=Al principio', 'portada-nombre=Portada-Nombre', 'padres-padre=Padres-Padre', 'ubicacion-mapa=Ubicacion-Mapa', 'ubicacion-mapa-2=Ubicacion-Mapa-2', 'itinerario-agenda=Itinerario-Agenda', 'itinerario-agenda-2=Itinerario-Agenda-2', 'Al final=Al final']), `"Insertar después de" lista cada sección: ${opciones ? opciones.join(' · ') : 'no existe'}`);
     check(await page.evaluate(() => {
       const s = [...document.querySelectorAll('.w-80 select')].find((x) => [...x.options].some((o) => o.value === 'Al principio'));
       if (!s) return false;
@@ -316,8 +348,8 @@ async function ejecutar() {
     check(await escribir('.w-80 textarea[placeholder^="Ej. Una sección"]', 'Una sección para la mesa de regalos.'), 'se describe el módulo');
     const r = await tocarBoton('Generar Módulo');
     check(r === 'ok', `"Generar Módulo": ${r}`);
-    const nueva = await esperar(async () => ((await seccion('regalos-mesa')) || {}).orden?.length === 5 && seccion('regalos-mesa'), 20000);
-    check(!!nueva && JSON.stringify(nueva.orden) === JSON.stringify(['portada-nombre', 'padres-padre', 'regalos-mesa', 'ubicacion-mapa', 'ubicacion-mapa-2']), `el módulo entra justo después de Padres-Padre: ${nueva ? nueva.orden.join(' → ') : 'no apareció'}`);
+    const nueva = await esperar(async () => ((await seccion('regalos-mesa')) || {}).orden?.length === 7 && seccion('regalos-mesa'), 20000);
+    check(!!nueva && JSON.stringify(nueva.orden) === JSON.stringify(['portada-nombre', 'padres-padre', 'regalos-mesa', 'ubicacion-mapa', 'ubicacion-mapa-2', 'itinerario-agenda', 'itinerario-agenda-2']), `el módulo entra justo después de Padres-Padre: ${nueva ? nueva.orden.join(' → ') : 'no apareció'}`);
     const p = peticionesIa[0];
     check(!!p && p.mode === 'add' && p.purchaseId === servidor.planId, `se cobra el plan de la dirección ( purchaseId ${p ? p.purchaseId : '?'} ) y no el otro`);
     check(!!p && Array.isArray(p.styleContext?.ids) && p.styleContext.ids.includes('portada-nombre__portada-intro__p-1'), 'a la IA le llega la lista completa de identificadores en uso (con los jerárquicos)');
@@ -405,7 +437,7 @@ async function ejecutar() {
     check(JSON.stringify(await activa('Foto de fondo')) === JSON.stringify(['Más oscura']), 'el panel vuelve a marcar "Más oscura"');
     check(!!c && c.b > c.r + 15, `y se ve como se dejó (${c ? `r ${Math.round(c.r)}, b ${Math.round(c.b)}` : 'sin medir'})`);
     const g = await grupos();
-    check(g.some((x) => x.nombre === 'Regalos-Mesa') && JSON.stringify(await ordenDeSecciones()) === JSON.stringify(['portada-nombre', 'padres-padre', 'regalos-mesa', 'ubicacion-mapa', 'ubicacion-mapa-2']), 'el módulo agregado sigue en su lugar');
+    check(g.some((x) => x.nombre === 'Regalos-Mesa') && JSON.stringify(await ordenDeSecciones()) === JSON.stringify(['portada-nombre', 'padres-padre', 'regalos-mesa', 'ubicacion-mapa', 'ubicacion-mapa-2', 'itinerario-agenda', 'itinerario-agenda-2']), 'el módulo agregado sigue en su lugar');
     check((await contador()) === 0, 'las iteraciones gastadas siguen gastadas (0)');
   }
 

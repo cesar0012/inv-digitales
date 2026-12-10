@@ -109,6 +109,32 @@ export const normalizeEditableIds = (html: string): string => {
       assignId(el, 'edit-txt');
     });
 
+    // Las copias de sección hechas antes de que cada texto llevara su propio
+    // identificador (la segunda ubicación) repiten los de la original. El
+    // editor toma el primero que encuentra: corregir la copia cambiaba el
+    // original. Los textos de la copia pasan a nombrarse por su sección, que es
+    // como los crea el servidor ahora. Solo se tocan los repetidos.
+    const vistos = new Map<string, Element>();
+    const repetidos: { el: Element; seccion: Element | null }[] = [];
+    doc.querySelectorAll('[data-gemini-id]').forEach(el => {
+      const id = el.getAttribute('data-gemini-id') || '';
+      if (vistos.has(id)) repetidos.push({ el, seccion: el.closest('section[data-gemini-id]') });
+      else vistos.set(id, el);
+    });
+    for (const { el, seccion } of repetidos) {
+      const id = el.getAttribute('data-gemini-id') || '';
+      const corte = id.indexOf('__');
+      const nombreSeccion = seccion && seccion !== el ? (seccion.getAttribute('data-gemini-id') || '') : '';
+      // "ubicacion-mapa-2" nació de "ubicacion-mapa": sus textos empiezan por ese nombre.
+      const origen = nombreSeccion.replace(/-\d+$/, '');
+      if (!nombreSeccion || corte <= 0 || !id.startsWith(`${origen}__`)) continue;
+      const nuevo = `${nombreSeccion}${id.slice(corte)}`;
+      if (nuevo === id || vistos.has(nuevo)) continue;
+      el.setAttribute('data-gemini-id', nuevo);
+      vistos.set(nuevo, el);
+      injected += 1;
+    }
+
     if (injected > 0) {
       return doc.documentElement.outerHTML;
     }

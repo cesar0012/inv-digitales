@@ -15,6 +15,7 @@ import { generateWebProject } from '../../services/aiService';
 import { IMAGE_SOURCES } from '../../constants';
 import { DynamicEventForm, initialFormData } from './DynamicEventForm';
 import { useLanguage, eventLabel, EVENT_DESC_EN } from '../../i18n';
+import { FotoSlot, MODULE_NAMES, MODULE_NAMES_EN, detectarSlots, reemplazarSlots, slotsVisibles } from './fotoSlots';
 
 /** Comprime una imagen del cliente (máx 800px de ancho, JPEG q=0.82) y
  *  devuelve un data URI listo para incrustar en la invitación. */
@@ -30,169 +31,6 @@ const optimizarImagen = async (file: File): Promise<string> => {
   ctx.drawImage(bitmap, 0, 0, w, h);
   bitmap.close();
   return canvas.toDataURL('image/jpeg', 0.82);
-};
-
-/** Etiqueta legible de cada módulo para mostrar al usuario. */
-const ETIQUETAS_MODULO: Record<string, string> = {
-  portada: 'Portada', padres: 'Papás y familia', padrinos: 'Padrinos', corte: 'Corte de honor',
-  ubicacion: 'Ubicación', itinerario: 'Programa', vestimenta: 'Vestimenta', regalos: 'Regalos',
-  galeria: 'Galería', confirmacion: 'Confirmación', countdown: 'Cuenta regresiva', detalles: 'Detalles'
-};
-
-/** Detecta los espacios de imagen de la invitación: recorre el HTML base,
- *  encuentra cada placeholder loremflickr y lo asocia a su módulo (por el
- *  data-gemini-id de la sección contenedora). Devuelve la lista en orden. */
-interface FotoSlot {
-  idx: number;
-  /** Sección a la que pertenece (portada, padrinos, corte…). */
-  tipo: string;
-  etiqueta: string;
-  url: string;
-}
-
-/**
- * Cuántos espacios de foto muestra una sección. Los de personas (padrinos,
- * corte…) se ajustan a lo que la persona fue llenando: si puso un padrino,
- * aparece UNA foto de padrino. Las demás secciones no se limitan.
- */
-const limiteDeFotos = (tipo: string, data: Record<string, unknown>): number => {
-  const raiz = tipo.toLowerCase();
-  if (raiz === 'portada') return 1;
-  if (!/padrino|madrina|chambelan|dama|corte|familia|papa|mama|festejad|novi/.test(raiz)) return Infinity;
-  for (const [clave, valor] of Object.entries(data || {})) {
-    const c = clave.toLowerCase();
-    if (!Array.isArray(valor) || !/padrino|madrina|chambelan|dama|corte/.test(c)) continue;
-    // Solo cuentan las filas con algún dato; si el grupo está vacío, ninguna.
-    return valor.filter((fila) => fila && typeof fila === 'object'
-      && Object.values(fila as Record<string, unknown>).some((v) => String(v ?? '').trim() !== '')).length;
-  }
-  return Infinity; // el evento no tiene ese grupo de personas
-};
-// Una foto de STOCK o ya reemplazada se reconoce por su src: los módulos del
-// rack resuelven sus placeholders con imágenes de /img/<evento>/… (URL local)
-// o con data:base64. Antes solo se detectaba loremflickr y, al no quedar
-// ninguna, el panel decía "Este diseño no tiene espacios de foto
-// reemplazables" aunque la invitación estuviera llena de fotos.
-const SRC_REEMPLAZABLE = /^(?:\/img\/|data:image\/|https?:\/\/loremflickr\.com\/)/i;
-// Fondos en style inline: una foto de stock o una imagen de mapa de bits ya
-// incrustada. Los adornos vectoriales (data:image/svg+xml) no son fotos.
-const RX_FONDO_INLINE = /loremflickr|url\(['"]?data:image\/(?:png|jpe?g|webp|avif|gif)/i;
-const RX_URL_FONDO = /url\(['"]?(?:https?:\/\/loremflickr\.com\/[^'"')]+|data:image\/[^'"')]+)['"]?\)/i;
-// Fondos dentro de una hoja de estilo.
-const RX_FONDO_CSS = /loremflickr\.com[^'"')]+|url\(['"]?data:image\/(?:png|jpe?g|webp|avif|gif)[^'"')]+/g;
-
-interface LugarDeFoto {
-  tipo: string;
-  etiqueta: string;
-  url: string;
-  poner: (foto: string) => void;
-}
-
-/** Dice si lo que empieza en `hasta` pertenece a una regla `background…: url(…)`.
- *  Solo esos fondos son fotos de sección; las texturas y marcos que también
- *  van como imagen se quedan como el diseño los trae. */
-const esDeclaracionDeFondo = (css: string, hasta: number): boolean => {
-  const inicio = Math.max(css.lastIndexOf(';', hasta - 1), css.lastIndexOf('{', hasta - 1)) + 1;
-  return /^\s*background(?:-image)?\s*:[^;{}]*$/i.test(css.slice(inicio, hasta));
-};
-
-/**
- * Recorre la invitación y devuelve, EN ORDEN, cada lugar donde va una foto:
- * por sección, sus <img> reemplazables y sus fondos en style inline; al
- * final, los fondos declarados en las hojas de estilo. Detección y reemplazo
- * usan este mismo recorrido, así la foto N va siempre al espacio N.
- */
-const recorrerLugares = (html: string, lang: string): { lugares: LugarDeFoto[]; aplicar: () => string } | null => {
-  try {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const lugares: LugarDeFoto[] = [];
-    const etiqueta = (tipo: string) => (lang === 'en' ? MODULE_NAMES_EN : ETIQUETAS_MODULO)[tipo] || tipo;
-    const sufijoFondo = lang === 'en' ? ' (background)' : ' (fondo)';
-
-    for (const sec of Array.from(doc.querySelectorAll('section[data-gemini-id]'))) {
-      const tipo = (sec.getAttribute('data-gemini-id') || '').split('-')[0];
-      sec.querySelectorAll('img').forEach((img) => {
-        const src = img.getAttribute('src') || '';
-        if (SRC_REEMPLAZABLE.test(src)) {
-          lugares.push({ tipo, etiqueta: etiqueta(tipo), url: src.slice(0, 60), poner: (foto) => img.setAttribute('src', foto) });
-        }
-      });
-      sec.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
-        const style = el.getAttribute('style') || '';
-        if (RX_FONDO_INLINE.test(style)) {
-          // Un espacio por elemento: se cambia su primer url(...) de fondo.
-          lugares.push({ tipo, etiqueta: `${etiqueta(tipo)}${sufijoFondo}`, url: '', poner: (foto) => el.setAttribute('style', style.replace(RX_URL_FONDO, `url('${foto}')`)) });
-        }
-      });
-    }
-
-    // Hojas de estilo: cada fondo de sección es un espacio. Si la hoja vive
-    // dentro de una sección, el espacio lleva el nombre de esa sección.
-    const hojas: { st: Element; css: string; cambios: { inicio: number; fin: number; conUrl: boolean; foto: string }[] }[] = [];
-    doc.querySelectorAll('style').forEach((st) => {
-      const css = st.textContent || '';
-      const seccion = st.closest('section[data-gemini-id]');
-      const tipo = seccion ? (seccion.getAttribute('data-gemini-id') || '').split('-')[0] : 'css';
-      const cambios: { inicio: number; fin: number; conUrl: boolean; foto: string }[] = [];
-      for (const m of css.matchAll(RX_FONDO_CSS)) {
-        const inicio = m.index ?? 0;
-        if (!esDeclaracionDeFondo(css, inicio)) continue;
-        // Si el valor traía "https://" delante de loremflickr, también se va.
-        const previo = css.slice(Math.max(0, inicio - 8), inicio);
-        const esquema = previo.match(/https?:\/\/$/);
-        const cambio = { inicio: inicio - (esquema ? esquema[0].length : 0), fin: inicio + m[0].length, conUrl: /^url\(/i.test(m[0]), foto: '' };
-        cambios.push(cambio);
-        lugares.push({
-          tipo,
-          etiqueta: tipo === 'css' ? (lang === 'en' ? 'Section background' : 'Fondo de sección') : `${etiqueta(tipo)}${sufijoFondo}`,
-          url: '',
-          poner: (foto) => { cambio.foto = foto; }
-        });
-      }
-      if (cambios.length) hojas.push({ st, css, cambios });
-    });
-
-    return {
-      lugares,
-      aplicar: () => {
-        hojas.forEach(({ st, css, cambios }) => {
-          let texto = css;
-          // Del final al principio: así las posiciones siguientes no se mueven.
-          [...cambios].reverse().forEach((c) => {
-            if (!c.foto) return;
-            texto = texto.slice(0, c.inicio) + (c.conUrl ? `url('${c.foto}'` : c.foto) + texto.slice(c.fin);
-          });
-          if (texto !== css) st.textContent = texto;
-        });
-        return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
-      }
-    };
-  } catch {
-    return null;
-  }
-};
-
-const detectarSlots = (html: string, lang: string): FotoSlot[] => {
-  const recorrido = recorrerLugares(html, lang);
-  if (!recorrido) return [];
-  return recorrido.lugares.map((l, idx) => ({ idx, tipo: l.tipo, etiqueta: l.etiqueta, url: l.url }));
-};
-
-/** Reemplaza cada espacio de foto (misma posición que detectarSlots) por la
- *  foto que la persona puso en él. */
-const reemplazarSlots = (html: string, fotos: (string | null)[]): string => {
-  if (!fotos.some(Boolean)) return html;
-  const recorrido = recorrerLugares(html, 'es');
-  if (recorrido) {
-    recorrido.lugares.forEach((lugar, idx) => { const foto = fotos[idx]; if (foto) lugar.poner(foto); });
-    return recorrido.aplicar();
-  }
-  // fallback: solo loremflickr por string
-  let i = 0;
-  return html.replace(/https:\/\/loremflickr\.com\/[^"')\s]+/g, (url) => {
-    const foto = fotos[i]; i++;
-    return foto || url;
-  });
 };
 
 /**
@@ -261,15 +99,6 @@ const save = (key: string, value: Saved | null) => {
 const LEGACY_EVENT: Record<string, string> = {
   quinceanera: 'XV Años', boda: 'Boda', bautizo: 'Bautizo', comunion: 'Primera Comunión',
   confirmacion: 'Confirmación', cumpleanos: 'Cumpleaños', baby_shower: 'Baby Shower', otro: 'Otro'
-};
-
-const MODULE_NAMES: Record<string, string> = {
-  portada: 'Portada', countdown: 'Cuenta regresiva', padres: 'Papás y familia', padrinos: 'Padrinos', corte: 'Corte / cortejo',
-  ubicacion: 'Ubicación', itinerario: 'Programa', vestimenta: 'Vestimenta', regalos: 'Regalos', galeria: 'Galería', confirmacion: 'Confirmación', detalles: 'Detalles'
-};
-const MODULE_NAMES_EN: Record<string, string> = {
-  portada: 'Cover', countdown: 'Countdown', padres: 'Parents & family', padrinos: 'Godparents', corte: 'Court of honor',
-  ubicacion: 'Location', itinerario: 'Program', vestimenta: 'Dress code', regalos: 'Gifts', galeria: 'Gallery', confirmacion: 'RSVP', detalles: 'Details'
 };
 
 /** Motivos por los que el servidor omite una sección, en inglés. */
@@ -378,15 +207,8 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   const fotosTargetSlot = useRef<number | null>(null);
   /** Todos los espacios que trae el diseño. Las fotos se guardan por su posición aquí. */
   const [todosLosSlots, setTodosLosSlots] = useState<FotoSlot[]>([]);
-  /** Los que se muestran: según lo que la persona ha llenado (ver limiteDeFotos). */
-  const slots = useMemo(() => {
-    const usados: Record<string, number> = {};
-    return todosLosSlots.filter((slot) => {
-      const limite = limiteDeFotos(slot.tipo, data);
-      usados[slot.tipo] = (usados[slot.tipo] || 0) + 1;
-      return usados[slot.tipo] <= limite;
-    });
-  }, [todosLosSlots, data]);
+  /** Los que se muestran: según lo que la persona ha llenado (ver slotsVisibles, en fotoSlots.ts). */
+  const slots = useMemo(() => slotsVisibles(todosLosSlots, data), [todosLosSlots, data]);
   // La generación corre en background: el promise y el resultado viven en
   // refs para que finish() pueda esperarlos sin depender del estado React.
   const genPromiseRef = useRef<Promise<string | null> | null>(null);

@@ -138,6 +138,14 @@ console.log('4. Segunda ubicación: su copia conserva los estilos del módulo');
   check(estilo.includes('[data-gemini-id="ubicacion-mapa-2"] .ub-t') && !estilo.includes('[data-gemini-id="ubicacion-mapa"]'), 'las reglas de su <style> apuntan a la copia, no a la primera');
   igual(textosDe(r, 'ubicacion-mapa-2'), ['Recepción', 'Salón Jardines del Valle', 'Calle 2', '7:00 p.m.', 'Cómo llegar'], 'y lleva los datos del segundo lugar');
   igual(textosDe(r, 'ubicacion-mapa'), ['Misa', 'Parroquia de San José', '5:00 p.m.', 'Cómo llegar'], 'la primera queda con los del primero');
+  // Los textos de la copia no pueden repetir el identificador de los del
+  // original: el editor toma el primero que encuentra, así que al corregir la
+  // segunda ubicación cambiaba la primera.
+  const todos = Array.from(cuerpo(r).querySelectorAll('[data-gemini-id]')).map((e) => e.getAttribute('data-gemini-id'));
+  const repetidos = todos.filter((x, i) => todos.indexOf(x) !== i);
+  check(repetidos.length === 0, `ningún identificador se repite entre la ubicación y su copia${repetidos.length ? ' → ' + repetidos.join(', ') : ''}`);
+  const deLaCopia = copia ? Array.from(copia.querySelectorAll('[data-gemini-id]')).map((e) => e.getAttribute('data-gemini-id')) : [];
+  check(deLaCopia.length > 1 && deLaCopia.slice(1).every((x) => x.startsWith('ubicacion-mapa-2__')), `los textos de la copia llevan el nombre de su propia sección: ${deLaCopia.join(', ')}`);
 }
 
 console.log('5. Detalles: tarjetas de regalo, solo adultos y código de vestimenta');
@@ -213,6 +221,39 @@ console.log('8. Lo que ya funcionaba sigue igual');
   igual(r.report.modules.map((m) => m.type), ['portada', 'countdown', 'ubicacion', 'detalles'], 'módulos llenados (sin padres en el formulario, esa sección se retira)');
   check(omitidos(r, 'padres')[0] === 'Sin datos para esta sección.', 'y se dice por qué');
   check(r.report.warnings.length === 0, 'sin avisos');
+}
+
+console.log('9. Un diseño ya llenado (con su copia) que se vuelve a llenar');
+{
+  const lugar = (tipo, nombre, mas = {}) => ({ tipo, lugar: nombre, hora: '19:00', ...mas });
+  const primera = llenar(BASE, { ...base, ubicaciones: [lugar('Misa', 'Parroquia Uno'), lugar('Recepción', 'Salón Dos', { direccion: 'Calle 2' })] });
+  // Otra persona parte de ese diseño ya llenado.
+  const otra = llenar(primera.html, { ...base, ubicaciones: [lugar('Ceremonia', 'Iglesia Tres', { hora: '18:00' }), lugar('Fiesta', 'Jardín Cuatro', { direccion: 'Calle 4', hora: '20:00' })] });
+  const secciones = (r) => Array.from(cuerpo(r).children).map((e) => e.getAttribute('data-gemini-id')).filter((x) => /^ubicacion/.test(x || ''));
+  igual(secciones(otra), ['ubicacion-mapa', 'ubicacion-mapa-2'], 'los nombres de las secciones no acumulan sufijos');
+  igual(textosDe(otra, 'ubicacion-mapa-2'), ['Fiesta', 'Jardín Cuatro', 'Calle 4', '8:00 p.m.', 'Cómo llegar'], 'la copia recibe los datos nuevos (antes se quedaba con los de quien la llenó primero)');
+  igual(textosDe(otra, 'ubicacion-mapa'), ['Ceremonia', 'Iglesia Tres', '6:00 p.m.', 'Cómo llegar'], 'y la original también');
+  check(!/Parroquia Uno|Salón Dos/.test(otra.html), 'no queda ningún dato de la persona anterior');
+  const claves = Array.from(cuerpo(otra).querySelectorAll('[memory_key]')).map((e) => e.getAttribute('memory_key'));
+  check(claves.some((c) => /-i2$/.test(c)) && !claves.some((c) => /-i\d+-i\d+$/.test(c)), `las claves de la copia conservan un solo sufijo: ${claves.filter((c) => /-i\d+$/.test(c)).slice(0, 3).join(', ')}…`);
+  const idsHtml = Array.from(cuerpo(otra).querySelectorAll('[id]')).map((e) => e.getAttribute('id'));
+  check(!idsHtml.some((c) => /-i\d+-i\d+$/.test(c)), 'ni los id de los elementos lo acumulan');
+  const todos = Array.from(cuerpo(otra).querySelectorAll('[data-gemini-id]')).map((e) => e.getAttribute('data-gemini-id'));
+  check(todos.length > 0 && new Set(todos).size === todos.length, 'ningún identificador repetido');
+
+  // Tres lugares sobre un diseño que ya traía dos: la tercera copia nace de la
+  // sección original, no de la copia.
+  const tres = llenar(primera.html, { ...base, ubicaciones: [lugar('Misa', 'Parroquia Uno'), lugar('Recepción', 'Salón Dos'), lugar('Fiesta', 'Jardín Tres', { direccion: 'Calle 3' })] });
+  igual(secciones(tres), ['ubicacion-mapa', 'ubicacion-mapa-2', 'ubicacion-mapa-3'], 'tres lugares: la copia nueva se llama como la tercera');
+  igual(textosDe(tres, 'ubicacion-mapa-3'), ['Fiesta', 'Jardín Tres', 'Calle 3', '7:00 p.m.', 'Cómo llegar'], 'y se llena con el tercer lugar');
+  const estilo3 = Array.from(cuerpo(tres).children).find((e) => e.getAttribute('data-gemini-id') === 'ubicacion-mapa-3');
+  check(!!estilo3 && Array.from(estilo3.querySelectorAll('style')).some((s) => (s.textContent || '').includes('[data-gemini-id="ubicacion-mapa-3"] .ub-t')), 'con las reglas de su propio <style>');
+  const todos3 = Array.from(cuerpo(tres).querySelectorAll('[data-gemini-id]')).map((e) => e.getAttribute('data-gemini-id'));
+  check(new Set(todos3).size === todos3.length, 'y sin identificadores repetidos');
+
+  // Con un solo lugar, la copia que traía el diseño se retira.
+  const una = llenar(primera.html, { ...base, ubicaciones: [lugar('Misa', 'Parroquia Uno')] });
+  igual(secciones(una), ['ubicacion-mapa'], 'con un solo lugar, la copia que traía el diseño se retira');
 }
 
 // La base queda abierta por la conexión del servidor: en Windows no se puede borrar el archivo mientras esté en uso.

@@ -110,7 +110,9 @@ export function parseSection(sectionHtml) {
   return { document, root };
 }
 
-const keyOf = (el) => el.getAttribute('memory_key') || '';
+// La clave sin el sufijo de copia ("-i2"): una copia ya llenada (un diseño
+// guardado con dos ubicaciones) se vuelve a llenar con las mismas claves.
+const keyOf = (el) => (el.getAttribute('memory_key') || '').replace(/-i\d+$/, '');
 const isLeaf = (el) => !el.querySelector('[memory_key]');
 
 /** Elements whose memory_key matches `re`, in document order. */
@@ -1143,13 +1145,32 @@ function applyCopy(root, copy) {
 /** Suffix every editable key in a repeated module instance (second location…). */
 function suffixInstance(root, n) {
   const oldId = root.getAttribute('data-gemini-id') || '';
-  const newId = `${oldId}-${n}`;
+  // A copy that was already filled (a saved design with two locations, filled
+  // again) arrives with its suffix: it is not accumulated ("ubicacion-mapa-2-3").
+  const base = n > 1 ? oldId.replace(/-\d+$/, '') : oldId;
+  const newId = `${base}-${n}`;
   root.setAttribute('data-gemini-id', newId);
   root.querySelectorAll('[memory_key]').forEach((el) => el.setAttribute('memory_key', `${keyOf(el)}-i${n}`));
+  // The copy's own texts kept the identifier of the original ("ubicacion-mapa__
+  // ubicacion-lugar" in both sections): the editor takes the first match, so
+  // editing the second location changed the first one. Each text of the copy
+  // is named after its own section. Only the hierarchical format is renamed;
+  // no module style or script refers to a child's identifier.
+  if (newId !== oldId) {
+    root.querySelectorAll('[data-gemini-id]').forEach((el) => {
+      const id = el.getAttribute('data-gemini-id') || '';
+      const corte = id.indexOf('__');
+      if (corte > 0) el.setAttribute('data-gemini-id', `${newId}${id.slice(corte)}`);
+    });
+  }
   const ids = new Map();
   root.querySelectorAll('[id]').forEach((el) => {
-    const nid = `${el.getAttribute('id')}-i${n}`;
-    ids.set(el.getAttribute('id'), nid);
+    const previo = el.getAttribute('id');
+    // Ni en los id de la copia se acumula el sufijo ("…-i2-i2").
+    const cola = `-i${n}`;
+    const base = previo.endsWith(cola) ? previo.slice(0, -cola.length) : previo;
+    const nid = `${base}-i${n}`;
+    ids.set(previo, nid);
     el.setAttribute('id', nid);
   });
   rewriteIdRefs(root, ids);
