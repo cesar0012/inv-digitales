@@ -467,7 +467,12 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
       }
     };
     for (const hoja of Array.from(doc.styleSheets) as StyleSheet[]) {
-      if (hoja.ownerNode instanceof HTMLStyleElement && hoja.ownerNode.hasAttribute('data-editor-fonts')) continue;
+      // La capa de fuentes del editor no es del diseño. Se reconoce sin
+      // "instanceof": el documento vive en el iframe, y una clase de ESTA
+      // página no reconoce sus elementos (la capa se contaba como del diseño y
+      // la fuente elegida pasaba por "la que trae el diseño").
+      const duena = hoja.ownerNode as Element | null;
+      if (duena && duena.nodeType === 1 && duena.nodeName === 'STYLE' && duena.hasAttribute('data-editor-fonts')) continue;
       try { recorrer((hoja as CSSStyleSheet).cssRules); } catch { /* hoja de otro origen */ }
     }
     return usos;

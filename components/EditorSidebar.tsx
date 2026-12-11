@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { compressImage, SUPPORTED_IMAGE_TYPES, SUPPORTED_FORMATS_LABEL } from '../services/imageCompressionService';
 import { GOOGLE_FONT_OPTIONS } from '../constants';
 import { SelectorPalabras, ControlColor, ColorDeInvitacion } from './editor/FriendlyControls';
+import { SelectorDeFuente } from './editor/SelectorDeFuente';
 import { PAPELES_DE_COLOR } from './editor/paleta';
 import {
   elegirNivel, nivelActual, nivelDisponible, etiquetasDe, esDelDiseno, fijarEstilo, restaurarDiseno,
@@ -1182,15 +1183,17 @@ interface EditorSidebarProps {
 // fuente solo redeclara reglas de fuente (ver editor/fuentes.ts): el resto
 // del diseño no se toca, y "Como en el diseño" lo devuelve tal cual.
 // ============================================================
-const ensureGoogleFontsLoaded = (families: string[]) => {
+/** Pone en la página del editor unas fuentes de Google Fonts: una hoja de
+ *  estilos por lista (se distingue por `idDelEnlace`) que solo se vuelve a
+ *  pedir si la lista cambió. */
+const ensureGoogleFontsLoaded = (families: string[], idDelEnlace = 'editor-sidebar-google-fonts') => {
   const valid = families.map(f => (f || '').trim()).filter(Boolean);
   if (valid.length === 0) return;
   const href = `https://fonts.googleapis.com/css2?family=${valid.map(f => encodeURIComponent(f).replace(/%20/g, '+')).join('&family=')}&display=swap`;
-  const LINK_ID = 'editor-sidebar-google-fonts';
-  let link = document.getElementById(LINK_ID) as HTMLLinkElement | null;
+  let link = document.getElementById(idDelEnlace) as HTMLLinkElement | null;
   if (!link) {
     link = document.createElement('link');
-    link.id = LINK_ID;
+    link.id = idDelEnlace;
     link.rel = 'stylesheet';
     document.head.appendChild(link);
   }
@@ -1199,8 +1202,25 @@ const ensureGoogleFontsLoaded = (families: string[]) => {
   if (link.getAttribute('data-families') !== signature) {
     link.href = href;
     link.setAttribute('data-families', signature);
+    // Los archivos se piden desde ya. El navegador solo descarga una fuente
+    // cuando hay texto que la pinte, y en la lista del selector las de abajo
+    // tardarían en verse en su letra justo cuando la persona baja a ellas.
+    link.addEventListener('load', () => {
+      for (const familia of valid) document.fonts.load(`400 16px "${familia}"`).catch(() => { /* no existe en la hoja */ });
+    }, { once: true });
   }
 };
+
+/** "Playfair Display (elegante clásica)" → el nombre y la descripción por
+ *  separado: la descripción va en la letra de la interfaz, porque dentro de
+ *  una caligráfica no se lee. */
+const separarEtiquetaDeFuente = (label: string) => {
+  const m = /^(.*?)\s*\((.*)\)\s*$/.exec(label);
+  return m ? { nombre: m[1], ayuda: m[2] } : { nombre: label };
+};
+/** Las fuentes que se ofrecen: se cargan la primera vez que se abre un selector,
+ *  para ver cada una escrita en su propia letra. */
+const FAMILIAS_DEL_SELECTOR = GOOGLE_FONT_OPTIONS.map((f) => f.value);
 
 const TypographyCard: React.FC<{
   fuentes: FuentesElegidas;
@@ -1213,32 +1233,32 @@ const TypographyCard: React.FC<{
   }, [fuentes.textos, fuentes.titulos]);
 
   const opcionesDe = (papel: 'textos' | 'titulos') => [
-    { value: '', label: `Como en el diseño${delDiseno[papel] ? ` (${delDiseno[papel]})` : ''}` },
-    ...GOOGLE_FONT_OPTIONS.map((f) => ({ value: f.value, label: f.label })),
+    // La primera opción se ve en la fuente que trae el diseño: así se compara
+    // con las demás con la vista.
+    { value: '', nombre: 'Como en el diseño', ayuda: delDiseno[papel] || undefined, muestra: delDiseno[papel] || undefined },
+    ...GOOGLE_FONT_OPTIONS.map((f) => ({ value: f.value, ...separarEtiquetaDeFuente(f.label) })),
   ];
 
-  const selector = (papel: 'textos' | 'titulos', etiqueta: string) => {
-    const elegida = fuentes[papel];
-    const generica = papel === 'titulos' ? 'serif' : 'sans-serif';
-    return (
-      <div className="space-y-1">
-        <label className="text-[10px] text-gray-500 uppercase font-medium" htmlFor={`tipografia-${papel}`}>{etiqueta}</label>
-        <select
-          id={`tipografia-${papel}`}
-          value={elegida}
-          onChange={(e) => onCambiar({ ...fuentes, [papel]: e.target.value })}
-          style={elegida ? { fontFamily: `'${elegida}', ${generica}` } : undefined}
-          className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400 cursor-pointer"
-        >
-          {opcionesDe(papel).map((f) => (
-            <option key={f.label} value={f.value} style={f.value ? { fontFamily: `'${f.value}', sans-serif` } : undefined}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-      </div>
-    );
+  const alAbrir = (papel: 'textos' | 'titulos') => () => {
+    ensureGoogleFontsLoaded(FAMILIAS_DEL_SELECTOR, 'editor-selector-google-fonts');
+    // La del diseño puede no ser de Google Fonts. Va en su propia hoja: si
+    // falla, no se lleva las demás.
+    if (delDiseno[papel]) ensureGoogleFontsLoaded([delDiseno[papel]], `editor-selector-fuente-del-diseno-${papel}`);
   };
+
+  const selector = (papel: 'textos' | 'titulos', etiqueta: string) => (
+    <div className="space-y-1">
+      <label className="text-[10px] text-gray-500 uppercase font-medium" htmlFor={`tipografia-${papel}`}>{etiqueta}</label>
+      <SelectorDeFuente
+        id={`tipografia-${papel}`}
+        opciones={opcionesDe(papel)}
+        valor={fuentes[papel]}
+        generica={papel === 'titulos' ? 'serif' : 'sans-serif'}
+        alElegir={(valor) => onCambiar({ ...fuentes, [papel]: valor })}
+        alAbrir={alAbrir(papel)}
+      />
+    </div>
+  );
 
   return (
     <div className="mb-4 border border-pink-200 rounded-xl overflow-hidden bg-white shadow-sm shrink-0">

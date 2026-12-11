@@ -165,11 +165,13 @@ async function ejecutar() {
 
   console.log('\nUn cambio más se actualiza, no crea otra');
   const antes2 = contarInvitaciones();
-  const cambiar = await page.evaluate(() => {
-    const sel = document.querySelector('.w-80 select');
-    if (!sel) return false;
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, sel.options[1]?.value || '');
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  // El cambio: otra fuente de títulos (el selector de fuentes de la barra lateral).
+  const cambiar = await page.evaluate(async () => {
+    document.querySelector('#tipografia-titulos')?.click();
+    for (let i = 0; i < 40 && !document.querySelector('#tipografia-titulos-opcion-6'); i++) await new Promise((r) => setTimeout(r, 50));
+    const opcion = document.querySelector('#tipografia-titulos-opcion-6'); // Montserrat
+    if (!opcion) return false;
+    opcion.click();
     return true;
   });
   await dormir(600);

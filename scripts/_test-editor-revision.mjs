@@ -74,20 +74,35 @@ async function ejecutar() {
   }, VISTA);
   const mismos = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
+  /** Abre un selector de fuentes de la barra lateral y elige una por su nombre.
+   *  (La lista se dibuja fuera de la barra lateral, sobre toda la página.) */
+  const elegirFuente = (selector, nombre) => page.evaluate(async ({ selector, nombre }) => {
+    const boton = [...document.querySelectorAll(selector)].find((x) => x.offsetParent !== null);
+    if (!boton) return false;
+    boton.click();
+    for (let i = 0; i < 40 && !document.querySelector('[role="option"]'); i++) await new Promise((r) => setTimeout(r, 50));
+    const opcion = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent.includes(nombre));
+    if (!opcion) return false;
+    opcion.click();
+    return true;
+  }, { selector, nombre });
+
   // ------------------------------------------------------------------
   console.log('\nTipografía: cambia las fuentes y nada más');
   // Marca en la vista previa: si la recargara, se perdería.
   await page.evaluate((sel) => { document.querySelector(sel).contentWindow.__marcaDePrueba = 1; }, VISTA);
   const alAbrir = await medirVista();
-  const opciones = await page.evaluate((panel) => [...document.querySelectorAll(`${panel} #tipografia-titulos option`)].map((o) => o.textContent), PANEL);
+  await page.evaluate((sel) => [...document.querySelectorAll(sel)].find((x) => x.offsetParent !== null)?.click(), '#tipografia-titulos');
+  await page.waitForSelector('[role="option"]', { timeout: 10000 });
+  const opciones = await page.evaluate(() => [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent));
   check(/^Como en el diseño/.test(opciones[0] || ''), `la primera opción es "Como en el diseño" (${opciones[0]})`);
-  check(await poner('#tipografia-titulos', 'Montserrat', 'change'), 'elige fuente de títulos');
+  check(await elegirFuente('#tipografia-titulos', 'Montserrat'), 'elige fuente de títulos');
   await dormir(1500);
   const conTitulos = await medirVista();
   check(mismos(conTitulos.colores, alAbrir.colores), 'elegir la fuente de títulos no cambia ningún color');
   check(Object.keys(conTitulos.fuentes).some((f) => /Montserrat/.test(f)), `algún texto quedó con la fuente de títulos elegida (${Object.keys(conTitulos.fuentes).join(', ')})`);
   check(await page.evaluate((sel) => document.querySelector(sel).contentWindow.__marcaDePrueba === 1, VISTA), 'la vista previa cambia al instante, sin recargarse');
-  check(await poner('#tipografia-textos', 'Lora', 'change'), 'elige fuente de textos');
+  check(await elegirFuente('#tipografia-textos', 'Lora'), 'elige fuente de textos');
   await dormir(1500);
   const conTextos = await medirVista();
   check(mismos(conTextos.colores, alAbrir.colores), 'elegir la fuente de textos no cambia ningún color');
