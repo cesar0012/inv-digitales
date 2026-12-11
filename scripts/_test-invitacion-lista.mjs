@@ -107,7 +107,7 @@ async function ejecutar() {
   await escribir('#brief', 'Elegante y romántico, con flores y tonos empolvados');
   await dormir(300);
   check(await tocar('Continuar con mis datos'), 'paso 2: se continúa a los datos');
-  await esperarTexto('Datos de tu Boda');
+  await esperarTexto('Datos de tu evento');
   await page.waitForFunction(() => !!document.querySelector('#f-persona1'), { timeout: 60000 });
   check(await escribir('#f-persona1', 'Ana García') && await escribir('#f-persona2', 'Luis Pérez') && await escribir('#f-ubicaciones-0-lugar', 'Parroquia de San José'), 'paso 3: se llenan los nombres y el lugar');
   // El botón final se activa cuando el diseño ya está listo (aquí: al instante).

@@ -180,7 +180,8 @@ export function createComposeRouter({ authMiddleware, ensureUserInDB }) {
           modules: result.report?.modules || [],
           skipped: result.report?.skipped || [],
           warnings: result.report?.warnings || [],
-          placeholderImages: result.report?.placeholderImages || 0
+          placeholderImages: result.report?.placeholderImages || 0,
+          agregadas: result.report?.agregadas || []
         },
         eventType: result.pack,
         traduccion

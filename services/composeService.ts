@@ -70,6 +70,8 @@ export interface ComposeReport {
   skipped: { type: string; reason: string }[];
   warnings: { type: string; kind: string; sample: string }[];
   placeholderImages: number;
+  /** Secciones que el diseño no traía y se agregaron desde el rack, con el módulo del que salieron. */
+  agregadas?: { type: string; id: string }[];
 }
 
 export interface ComposePayload {
@@ -131,14 +133,58 @@ export const previewInvitation = async (payload: ComposePayload, token: string, 
 /** Flujo combinado: rellena una base ya generada por el proceso agéntico con
  *  los datos del pack (vista previa en vivo / cierre del wizard). Gratis. */
 export type FillProvidedPayload = Omit<ComposePayload, 'designId'> & { html: string };
+
+/**
+ * Las fotos del diseño van incrustadas en el HTML y pesan varios megas. En
+ * cada actualización de la vista previa se enviaban y se devolvían completas:
+ * la petición tardaba más que la pausa entre teclas, así que mientras la
+ * persona seguía escribiendo la vista previa nunca llegaba a cambiar. Ahora
+ * viajan como fichas cortas y el cliente vuelve a poner cada foto en la
+ * respuesta. El servidor no guarda nada.
+ */
+const FOTO_EMBEBIDA = /data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+const FICHA = /imimg-[a-z0-9]+-\d+/g;
+const FOTO_GRANDE = 16 * 1024;
+
+export const sinFotosPesadas = (html: string) => {
+  const fotos = new Map<string, string>();
+  let serie = '';
+  let n = 0;
+  const ligero = html.replace(FOTO_EMBEBIDA, (foto) => {
+    if (foto.length < FOTO_GRANDE) return foto;
+    if (!serie) serie = Math.random().toString(36).slice(2, 8);
+    const ficha = `imimg-${serie}-${n++}`;
+    fotos.set(ficha, foto);
+    return ficha;
+  });
+  return { ligero, fotos };
+};
+
+/** `completa` es false si quedó alguna ficha sin su foto (no debería pasar). */
+export const conFotosPesadas = (html: string, fotos: Map<string, string>) => {
+  if (!fotos.size) return { html, completa: true };
+  let completa = true;
+  const resultado = html.replace(FICHA, (ficha) => {
+    const foto = fotos.get(ficha);
+    if (foto === undefined) completa = false;
+    return foto ?? ficha;
+  });
+  return { html: resultado, completa };
+};
+
 export const fillProvidedInvitation = async (
   payload: FillProvidedPayload,
   token: string,
-  signal?: AbortSignal
-) =>
-  handle<{ html: string; missing: { key: string; label: string }[]; report: ComposeReport; eventType: string; traduccion?: { completa: boolean } | null }>(
-    await fetch(`${API}/compose/fill`, { method: 'POST', credentials: 'include', headers: headers(token, true), body: JSON.stringify(payload), signal })
+  signal?: AbortSignal,
+  { ligero = true }: { ligero?: boolean } = {}
+) => {
+  const recorte = ligero ? sinFotosPesadas(payload.html) : { ligero: payload.html, fotos: new Map<string, string>() };
+  const r = await handle<{ html: string; missing: { key: string; label: string }[]; report: ComposeReport; eventType: string; traduccion?: { completa: boolean } | null }>(
+    await fetch(`${API}/compose/fill`, { method: 'POST', credentials: 'include', headers: headers(token, true), body: JSON.stringify({ ...payload, html: recorte.ligero }), signal })
   );
+  const restaurada = conFotosPesadas(r.html, recorte.fotos);
+  return { ...r, html: restaurada.html, completa: restaurada.completa };
+};
 
 export const createInvitation = async (payload: ComposePayload, token: string) =>
   handle<{ html: string; report: ComposeReport; design: string; eventType: string; eventLabel: string }>(

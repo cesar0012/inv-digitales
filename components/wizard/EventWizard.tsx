@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Eye, Home, Loader2, Palette, RotateCcw, Sparkles, X, AlertCircle, Wand2, Image as ImagePlus, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { festejadosDe } from '../../services/publicUrl';
@@ -73,8 +73,33 @@ interface Saved {
   colors: { custom: boolean; primary: string; secondary: string };
 }
 
-const storageKey = (purchaseId: string) => `im_wizard_${purchaseId || 'nuevo'}`;
-const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+  const storageKey = (purchaseId: string) => `im_wizard_${purchaseId || 'nuevo'}`;
+  const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+  /** Pausa después de la última tecla antes de pedir la vista previa. */
+  const PAUSA_VISTA_MS = 450;
+  /**
+   * Con cada cambio la vista previa se vuelve a cargar por completo: sin esto
+   * se iría arriba y quien está revisando una sección de abajo no vería lo
+   * que acaba de escribir. El iframe es de origen opaco (sandbox), así que la
+   * posición se pasa con mensajes: la vista avisa en cuanto está lista (tres
+   * veces: al crearla, al terminar de leerse y al cargar del todo, que con una
+   * red lenta llega tarde) y la página le contesta hasta dónde estaba.
+   */
+  const CONSERVAR_POSICION = '<script>(function(){'
+    + 'var pedido=null,fin=0,propio=0;'
+    + 'function aplicar(){if(pedido===null)return;document.documentElement.style.scrollBehavior="auto";propio=Date.now()+150;scrollTo(0,pedido)}'
+    + 'function avisar(){try{parent.postMessage({imVistaListo:true},"*")}catch(e){}}'
+    // El aviso de posición de un salto propio no sirve: si la página aún no
+    // medía lo suficiente, quedó más arriba de donde estaba la persona.
+    + 'addEventListener("scroll",function(){if(Date.now()<propio)return;try{parent.postMessage({imVistaPrevia:scrollY},"*")}catch(e){}},{passive:true});'
+    + 'addEventListener("message",function(e){if(e.source===parent&&e.data&&typeof e.data.imVistaPrevia==="number"){pedido=e.data.imVistaPrevia;fin=Date.now()+1500;aplicar()}});'
+    // Al entrar las letras cambia la altura: se vuelve a poner, solo si la
+    // persona no ha tenido tiempo de moverse todavía.
+    + 'addEventListener("DOMContentLoaded",function(){avisar();if(document.fonts&&document.fonts.ready)document.fonts.ready.then(function(){if(Date.now()<fin)aplicar()})});'
+    + 'addEventListener("load",function(){avisar()});'
+    + 'avisar();'
+    + '})();</script>';
+
 const load = (key: string): Saved | null => {
   try {
     const raw = localStorage.getItem(key);
@@ -198,11 +223,11 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   const [genError, setGenError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ html: string; missing: { key: string; label: string }[]; report: ComposeReport; traduccion: { completa: boolean } | null } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [showPreviewMobile, setShowPreviewMobile] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [fotos, setFotos] = useState<(string | null)[]>([]);
   const [fotoLoading, setFotoLoading] = useState<number | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
   const fotosInputRef = useRef<HTMLInputElement | null>(null);
   const fotosTargetSlot = useRef<number | null>(null);
   /** Todos los espacios que trae el diseño. Las fotos se guardan por su posición aquí. */
@@ -264,21 +289,93 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
 
   // Vista previa en vivo: usa el HTML CON las fotos del cliente aplicadas
   // para que se vean en tiempo real, no solo al finalizar.
+  //
+  // Se pide una actualización a la vez. Antes cada cambio abortaba la petición
+  // anterior (que el servidor terminaba igual) y mandaba otra con el diseño
+  // completo, fotos incluidas: mientras la persona seguía escribiendo ninguna
+  // llegaba a buen fin y la vista previa se quedaba con lo viejo.
+  const vistaRef = useRef({ activa: false, pendiente: false });
+  const pedirVistaRef = useRef<(reintento?: boolean) => void>(() => {});
+  const baseVistaRef = useRef<string | null>(null);
+  baseVistaRef.current = htmlConFotos;
+  const iframesVistaRef = useRef(new Set<HTMLIFrameElement>());
+  /** Hasta dónde había bajado la persona en la vista previa. */
+  const posicionVistaRef = useRef(0);
+
+  useEffect(() => {
+    const deLaVista = (origen) => [...iframesVistaRef.current].some((f) => f.contentWindow === origen);
+    const alMensaje = (e: MessageEvent) => {
+      if (!e.source || !e.data || typeof e.data !== 'object' || !deLaVista(e.source)) return;
+      if (typeof e.data.imVistaPrevia === 'number') posicionVistaRef.current = e.data.imVistaPrevia;
+      else if (e.data.imVistaListo === true) (e.source as WindowProxy).postMessage({ imVistaPrevia: posicionVistaRef.current }, '*');
+    };
+    window.addEventListener('message', alMensaje);
+    return () => window.removeEventListener('message', alMensaje);
+  }, []);
+
+  const correrVista = async (reintento: boolean) => {
+    const base = htmlConFotos;
+    let deNuevo = false;
+    // Una petición colgada (una conexión que se queda muerta sin avisar) no
+    // puede dejar la vista previa quieta para siempre: pasados unos segundos
+    // se da por fallida y se vuelve a pedir. En inglés la respuesta puede
+    // tardar de verdad (se traducen los textos nuevos), así que se le da más.
+    const ctrl = new AbortController();
+    const vigilante = setTimeout(() => ctrl.abort(), lang === 'en' ? 90000 : 25000);
+    try {
+      const r = await fillProvidedInvitation({ html: base!, eventType, data, preferences, purchaseId, language: lang }, token, ctrl.signal);
+      // Si mientras tanto cambió el diseño o se salió del paso, ya no sirve.
+      if (baseVistaRef.current !== base) return;
+      setPreview({ html: r.html, missing: r.missing, report: r.report, traduccion: r.traduccion ?? null });
+      setPreviewError(null);
+    } catch (e) {
+      const err = e as Error;
+      const motivo = err?.name === 'AbortError'
+        ? tx('La red está tardando demasiado en responder.', 'The network is taking too long to respond.')
+        : (err?.message || tx('No se pudo actualizar la vista previa.', 'The preview could not be updated.'));
+      if (reintento) setPreviewError(motivo);
+      else { deNuevo = true; setTimeout(() => pedirVistaRef.current(true), 1500); } // un fallo de red no se le enseña: se vuelve a intentar
+    } finally {
+      clearTimeout(vigilante);
+      if (!deNuevo) {
+        vistaRef.current.activa = false;
+        if (vistaRef.current.pendiente) pedirVistaRef.current();
+        else setPreviewLoading(false);
+      }
+    }
+  };
+
+  const pedirVista = (reintento = false) => {
+    const estado = vistaRef.current;
+    if (!htmlConFotos || step !== 'details') { estado.pendiente = false; setPreviewLoading(false); return; }
+    if (estado.activa && !reintento) { estado.pendiente = true; return; } // va en cuanto termine la que va
+    estado.activa = true;
+    estado.pendiente = false;
+    setPreviewError(null);
+    setPreviewLoading(true);
+    correrVista(reintento);
+  };
+  pedirVistaRef.current = pedirVista;
+
   useEffect(() => {
     if (step !== 'details' || !htmlConFotos || !eventType) return;
-    const t = setTimeout(() => {
-      abortRef.current?.abort();
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      setPreviewLoading(true);
-      fillProvidedInvitation({ html: htmlConFotos, eventType, data, preferences, purchaseId, language: lang }, token, ctrl.signal)
-        .then((r) => setPreview({ html: r.html, missing: r.missing, report: r.report, traduccion: r.traduccion ?? null }))
-        .catch((e) => { if (e.name !== 'AbortError') setError(e.message); })
-        .finally(() => { if (abortRef.current === ctrl) setPreviewLoading(false); });
-    }, 700);
+    const t = setTimeout(() => pedirVista(), PAUSA_VISTA_MS);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, htmlConFotos, eventType, data, colors, purchaseId, token]);
+  }, [step, htmlConFotos, eventType, data, colors, purchaseId, token, lang]);
+
+  /** La vista previa con lo que conserva la posición al recargarse. */
+  const htmlDeVista = useMemo(
+    () => (preview ? (/<\/body>/i.test(preview.html) ? preview.html.replace(/<\/body>/i, `${CONSERVAR_POSICION}</body>`) : preview.html + CONSERVAR_POSICION) : null),
+    [preview]
+  );
+  const refDeVista = useCallback((el: HTMLIFrameElement | null) => {
+    if (el) iframesVistaRef.current.add(el);
+    else for (const f of iframesVistaRef.current) if (!f.isConnected) iframesVistaRef.current.delete(f);
+  }, []);
+  const alCargarVista = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
+    try { e.currentTarget.contentWindow?.postMessage({ imVistaPrevia: posicionVistaRef.current }, '*'); } catch { /* sin acceso: se queda arriba */ }
+  };
 
   const missingKeys = useMemo(() => new Set((preview?.missing || []).map((m) => m.key)), [preview]);
 
@@ -420,7 +517,10 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       if (!html) {
         throw new Error(genError || tx('El diseño no pudo generarse. Vuelve a "Tu estilo" e intenta de nuevo.', 'The design could not be generated. Go back to "Your style" and try again.'));
       }
-      const r = await fillProvidedInvitation({ html, eventType, data, preferences, purchaseId, language: lang }, token);
+      let r = await fillProvidedInvitation({ html, eventType, data, preferences, purchaseId, language: lang }, token);
+      // La invitación final no puede quedarse con una foto sin poner: si
+      // alguna no volvió en su sitio, se pide entera, sin el recorte de fotos.
+      if (!r.completa) r = await fillProvidedInvitation({ html, eventType, data, preferences, purchaseId, language: lang }, token, undefined, { ligero: false });
       save(key, null);
       onCreated({
         html: r.html,
@@ -491,13 +591,27 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
           </button>
         </div>
       ) : preview ? (
-        <iframe title={tx('Vista previa de la invitación', 'Invitation preview')} srcDoc={preview.html} sandbox="allow-scripts" className="flex-1 w-full min-h-[480px] bg-white" />
+        <iframe title={tx('Vista previa de la invitación', 'Invitation preview')} ref={refDeVista} srcDoc={htmlDeVista ?? undefined} sandbox="allow-scripts" onLoad={alCargarVista} className="flex-1 w-full min-h-[480px] bg-white" />
+      ) : previewError ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 min-h-[380px]" role="alert">
+          <AlertCircle className="w-10 h-10 text-red-400" />
+          <p className="text-red-600 text-sm font-medium text-center">{previewError}</p>
+          <button type="button" onClick={() => pedirVista()} className="px-4 py-2 bg-pink-50 border border-pink-200 rounded-xl text-sm text-pink-600 hover:bg-pink-100">
+            {tx('Volver a intentar', 'Try again')}
+          </button>
+        </div>
       ) : (
         <div className="flex-1 flex items-center justify-center text-gray-400 text-sm p-6">{tx('Preparando la vista previa…', 'Preparing the preview…')}</div>
       )}
 
       {!generating && !genError && preview && (
         <div className="px-4 py-3 border-t border-pink-100 text-xs text-gray-600 space-y-1 max-h-40 overflow-y-auto">
+          {previewError && (
+            <p role="alert" className="text-red-600">
+              <b>{tx('La vista previa no se pudo actualizar.', 'The preview could not be updated.')}</b>{' '}
+              <button type="button" onClick={() => pedirVista()} className="underline">{tx('Volver a intentar', 'Try again')}</button>
+            </p>
+          )}
           {(preview.missing || []).length > 0 && <p className="text-red-600"><b>{tx('Falta:', 'Missing:')}</b> {(preview.missing || []).map((m) => m.label).join(' · ')}</p>}
           {preview.traduccion && !preview.traduccion.completa && (
             <p className="text-amber-700">{tx('Algunos textos no pudieron traducirse al inglés y siguen en español; puedes corregirlos en el editor.', 'Some texts could not be translated into English and are still in Spanish; you can fix them in the editor.')}</p>
@@ -588,7 +702,8 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
               <ArrowLeft className="w-4 h-4" /> {lang === 'en' ? 'Back to style description' : 'Volver a describir el estilo'}
             </button>
             <h1 id="t-details" className="font-display text-3xl font-semibold text-gray-800 mb-1">
-              {lang === 'en' ? `Details of your ${eventLabel(pack.label.split(' /')[0], lang)}` : `Datos de tu ${pack.label.split(' /')[0]}`}
+              {/* Genérico a propósito: vale para cualquier evento ("Datos de tu XV Años" no). */}
+              {lang === 'en' ? 'Details of your event' : 'Datos de tu evento'}
               {generating && <span className="ml-3 text-sm font-normal text-pink-600 inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> {lang === 'en' ? 'design in progress' : 'diseño en curso'}</span>}
             </h1>
             <p className="text-gray-500 mb-6">{lang === 'en' ? `Fill in what applies${generating ? ' — the design is generating in parallel' : ' — the preview updates as you type'}.` : `Llena lo que aplique${generating ? ' — el diseño se está generando en paralelo' : ' — la vista previa se actualiza mientras escribes'}.`}</p>

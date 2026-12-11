@@ -127,11 +127,11 @@ async function ejecutar() {
   await dormir(400);
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.includes('Continue with my details') && !b.disabled), { timeout: 30000 });
   check(await tocar('Continue with my details'), 'se continúa a los datos');
-  await esperar('Details of your Wedding');
+  await esperar('Details of your event');
   await page.waitForFunction(() => !!document.querySelector('#f-persona1'), { timeout: 60000 });
   await dormir(600);
   const t3 = await texto();
-  for (const frase of ['Details of your Wedding', 'The couple', 'Date & time', 'Families', 'Godparents', 'Where will it be?', 'RSVP', 'Add another person', 'Open in the editor']) check(t3.includes(frase), `paso 3: "${frase}"`);
+  for (const frase of ['Details of your event', 'The couple', 'Date & time', 'Families', 'Godparents', 'Where will it be?', 'RSVP', 'Add another person', 'Open in the editor']) check(t3.includes(frase), `paso 3: "${frase}"`);
   const campo = await page.evaluate(() => {
     const i = document.querySelector('#f-persona1');
     return { etiqueta: document.querySelector(`label[for="f-persona1"]`)?.innerText.trim(), ayuda: i?.placeholder, botones: [...document.querySelectorAll('main button')].map((b) => b.innerText.trim()).filter(Boolean) };

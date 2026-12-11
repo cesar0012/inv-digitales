@@ -21,6 +21,7 @@ import { adaptarVocabularioEvento } from '../eventDataSchema.js';
 import { getDesign, designsForEvent } from './library.js';
 import { fillModule, joinNames, norm, parseSection } from './fill.js';
 import { unificarDataGeminiId } from './ids.js';
+import { candidatosDelRack, juegoDelDiseno, seccionDelRack } from './rack.js';
 import { parseHTML } from 'linkedom';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -153,6 +154,11 @@ export function composeInvitation({ eventType, designId, data: rawData = {}, pre
 // los datos del pack del evento con los mismos WRITERS certificados de
 // fill.js. No llama IA, no cuesta crédito: es el motor de la vista previa
 // en vivo y del cierre del wizard.
+//
+// Toda sección de la que el cliente escribió datos tiene que verse: si al
+// diseño le falta (se generó antes de que llenara el formulario) o la trae
+// sin espacio para los datos, se agrega un módulo de ese tipo tomado del
+// rack —del mismo juego que el diseño si lo hay— y se llena igual (rack.js).
 // ---------------------------------------------------------------------------
 const KNOWN_TYPES = new Set(['portada', 'padres', 'ubicacion', 'itinerario', 'confirmacion', 'detalles', 'countdown', 'padrinos', 'corte', 'galeria', 'regalos', 'vestimenta']);
 
@@ -168,6 +174,8 @@ function typeOfSection(sec) {
   }
   return null;
 }
+
+const esSeccion = (nodo) => String(nodo.tagName).toUpperCase() === 'SECTION';
 
 export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferences = {}, hasRsvp = false }) {
   const pack = resolvePack(eventType);
@@ -187,12 +195,22 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
 
   const isoDateTime = data.fecha ? `${data.fecha}T${data.hora || '12:00'}:00` : null;
   const ctx = { pack, data, isoDateTime, adapting: false };
-  const report = { modules: [], skipped: [], warnings: [] };
+  const report = { modules: [], skipped: [], warnings: [], agregadas: [] };
   const planByType = new Map(pack.modules.map((s) => [s.type, s]));
-  const instancias = new Map();   // nº de secciones vistas por tipo
+  const ordenPlan = new Map(pack.modules.map((s, i) => [s.type, i]));
+  const llenos = new Map();       // nº de secciones llenadas por tipo
+  const fallidas = new Map();     // por tipo: nº de textos editables de la sección que no se pudo llenar
+  const anclas = new Map();       // por tipo: dónde estaba la sección que no se pudo llenar (ahí va su reemplazo)
   const cubierto = new Set();     // tipos que el propio diseño muestra en otra sección (ver writeDetalles)
   const plantillas = new Map();   // por tipo: { html, claves } de la sección más completa, SIN llenar (molde para clonar)
   const ultimoNodo = new Map();   // último nodo insertado por tipo (ancla para clonar)
+  // De qué juego del rack salieron los módulos del diseño: las secciones que
+  // falten se toman de ahí para que combine con lo que ya hay.
+  const seccionesDiseno = Array.from(body.children).filter(esSeccion).map((sec) => ({
+    gid: sec.getAttribute('data-gemini-id') || '', clases: (sec.getAttribute('class') || '').split(/\s+/).filter(Boolean)
+  }));
+  const juego = juegoDelDiseno(seccionesDiseno);
+  const afinidad = pack.id === 'quinceanera' ? 'xv' : (pack.id.startsWith('boda') ? 'boda' : null);
 
   // Llena una sección y devuelve { html, warnings } | null (sin insertar nada).
   const llenar = (sectionHtml, type, id, extra = {}) => {
@@ -211,9 +229,9 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     return nodes[nodes.length - 1];
   };
 
-  // Solo secciones hijas directas del body (los módulos van como hermanos).
+  // Solo secciones hijas directas del body (los módulos van como hermanas).
   for (const sec of Array.from(body.children)) {
-    if (String(sec.tagName).toUpperCase() !== 'SECTION') continue;
+    if (!esSeccion(sec)) continue;
     const type = typeOfSection(sec);
     if (!type) continue; // sección sin tipo conocido: intacta
     const step = planByType.get(type);
@@ -222,8 +240,7 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
       sec.remove();
       continue;
     }
-    const n = (instancias.get(type) || 0) + 1;
-    instancias.set(type, n);
+    const n = (llenos.get(type) || 0) + 1;
     let extra = {};
     if (step && step.repeatPer) {
       const item = (data[step.repeatPer] || [])[n - 1];
@@ -239,12 +256,14 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     // A section that ended up empty (all of it was sample content) is not a
     // design without room for the data: the two are told apart in the report.
     if (!done) {
-      // Una sección sin textos editables (un módulo de alambre) es lo mismo
-      // que no tenerla: se avisa de que falta y se puede agregar en el editor.
-      report.skipped.push({ type, reason: step ? (claves ? SKIP_REASONS.noSlots : SKIP_REASONS.missingModule) : SKIP_REASONS.emptySection });
+      if (!step) { report.skipped.push({ type, reason: SKIP_REASONS.emptySection }); continue; }
+      // Sin espacio para los datos (o de alambre): más abajo se repone con un
+      // módulo del rack en este mismo hueco; si no se puede, se avisa.
+      if (!fallidas.has(type)) { fallidas.set(type, claves); anclas.set(type, siguiente); }
       continue;
     }
     const last = insertarEn(done.html, siguiente && siguiente.parentNode === body ? siguiente : null);
+    llenos.set(type, n);
     for (const t of done.cubre) cubierto.add(t);
     // El molde de las copias es la sección del tipo con más textos editables
     // (la completa). Si el diseño ya se había llenado, su primera sección pudo
@@ -256,6 +275,53 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     for (const w of done.warnings) report.warnings.push({ type, ...w });
   }
 
+  // Dónde va una sección nueva cuando el diseño no marcó un hueco: donde le
+  // toca según el plan del evento (antes de la primera sección posterior, o
+  // después de la última anterior; si no hay con qué comparar, al final).
+  const anclaPorOrden = (type) => {
+    const rango = ordenPlan.get(type) ?? ordenPlan.size;
+    let despues = null;
+    for (const sec of Array.from(body.children)) {
+      const t = esSeccion(sec) ? typeOfSection(sec) : null;
+      if (!t || t === type || !ordenPlan.has(t)) continue;
+      if (ordenPlan.get(t) > rango) return sec;
+      despues = sec;
+    }
+    return despues ? despues.nextSibling : null;
+  };
+
+  // Agrega al diseño un módulo del rack para un paso del plan y lo llena con
+  // el primer elemento de sus datos (las copias las pone el bloque de abajo).
+  const agregarDelRack = (step) => {
+    const item = step.repeatPer ? (data[step.repeatPer] || [])[0] : null;
+    for (const cand of candidatosDelRack(step.type, { juego, afinidad })) {
+      const seccion = seccionDelRack(cand.id, eventType);
+      if (!seccion) continue;
+      const done = llenar(seccion, step.type, cand.raiz || step.type, item ? { item, instance: 1 } : {});
+      if (!done) continue;
+      const ancla = anclas.get(step.type);
+      const last = insertarEn(done.html, ancla && ancla.parentNode === body ? ancla : anclaPorOrden(step.type));
+      plantillas.set(step.type, { html: seccion, claves: (seccion.match(/memory_key=/g) || []).length });
+      if (last) ultimoNodo.set(step.type, last);
+      llenos.set(step.type, 1);
+      report.modules.push({ type: step.type, id: cand.raiz || step.type, borrowedFrom: cand.id, instance: 1 });
+      report.agregadas.push({ type: step.type, id: cand.id });
+      for (const w of done.warnings) report.warnings.push({ type: step.type, ...w });
+      return true;
+    }
+    return false;
+  };
+
+  // Lo que el cliente llenó siempre se ve: si al diseño le falta la sección,
+  // se agrega del rack. Solo queda avisado cuando no hay módulo que la cubra.
+  for (const step of pack.modules) {
+    if (step.when === 'always' || llenos.has(step.type) || cubierto.has(step.type)) continue;
+    if (!moduleConditionMet(step.when, data, { hasRsvp })) continue;
+    if (agregarDelRack(step)) continue;
+    const fallida = fallidas.get(step.type);
+    report.skipped.push({ type: step.type, reason: fallida === undefined ? SKIP_REASONS.missingModule : (fallida ? SKIP_REASONS.noSlots : SKIP_REASONS.missingModule) });
+  }
+
   // Ítems repetidos sin sección propia (2ª ubicación, 3er par de padrinos…):
   // se clona la sección del tipo, tal como era ANTES de llenarse, y se rellena
   // tras la anterior. Clonar la ya llenada llevaba a la copia lo que al
@@ -263,7 +329,7 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
   for (const step of pack.modules) {
     if (!step.repeatPer) continue;
     const items = data[step.repeatPer] || [];
-    const base = instancias.get(step.type) || 0;
+    const base = llenos.get(step.type) || 0;
     const extraItems = items.slice(base);
     if (!extraItems.length || !plantillas.has(step.type)) continue;
     let ancla = ultimoNodo.get(step.type);
@@ -275,15 +341,6 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
       report.modules.push({ type: step.type, id: step.type, borrowedFrom: null, instance: base + i + 1 });
       for (const w of done.warnings) report.warnings.push({ type: step.type, ...w });
     }
-  }
-
-  // Data the customer filled for a section the design does not have (the
-  // design was generated before they filled the form): it is reported instead
-  // of dropped in silence, so the customer can add it from the editor.
-  for (const step of pack.modules) {
-    if (step.when === 'always' || instancias.has(step.type) || cubierto.has(step.type)) continue;
-    if (!moduleConditionMet(step.when, data, { hasRsvp })) continue;
-    report.skipped.push({ type: step.type, reason: SKIP_REASONS.missingModule });
   }
 
   // Dos textos no pueden compartir identificador (el editor corregía uno al
