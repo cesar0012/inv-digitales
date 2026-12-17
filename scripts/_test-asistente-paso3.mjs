@@ -281,6 +281,14 @@ try {
     for (const texto of ['Regina Valentina López', 'Salón Las Palmas Norte 2', 'Mamá Vero', 'Papá de Regina', 'Ana y Luis Padrinos']) check(guardada.includes(texto), `…y trae "${texto}"`);
     check(/data-gemini-id="corte-metamorfosis"/.test(guardada), '…con la sección de corte de honor');
     check(!guardada.includes('imimg-') && guardada.includes('QUJDQUJD'), '…y con la foto del diseño completa (sin fichas)');
+    // Los datos del evento van guardados dentro de la invitación (el servicio
+    // que la entrega a la app de confirmaciones los lee de ahí): uno solo, y
+    // sigue ahí después del guardado que hace el editor. Aquí no se puso
+    // fecha en el formulario: va vacía, nunca la de muestra del módulo.
+    const bloques = guardada.match(/<script type="application\/json" id="invitation-event-data">[^<]*<\/script>/g) || [];
+    let datosDelEvento = null;
+    try { datosDelEvento = JSON.parse(bloques[0].slice(bloques[0].indexOf('>') + 1, -9)); } catch { /* sin bloque o roto */ }
+    check(bloques.length === 1 && datosDelEvento?.event_date === null && datosDelEvento?.location_name === 'Salón Las Palmas Norte 2' && datosDelEvento?.festejados?.[0] === 'Regina Valentina López', `…y con sus datos de evento guardados dentro, uno solo (lugar "${datosDelEvento?.location_name}", festejado "${datosDelEvento?.festejados}", sin fecha porque no se puso)`);
     check(estado.errores.length === 0, `sin errores de JavaScript en la página${estado.errores.length ? ' → ' + estado.errores.slice(0, 3).join(' | ') : ''}`);
   } finally {
     await page.close();

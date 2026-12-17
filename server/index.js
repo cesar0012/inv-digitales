@@ -43,6 +43,7 @@ import { resolveSchema, adaptarVocabularioEvento, eventoKeyDe } from './eventDat
 import { NO_SESSION_URL, LOGOUT_URL, destinoSinSesionSeguro } from './noSessionRedirect.js';
 import { _ogTokens as screenshotOgTokens } from './screenshotService.js';
 import { createComposeRouter } from './composeRoutes.js';
+import { leerArchivos, objetoDeInvitacion } from './invitationData.js';
 import { deflateRawSync } from 'zlib';
 import {
   isSafeFilename,
@@ -118,12 +119,17 @@ const generateInternalToken = (userId) => {
   return `${userId}|${issuedAt}|${signature}`;
 };
 
-const getPlanWithInvitation = (plan, userId) => {
+// `archivos` (lo que dicen los HTML guardados: datos del evento y última
+// edición) solo lo entrega el servicio de invitaciones. El panel y la
+// validación de la sesión, que pasan por aquí en cada petición, no leen archivos.
+const getPlanWithInvitation = (plan, userId, { archivos = null } = {}) => {
   const invitation = db.prepare(
     'SELECT * FROM invitations WHERE user_id = ? AND purchase_id = ? AND is_active = 1 LIMIT 1'
   ).get(userId, plan.purchase_id);
 
-  const fallback = !invitation ? db.prepare(
+  // Para el servicio solo cuenta la que está publicada de verdad (el enlace
+  // público exige is_active = 1); el panel conserva su respaldo.
+  const fallback = !invitation && !archivos ? db.prepare(
     'SELECT * FROM invitations WHERE user_id = ? AND purchase_id = ? LIMIT 1'
   ).get(userId, plan.purchase_id) : null;
 
@@ -134,28 +140,24 @@ const getPlanWithInvitation = (plan, userId) => {
   ).all(userId, plan.purchase_id);
 
   const planInvitations = rawPlanInvitations.map(inv => {
+    const filePath = join(storagePath, userId.toString(), inv.filename);
+    let leido = null;
     let size = 0;
     try {
-      const filePath = join(storagePath, userId.toString(), inv.filename);
       if (existsSync(filePath)) {
-        size = statSync(filePath).size;
+        leido = archivos ? (archivos.get(inv.id) || null) : null;
+        size = leido ? leido.size : statSync(filePath).size;
       }
     } catch (e) {}
-    return {
-      id: inv.id,
-      filename: inv.filename,
-      slug: inv.slug,
-      publicUrl: `${enlacePublico(inv.slug)}`,
-      event_type: inv.event_type,
-      event_domain: inv.event_domain || null,
-      event_date: inv.event_date || null,
-      event_time: inv.event_time || null,
-      is_active: inv.is_active || 0,
-      created_at: inv.created_at || null,
-      size,
+    return objetoDeInvitacion({
+      fila: inv,
+      public_url: enlacePublico(inv.slug),
       purchase_id: inv.purchase_id || plan.purchase_id,
-      plan_slug: inv.plan_slug || plan.plan_slug
-    };
+      plan_slug: inv.plan_slug || plan.plan_slug,
+      size,
+      created_at: inv.created_at || null,
+      archivo: leido
+    });
   });
 
   return {
@@ -173,16 +175,8 @@ const getPlanWithInvitation = (plan, userId) => {
     iteration_available: Math.max(0, plan.iteration_credits - plan.iteration_used),
     invites_available: Math.max(0, plan.invites_included - plan.invites_used),
     has_invitation: !!active,
-    active_invitation: active ? {
-      id: active.id,
-      filename: active.filename,
-      slug: active.slug,
-      public_url: `${enlacePublico(active.slug)}`,
-      event_type: active.event_type,
-      event_domain: active.event_domain || null,
-      event_date: active.event_date || null,
-      event_time: active.event_time || null
-    } : null,
+    // El mismo objeto que el de su lista: los datos no pueden diferir según la ruta.
+    active_invitation: active ? (planInvitations.find((inv) => inv.id === active.id) || null) : null,
     plan_invitations: planInvitations
   };
 };
@@ -2142,7 +2136,10 @@ app.get('/api/service/users', serviceMiddleware, (req, res) => {
 });
 
 // GET /api/service/users/:userId - Detalle completo de un usuario
-app.get('/api/service/users/:userId', serviceMiddleware, (req, res) => {
+// Contrato con la app de confirmaciones: cada invitación va completa (16
+// campos) y con los mismos datos en los tres lugares donde aparece: la activa
+// de cada compra, las de cada compra y la lista de todas.
+app.get('/api/service/users/:userId', serviceMiddleware, async (req, res) => {
   try {
     const { userId } = req.params;
     if (!isSafeId(userId)) {
@@ -2156,31 +2153,40 @@ app.get('/api/service/users/:userId', serviceMiddleware, (req, res) => {
 
     syncUserInvitationsCount(userId);
 
-    // El plan más reciente (compra con número mayor) va primero: es el que el
-  // panel y el editor toman por defecto.
-  const rawPlans = db.prepare('SELECT * FROM user_plans WHERE user_id = ? ORDER BY CAST(purchase_id AS INTEGER) DESC, id DESC').all(userId);
-    const plans = rawPlans.map(p => getPlanWithInvitation(p, userId));
+    // Asegura que cada archivo guardado tenga su fila (con su id estable).
+    const lista = getUserInvitations(userId);
 
-    const invitations = getUserInvitations(userId);
+    // Lo que dice cada invitación guardada (fecha, lugar…) y cuándo se editó
+    // por última vez. Se lee del HTML: ahí está siempre la última versión.
+    const filas = db.prepare('SELECT * FROM invitations WHERE user_id = ?').all(userId);
+    const archivos = await leerArchivos(join(storagePath, userId), filas);
+    const filaPorArchivo = new Map(filas.map((f) => [f.filename, f]));
+
+    // El plan más reciente (compra con número mayor) va primero: es el que el
+    // panel y el editor toman por defecto.
+    const rawPlans = db.prepare('SELECT * FROM user_plans WHERE user_id = ? ORDER BY CAST(purchase_id AS INTEGER) DESC, id DESC').all(userId);
+    const plans = rawPlans.map(p => getPlanWithInvitation(p, userId, { archivos }));
+
+    const invitations = lista.map(inv => {
+      const fila = filaPorArchivo.get(inv.filename);
+      const leido = fila ? (archivos.get(fila.id) || null) : null;
+      return objetoDeInvitacion({
+        fila: fila || { filename: inv.filename, slug: inv.slug, event_type: inv.event_type, purchase_id: inv.purchase_id, plan_slug: inv.plan_slug, is_active: inv.is_active },
+        public_url: inv.publicUrl,
+        purchase_id: inv.purchase_id,
+        plan_slug: inv.plan_slug,
+        size: leido ? leido.size : inv.size,
+        created_at: inv.created_at,
+        archivo: leido
+      });
+    });
 
     res.json({
       user_id: user.user_id,
       name: user.name,
       created_at: user.created_at,
       plans,
-      invitations: invitations.map(inv => ({
-        filename: inv.filename,
-        slug: inv.slug,
-        public_url: inv.publicUrl,
-        event_type: inv.event_type,
-        event_domain: inv.event_domain,
-        event_date: inv.event_date,
-        event_time: inv.event_time,
-        purchase_id: inv.purchase_id,
-        plan_slug: inv.plan_slug,
-        is_active: inv.is_active || 0,
-        created_at: inv.created_at
-      }))
+      invitations
     });
   } catch (error) {
     console.error('Error en /api/service/users/:userId:', error);

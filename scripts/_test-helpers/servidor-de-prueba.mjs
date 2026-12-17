@@ -48,7 +48,12 @@ export const IDS_PRUEBA = { dedicatoria: 'prueba-dedicatoria', parte: 'parte-sin
 /** Espera síncrona (para la limpieza al terminar el proceso, donde no hay "await"). */
 const esperar = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-export async function iniciarServidorDePrueba() {
+/**
+ * `tokenDeServicio`: si se pasa, el servidor acepta la API que le entrega las
+ * invitaciones a la app de confirmaciones (GET /api/service/users/:userId)
+ * con ese token en "Authorization: Bearer". Sin él, esas rutas responden 503.
+ */
+export async function iniciarServidorDePrueba({ tokenDeServicio = '' } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'im-prueba-'));
   let hijo = null;
   let limpio = false;
@@ -123,7 +128,7 @@ export async function iniciarServidorDePrueba() {
     db.close();
 
     hijo = spawn(process.execPath, [join(RAIZ, 'server', 'index.js')], {
-      env: { ...process.env, DATA_DIR: dataDir, EDITOR_HMAC_SECRET: SECRETO, NODE_ENV: 'production', PORT: String(PUERTO) },
+      env: { ...process.env, DATA_DIR: dataDir, EDITOR_HMAC_SECRET: SECRETO, NODE_ENV: 'production', PORT: String(PUERTO), ...(tokenDeServicio ? { API_SERVICE_TOKEN: tokenDeServicio } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let registro = '';

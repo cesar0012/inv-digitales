@@ -698,7 +698,8 @@ function writeItinerario(root, ctx) {
   });
 }
 
-function mapsSearch(item) {
+/** El enlace para abrir un lugar en el mapa cuando el cliente no dio uno. */
+export function mapsSearch(item) {
   const q = [item.lugar, item.direccion].map(norm).filter(Boolean).join(', ');
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 }

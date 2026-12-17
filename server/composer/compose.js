@@ -22,6 +22,7 @@ import { getDesign, designsForEvent } from './library.js';
 import { fillModule, joinNames, norm, parseSection } from './fill.js';
 import { unificarDataGeminiId } from './ids.js';
 import { candidatosDelRack, juegoDelDiseno, seccionDelRack } from './rack.js';
+import { conDatosDelEvento } from '../invitationData.js';
 import { parseHTML } from 'linkedom';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -143,6 +144,8 @@ export function composeInvitation({ eventType, designId, data: rawData = {}, pre
 
   let html = assemble({ pack, design, data, sections, preferences, report });
   if (isoDateTime) html = html.replace(/window\.__countdownTarget\s*=\s*[^;]+;/g, `window.__countdownTarget='${isoDateTime}';`);
+  // Los datos del evento van con la invitación (ver server/invitationData.js).
+  html = conDatosDelEvento(html, data, { confirmaciones: hasRsvp, festejados: pack.honorees === 2 ? [data.persona1, data.persona2] : [data.nombre] });
   const placeholderImages = (html.match(/loremflickr\.com/g) || []).length;
   return { html, pack: pack.id, design: design.id, data, missing, report: { ...report, placeholderImages } };
 }
@@ -363,6 +366,9 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     finalHtml = finalHtml.replace(/window\.__countdownTarget\s*=\s*[^;]+;/g, `window.__countdownTarget='${isoDateTime}';`);
     finalHtml = finalHtml.replace(/data-countdown-target="[^"]*"/g, `data-countdown-target="${isoDateTime}"`);
   }
+  // Lo que el cliente capturó va con la invitación: el diseño no siempre tiene
+  // dónde mostrarlo todo, y el servicio que lo entrega lo lee de aquí.
+  finalHtml = conDatosDelEvento(finalHtml, data, { confirmaciones: hasRsvp, festejados: pack.honorees === 2 ? [data.persona1, data.persona2] : [data.nombre] });
   const placeholderImages = (finalHtml.match(/loremflickr\.com/g) || []).length;
   return { html: finalHtml, pack: pack.id, data, missing, report: { ...report, placeholderImages } };
 }
