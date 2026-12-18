@@ -10,6 +10,7 @@
  * No se llama a la IA: se reutiliza un módulo certificado.
  */
 import { existsSync, readdirSync } from 'fs';
+import { aplicarRsvpComun } from '../rsvp.js';
 import { join } from 'path';
 import db from '../database.js';
 import { resolvePack } from '../eventKnowledge/index.js';
@@ -231,5 +232,7 @@ export function seccionDelRack(moduleId, eventType) {
     if (foto) ponerFoto(placeholder, foto);
   }
   sinFotosDeMuestra(root);
-  return root.outerHTML;
+  // La confirmación ya no lleva formulario: queda el botón del diseño (ver server/rsvp.js).
+  const html = root.outerHTML;
+  return tipo === 'confirmacion' ? aplicarRsvpComun(html) : html;
 }

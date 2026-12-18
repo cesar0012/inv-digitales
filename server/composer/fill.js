@@ -951,10 +951,33 @@ function writeConfirmacion(root, ctx) {
   const texto = firstByKey(root, /^confirmacion-texto$/, { leaf: true });
   const extra = ctx.data.solo_adultos && labels.adultsOnly ? ` ${labels.adultsOnly}.` : '';
   if (texto) setText(texto, (labels.rsvpInfo || '') + extra);
+  const plazo = ctx.data.fecha_limite ? template(labels.rsvpDeadline || 'Confirma antes del {fecha}', { fecha: formatDateShort(ctx.data.fecha_limite) }) : '';
   const limite = firstByKey(root, /^confirmacion-fecha-limite$/, { leaf: true });
   if (limite) {
-    ctx.data.fecha_limite ? setText(limite, template(labels.rsvpDeadline || 'Confirma antes del {fecha}', { fecha: formatDateShort(ctx.data.fecha_limite) })) : remove(limite);
+    if (plazo) setText(limite, plazo); else remove(limite);
   }
+  // Cada diseño nombró distinto el plazo: la frase completa, o el día aparte
+  // del resto de la frase. Sin fecha se retira la frase entera; si no, el día
+  // de muestra del módulo salía en la invitación como si fuera el real.
+  const frase = (el) => String(el && el.textContent ? el.textContent : '').replace(/\s+/g, ' ').trim();
+  const quitarFrase = (el) => {
+    let nodo = el;
+    // Mientras el contenedor no diga nada más, se va con la frase.
+    while (nodo.parentNode && nodo.parentNode !== root && nodo.parentNode.tagName !== 'FORM'
+      && ![...nodo.parentNode.childNodes].some((h) => h !== nodo && (h.nodeType !== 3 || frase(h)))) nodo = nodo.parentNode;
+    const padre = nodo.parentNode;
+    remove(nodo);
+    // "Confirma antes del <día>": sin el día, la frase suelta también se retira.
+    if (padre && padre !== root && /^(P|SPAN|DIV|TIME)$/.test(padre.tagName) && !padre.getAttribute('memory_key')
+      && !padre.children.length && frase(padre).length <= 60) remove(padre);
+  };
+  for (const el of byKey(root, /^confirmacion-(limite|limite-fecha|fecha)$/, { leaf: true })) {
+    if (!plazo) { quitarFrase(el); continue; }
+    const soloDia = /^confirmacion-(fecha|limite-fecha)$/.test(keyOf(el));
+    setText(el, soloDia ? formatDateShort(ctx.data.fecha_limite) : plazo);
+    if (el.tagName === 'TIME') el.setAttribute('datetime', ctx.data.fecha_limite);
+  }
+  if (!plazo) for (const el of byKey(root, /^confirmacion-limite-texto$/, { leaf: true })) quitarFrase(el);
   // Guests confirm through their personal link, so template buttons pointing
   // to a sample WhatsApp number are removed.
   root.querySelectorAll('a[href]').forEach((a) => {

@@ -44,6 +44,7 @@ import { NO_SESSION_URL, LOGOUT_URL, destinoSinSesionSeguro } from './noSessionR
 import { _ogTokens as screenshotOgTokens } from './screenshotService.js';
 import { createComposeRouter } from './composeRoutes.js';
 import { leerArchivos, objetoDeInvitacion } from './invitationData.js';
+import { APP_ORIGEN, prepararInvitacionPublica } from './rsvp.js';
 import { deflateRawSync } from 'zlib';
 import {
   isSafeFilename,
@@ -278,11 +279,16 @@ app.use('/storage/visual-rag', express.static(join(DATA_DIR, 'storage', 'visual-
 app.use('/api/demo-set', demoSetRoutes);
 
 const INVITATION_CSP = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms";
-const sendInvitationHtml = (res, html, { noindex = true } = {}) => {
+// Vista integrada en la app de invitaciones (?embed=true): la app puede ser la
+// página que la contenga. Sin X-Frame-Options, que la bloquearía.
+const INVITATION_CSP_EMBED = INVITATION_CSP + "; frame-ancestors 'self' " + APP_ORIGEN;
+const sendInvitationHtml = (res, html, { noindex = true, embed = false } = {}) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Content-Security-Policy', INVITATION_CSP);
+  res.setHeader('Content-Security-Policy', embed ? INVITATION_CSP_EMBED : INVITATION_CSP);
   if (noindex) res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  res.send(moduleMetadataUnicos(html));
+  // La confirmación de asistencia se retira del HTML aquí, en la capa común:
+  // así también las invitaciones guardadas antes del cambio quedan sin formulario.
+  res.send(moduleMetadataUnicos(prepararInvitacionPublica(html, { embed })));
 };
 
 mkdirSync(join(DATA_DIR, 'storage', 'users'), { recursive: true });
@@ -1800,14 +1806,14 @@ function syncHistoricoWithDB(force = false) {
 
 /** Entrega una invitación pública por su enlace corto (misma política para
  *  "/boda-de-ana-y-luis-7k2q" y para los enlaces anteriores "/i/boda-7k2q"). */
-const servirInvitacionPublica = (slug, res) => {
+const servirInvitacionPublica = (slug, res, { embed = false } = {}) => {
   const inv = db.prepare('SELECT user_id, filename FROM invitations WHERE slug = ? AND is_active = 1').get(slug);
   if (!inv) return false;
   const filePath = join(storagePath, inv.user_id.toString(), inv.filename);
   if (!existsSync(filePath)) return false;
   // Invitaciones personales: nunca indexar (nombres, fechas y direcciones de
   // familias) y siempre en sandbox (sus scripts no alcanzan el origen de la app).
-  sendInvitationHtml(res, readFileSync(filePath, 'utf-8'));
+  sendInvitationHtml(res, readFileSync(filePath, 'utf-8'), { embed });
   return true;
 };
 
@@ -1815,7 +1821,7 @@ const servirInvitacionPublica = (slug, res) => {
 // seguir abriéndose.
 app.get('/i/:slug', (req, res) => {
   try {
-    if (!servirInvitacionPublica(req.params.slug, res)) {
+    if (!servirInvitacionPublica(req.params.slug, res, { embed: req.query.embed === 'true' })) {
       res.status(404).send('Invitación no encontrada');
     }
   } catch (error) {
@@ -4703,7 +4709,7 @@ if (process.env.NODE_ENV === 'production') {
   app.get('/:slug', (req, res, next) => {
     if (!RX_FORMA_DE_ENLACE.test(req.params.slug)) return next();
     try {
-      if (servirInvitacionPublica(req.params.slug, res)) return;
+      if (servirInvitacionPublica(req.params.slug, res, { embed: req.query.embed === 'true' })) return;
       // El enlace existió pero su invitación ya no está a la vista (la
       // reemplazó otro diseño o se borró): el mismo aviso que los enlaces
       // anteriores, no la aplicación en blanco.

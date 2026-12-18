@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { ClipboardList, Palette, Pencil, Save, Home, Image as ImageIcon, Link as LinkIcon, Type, MousePointer2, ChevronDown, ChevronRight, AlignLeft, AlignCenter, AlignRight, AlignJustify, Map, Upload, Eye, EyeOff, Loader2, Calendar, Clock, Wand2, Trash2, RotateCcw, Share2 } from 'lucide-react';
+import { ClipboardList, Palette, Pencil, Save, Home, Image as ImageIcon, Link as LinkIcon, Type, MousePointer2, ChevronDown, ChevronRight, AlignLeft, AlignCenter, AlignRight, AlignJustify, Map, Upload, Eye, EyeOff, Loader2, Calendar, Clock, Wand2, Trash2, RotateCcw, Share2, CalendarCheck, ExternalLink } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { compressImage, SUPPORTED_IMAGE_TYPES, SUPPORTED_FORMATS_LABEL } from '../services/imageCompressionService';
 import { GOOGLE_FONT_OPTIONS } from '../constants';
@@ -22,6 +22,10 @@ import type { FuentesElegidas } from './editor/fuentes';
 // Mantener false hasta que el sistema de créditos esté implementado
 const AI_ITERATIONS_ENABLED = true;
 // ============================================================
+
+// La confirmación de asistencia (RSVP) se configura en la app: ahí están el
+// evento, los invitados y su enlace personal. La invitación solo lleva el botón.
+const EVENTOS_URL = 'https://app.invitacionesmodernas.com/app/eventos';
 
 /** Un elemento de la invitación tal como se muestra y se edita en el panel. */
 export interface EditableElement {
@@ -1673,6 +1677,25 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
             {/* ============================================================ */}
           </div>
         )}
+
+        {/* Al final: la confirmación de asistencia se gestiona desde la app. */}
+        <div className="mt-6 px-3 pb-2">
+          <a
+            href={EVENTOS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-2 w-full px-3 py-2.5 bg-white border border-pink-200 rounded-xl text-sm font-medium text-pink-600 hover:bg-pink-50 transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <CalendarCheck className="w-4 h-4" />
+              Configurar RSVP
+            </span>
+            <ExternalLink className="w-3.5 h-3.5 text-gray-400" />
+          </a>
+          <p className="mt-1.5 text-xs text-gray-500 leading-snug">
+            Gestiona tu invitación y las confirmaciones de tus invitados.
+          </p>
+        </div>
       </div>
     </div>
   );
