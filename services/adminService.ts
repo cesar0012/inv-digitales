@@ -1,3 +1,5 @@
+import { explicarErrorDeSEO } from './seoErrores';
+
 const API_BASE = `${window.location.origin.replace(':3000', ':3001')}/api`;
 
 const getAdminHeaders = () => {
@@ -281,13 +283,17 @@ export const deleteCatalogoItem = async (id: number): Promise<void> => {
 };
 
 export const generateSEO = async (id: number): Promise<{ success: boolean; slug: string }> => {
-  const response = await fetch(`${API_BASE}/admin/catalogo/${id}/generate-seo`, {
-    method: 'POST',
-    headers: getAdminHeaders()
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/admin/catalogo/${id}/generate-seo`, {
+      method: 'POST',
+      headers: getAdminHeaders()
+    });
+  } catch {
+    throw new Error('No se pudo conectar con el servidor. Revisa tu conexión y vuelve a intentar.');
+  }
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.error || 'Error al generar SEO');
+    throw new Error(explicarErrorDeSEO(await response.json().catch(() => null), response.status));
   }
   return response.json();
 };
