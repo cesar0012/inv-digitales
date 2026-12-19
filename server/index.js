@@ -4520,36 +4520,54 @@ if (process.env.NODE_ENV === 'production') {
   app.get('/sitemap.xml', (req, res) => {
     try {
       const publicUrl = getPublicUrl();
-      const rows = db.prepare('SELECT slug, event_type, created_at FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ?').all('');
+      const rows = db.prepare('SELECT slug, event_type, created_at, product_page_en FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ?').all('');
       // lastmod válido W3C: solo fecha (guía §11 — "2026-11-11 23:20:41" es inválido)
       const lastmodOf = (s) => (String(s || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || undefined;
       const eventKeys = new Set(rows.map((r) => String(r.slug).split('/')[0]).filter(Boolean));
+      // Cada página existe en los dos idiomas y declara la otra (x-default =
+      // español, la base) — formato multilingüe de sitemaps para que Google
+      // asocie ambas versiones.
+      const alternatesDe = (es, en) => [
+        { hreflang: 'es', href: es },
+        { hreflang: 'en', href: en },
+        { hreflang: 'x-default', href: es }
+      ];
       const urls = [
         { loc: `${publicUrl}/`, changefreq: 'weekly', priority: '1.0' },
-        { loc: `${publicUrl}/catalogo/`, changefreq: 'daily', priority: '0.9' },
-        ...[...eventKeys].map((k) => ({ loc: `${publicUrl}/catalogo/${k}/`, changefreq: 'weekly', priority: '0.8' })),
-        // Productos bilingües: cada idioma entra como URL propia con sus
-        // alternates hreflang (es base + en espejo) — formato multilingüe de
-        // sitemaps para que Google asocie ambas versiones.
+        {
+          loc: `${publicUrl}/catalogo/`, changefreq: 'daily', priority: '0.9',
+          alternates: alternatesDe(`${publicUrl}/catalogo/`, `${publicUrl}/en/catalogo/`)
+        },
+        {
+          loc: `${publicUrl}/en/catalogo/`, changefreq: 'daily', priority: '0.8',
+          alternates: alternatesDe(`${publicUrl}/catalogo/`, `${publicUrl}/en/catalogo/`)
+        },
+        ...[...eventKeys].flatMap((k) => ([
+          {
+            loc: `${publicUrl}/catalogo/${k}/`, changefreq: 'weekly', priority: '0.8',
+            alternates: alternatesDe(`${publicUrl}/catalogo/${k}/`, `${publicUrl}/en/catalogo/${k}/`)
+          },
+          {
+            loc: `${publicUrl}/en/catalogo/${k}/`, changefreq: 'weekly', priority: '0.7',
+            alternates: alternatesDe(`${publicUrl}/catalogo/${k}/`, `${publicUrl}/en/catalogo/${k}/`)
+          }
+        ])),
         ...rows.flatMap((r) => ([
           {
             loc: `${publicUrl}/catalogo/${r.slug}`,
             lastmod: lastmodOf(r.created_at), changefreq: 'weekly', priority: '0.8',
-            alternates: [
-              { hreflang: 'es', href: `${publicUrl}/catalogo/${r.slug}` },
-              { hreflang: 'en', href: `${publicUrl}/en/catalogo/${r.slug}` },
-              { hreflang: 'x-default', href: `${publicUrl}/catalogo/${r.slug}` }
-            ]
+            // Sin página en inglés todavía, la española no declara esa versión.
+            alternates: r.product_page_en
+              ? alternatesDe(`${publicUrl}/catalogo/${r.slug}`, `${publicUrl}/en/catalogo/${r.slug}`)
+              : [{ hreflang: 'es', href: `${publicUrl}/catalogo/${r.slug}` }, { hreflang: 'x-default', href: `${publicUrl}/catalogo/${r.slug}` }]
           },
-          {
+          // La versión en inglés del diseño entra al sitemap cuando existe:
+          // sin ella, esa dirección muestra la española y no se indexa.
+          ...(r.product_page_en ? [{
             loc: `${publicUrl}/en/catalogo/${r.slug}`,
             lastmod: lastmodOf(r.created_at), changefreq: 'weekly', priority: '0.7',
-            alternates: [
-              { hreflang: 'es', href: `${publicUrl}/catalogo/${r.slug}` },
-              { hreflang: 'en', href: `${publicUrl}/en/catalogo/${r.slug}` },
-              { hreflang: 'x-default', href: `${publicUrl}/catalogo/${r.slug}` }
-            ]
-          }
+            alternates: alternatesDe(`${publicUrl}/catalogo/${r.slug}`, `${publicUrl}/en/catalogo/${r.slug}`)
+          }] : [])
         ]))
       ];
       const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls.map((u) => `  <url>\n    <loc>${u.loc}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}${(u.alternates || []).map((a) => `\n    <xhtml:link rel="alternate" hreflang="${a.hreflang}" href="${a.href}"/>`).join('')}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join('\n')}\n</urlset>`;
@@ -4568,10 +4586,19 @@ if (process.env.NODE_ENV === 'production') {
     res.send(`User-agent: *\nAllow: /\n\nSitemap: ${publicUrl}/sitemap.xml\n`);
   });
 
-  // 404 real del catálogo: página propia con noindex (guía §3), no el shell SPA
-  const notFoundCatalogo = async (res) => {
+  // 404 real del catálogo: página propia con noindex (guía §3), no el shell SPA.
+  // `lang` es el idioma de la dirección que se pidió (inglés en /en/catalogo/…).
+  const notFoundCatalogo = async (res, lang = 'es') => {
     const { renderCatalogNotFound } = await import('./ssr/product-page.js');
-    res.status(404).setHeader('X-Robots-Tag', 'noindex').setHeader('Content-Type', 'text/html; charset=utf-8').send(renderCatalogNotFound({ publicUrl: getPublicUrl() }));
+    res.status(404).setHeader('X-Robots-Tag', 'noindex').setHeader('Content-Type', 'text/html; charset=utf-8').send(renderCatalogNotFound({ publicUrl: getPublicUrl(), lang }));
+  };
+
+  // ¿El diseño tiene su página en inglés al día? Se guarda junto con la huella
+  // de la página española de la que nació: si la española cambió, hay que
+  // volver a traducirla.
+  const tienePaginaEn = async (item, htmlEs) => {
+    const { huellaDePaginaEs, huellaGuardadaEn } = await import('./ssr/productPageEn.js');
+    return !!item.product_page_en && huellaGuardadaEn(item.product_page_en) === huellaDePaginaEs(htmlEs);
   };
 
   // ─── Catálogo SSR — páginas completas del reference, sin SPA encima ──────
@@ -4581,41 +4608,37 @@ if (process.env.NODE_ENV === 'production') {
   // Guía §3: 404 real para cualquier ruta de catálogo desconocida y una sola
   // forma de trailing slash (301 a la canónica).
 
-  // /catalogo y /catalogo/ — listing completo (canonical CON slash)
-  app.get(['/catalogo', '/catalogo/'], async (req, res) => {
-    if (!req.path.endsWith('/')) return res.redirect(301, '/catalogo/');
+  // Listado (/catalogo/ y /en/catalogo/) y categorías (/catalogo/:evento/ y
+  // /en/catalogo/:evento/), canónicas CON slash. Los dos idiomas muestran los
+  // mismos diseños y precios; solo cambia el texto. En inglés, el nombre de
+  // cada tarjeta sale de la página en inglés del diseño.
+  const COLUMNAS_LISTADO = 'slug, seo_title, title, event_type, theme, colors, primary_color, secondary_color';
+  const servirCatalogo = async (req, res, lang, eventType) => {
+    const esCategoria = !!eventType;
+    if (!req.path.endsWith('/')) return res.redirect(301, `/${lang === 'en' ? 'en/' : ''}catalogo/${esCategoria ? `${eventType}/` : ''}`);
+    if (esCategoria && !/^[a-z0-9-]+$/.test(eventType)) return await notFoundCatalogo(res, lang);
     try {
-      const items = db.prepare('SELECT slug, seo_title, title, event_type, theme, colors, primary_color, secondary_color FROM catalogo WHERE starred = 1 ORDER BY created_at DESC').all();
+      // Solo diseños con dirección asignada: sin ella no hay página a donde ir.
+      const columnas = lang === 'en' ? `${COLUMNAS_LISTADO}, product_page_en` : COLUMNAS_LISTADO;
+      const items = esCategoria
+        ? db.prepare(`SELECT ${columnas} FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ? AND slug LIKE ? ORDER BY created_at DESC`).all('', `${eventType}/%`)
+        : db.prepare(`SELECT ${columnas} FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ? ORDER BY created_at DESC`).all('');
+      if (esCategoria && !items.length) return await notFoundCatalogo(res, lang);
+      const eventLabel = esCategoria ? (items[0].event_type || eventType.replace(/-/g, ' ')) : '';
       const { renderCatalogListing } = await import('./ssr/catalog-listing.js');
-      const html = renderCatalogListing(items, { publicUrl: getPublicUrl(), db });
-      console.log(`[CATALOGO] Listing SSR: ${items.length} productos destacados`);
+      const html = renderCatalogListing(items, { publicUrl: getPublicUrl(), db, lang, eventKey: eventType, eventLabel });
+      console.log(`[CATALOGO] ${esCategoria ? `Categoría SSR /${eventType}/` : 'Listing SSR'} (${lang}): ${items.length} productos destacados`);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(html);
     } catch (error) {
-      console.error('[CATALOGO] Error listing:', error);
-      res.status(500).setHeader('X-Robots-Tag', 'noindex').send('Error interno del catálogo');
+      console.error('[CATALOGO] Error listado/categoría:', error);
+      res.status(500).setHeader('X-Robots-Tag', 'noindex').send(lang === 'en' ? 'Catalog temporarily unavailable' : 'Error interno del catálogo');
     }
-  });
-
-  // /catalogo/:evento y /catalogo/:evento/ — página de categoría (canonical CON slash)
-  app.get(['/catalogo/:eventType', '/catalogo/:eventType/'], async (req, res) => {
-    const eventType = String(req.params.eventType || '').toLowerCase();
-    if (!req.path.endsWith('/')) return res.redirect(301, `/catalogo/${eventType}/`);
-    if (!/^[a-z0-9-]+$/.test(eventType)) return notFoundCatalogo(res);
-    try {
-      const items = db.prepare("SELECT slug, seo_title, title, event_type, theme, colors, primary_color, secondary_color FROM catalogo WHERE starred = 1 AND slug LIKE ? ORDER BY created_at DESC").all(`${eventType}/%`);
-      if (!items.length) return notFoundCatalogo(res);
-      const eventLabel = items[0].event_type || eventType.replace(/-/g, ' ');
-      const { renderCatalogListing } = await import('./ssr/catalog-listing.js');
-      const html = renderCatalogListing(items, { publicUrl: getPublicUrl(), db, eventKey: eventType, eventLabel });
-      console.log(`[CATALOGO] Categoría SSR /${eventType}/: ${items.length} productos`);
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(html);
-    } catch (error) {
-      console.error('[CATALOGO] Error categoría:', error);
-      res.status(500).setHeader('X-Robots-Tag', 'noindex').send('Error interno del catálogo');
-    }
-  });
+  };
+  app.get(['/catalogo', '/catalogo/'], (req, res) => servirCatalogo(req, res, 'es'));
+  app.get(['/catalogo/:eventType', '/catalogo/:eventType/'], (req, res) => servirCatalogo(req, res, 'es', String(req.params.eventType || '').toLowerCase()));
+  app.get(['/en/catalogo', '/en/catalogo/'], (req, res) => servirCatalogo(req, res, 'en'));
+  app.get(['/en/catalogo/:eventType', '/en/catalogo/:eventType/'], (req, res) => servirCatalogo(req, res, 'en', String(req.params.eventType || '').toLowerCase()));
 
   // /catalogo/:eventType/:slug — página de producto (canonical SIN slash)
   app.get('/catalogo/:eventType/:slug', async (req, res) => {
@@ -4649,8 +4672,16 @@ if (process.env.NODE_ENV === 'production') {
         invitationHtml
       });
       console.log(`[CATALOGO] Producto SSR: ${fullSlug}`);
+      // La franja de idioma (ES | EN) se agrega al entregar: el HTML de la
+      // página, y la huella que valida su traducción al inglés, no cambian.
+      const { conFranjaDeIdioma } = await import('./ssr/catalogLang.js');
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(html);
+      res.send(conFranjaDeIdioma(html, {
+        lang: 'es',
+        rutaEs: `/catalogo/${fullSlug}`,
+        rutaEn: `/en/catalogo/${fullSlug}`,
+        sinVersionEn: !(await tienePaginaEn(item, html))
+      }));
     } catch (error) {
       console.error('Error en SSR de catálogo:', error);
       res.status(500).setHeader('X-Robots-Tag', 'noindex').send('Error interno del catálogo');
@@ -4669,7 +4700,9 @@ if (process.env.NODE_ENV === 'production') {
     try {
       const fullSlug = `${req.params.eventType}/${req.params.slug}`;
       const item = db.prepare('SELECT * FROM catalogo WHERE (slug = ? OR old_slug = ?) AND starred = 1').get(fullSlug, fullSlug);
-      if (!item) return notFoundCatalogo(res);
+      if (!item) return await notFoundCatalogo(res, 'en');
+      // Una dirección anterior del diseño lleva a la actual.
+      if (item.slug && item.slug !== fullSlug) return res.redirect(301, `/en/catalogo/${item.slug}`);
       const slugFinal = item.slug;
       const publicUrl = getPublicUrl();
 
@@ -4681,11 +4714,17 @@ if (process.env.NODE_ENV === 'production') {
       const { renderProductPage } = await import('./ssr/product-page.js');
       const htmlEs = renderProductPage(item, { db, publicUrl, requestPath: `/catalogo/${slugFinal}`, invitationHtml });
       const { generarPaginaEn, huellaDePaginaEs, huellaGuardadaEn } = await import('./ssr/productPageEn.js');
+      const { conFranjaDeIdioma, enlazarAlCatalogoEn, paginaEnSinTraduccion } = await import('./ssr/catalogLang.js');
+      const rutaEs = `/catalogo/${slugFinal}`;
+      const rutaEn = `/en/catalogo/${slugFinal}`;
+      // La franja de idioma y los enlaces a las páginas en inglés se agregan al
+      // entregar: el HTML guardado (y su huella) queda como se tradujo.
+      const paginaEn = (html) => conFranjaDeIdioma(enlazarAlCatalogoEn(html), { lang: 'en', rutaEs, rutaEn });
 
       if (item.product_page_en && huellaGuardadaEn(item.product_page_en) === huellaDePaginaEs(htmlEs)) {
         console.log(`[CATALOGO-EN] Producto EN (vigente): ${slugFinal}`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.send(item.product_page_en);
+        return res.send(paginaEn(item.product_page_en));
       }
 
       // Sin página EN todavía, o la ES cambió desde que se tradujo.
@@ -4694,9 +4733,17 @@ if (process.env.NODE_ENV === 'production') {
       if (html && completa) {
         db.prepare('UPDATE catalogo SET product_page_en = ? WHERE id = ?').run(html, item.id);
       }
+      // Sin ningún texto traducido (por ejemplo, la llave de Google sin
+      // créditos): la dirección en inglés muestra la página en español, con un
+      // aviso, y no se deja que se indexe como si fuera la versión en inglés.
+      if (traducidos === 0) {
+        console.log(`[CATALOGO-EN] Producto EN sin traducción disponible, se muestra en español: ${slugFinal}`);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(200).setHeader('X-Robots-Tag', 'noindex, follow').send(paginaEnSinTraduccion(htmlEs, { rutaEs, rutaEn }));
+      }
       console.log(`[CATALOGO-EN] Producto EN ${item.product_page_en ? 'actualizado' : 'generado'} al vuelo: ${slugFinal} (${traducidos} textos${completa ? '' : ' — traducción incompleta, no se guarda'})`);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(html || htmlEs);
+      res.send(paginaEn(html || htmlEs));
     } catch (error) {
       console.error('Error en SSR de catálogo EN:', error);
       res.status(500).setHeader('X-Robots-Tag', 'noindex').send('Error interno del catálogo');

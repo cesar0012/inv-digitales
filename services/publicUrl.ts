@@ -19,6 +19,13 @@ const raizDelSitio = (): string => (import.meta.env.VITE_PUBLIC_URL || window.lo
 export const enlacePublicoDe = (slug: string): string => `${raizDelSitio()}/${slug}`;
 
 /**
+ * Enlace al catálogo público de diseños en el idioma elegido en el generador.
+ * Existe en "/catalogo/" (español) y en "/en/catalogo/" (inglés) y comparte la
+ * misma preferencia de idioma: quien eligió inglés lo abre en inglés.
+ */
+export const enlaceAlCatalogo = (lang: string): string => `${raizDelSitio()}${lang === 'en' ? '/en' : ''}/catalogo/`;
+
+/**
  * Nombres de quienes se festejan, según los datos del evento. Vacío si todavía
  * no se han llenado. Con ellos el enlace público dice "boda-de-ana-y-luis".
  * Asistente: "persona1" y "persona2" en boda, "nombre" en los demás eventos.

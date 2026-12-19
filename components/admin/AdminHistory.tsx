@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { History, Star, Eye, Trash2, ExternalLink, Loader2, Sparkles, X, CheckCircle, AlertTriangle, Download, Trash } from 'lucide-react';
+import { History, Star, Eye, Trash2, ExternalLink, Loader2, Sparkles, X, CheckCircle, AlertTriangle, Download, Trash, Languages } from 'lucide-react';
 import { getCatalogo, openCatalogoFile, starCatalogo, unstarCatalogo, deleteCatalogoItem, generateSEO, CatalogoItem, getHistorialStats, downloadHistorialBackup, clearHistorial, HistorialStats } from '../../services/adminService';
 
 export const AdminHistory: React.FC = () => {
@@ -458,6 +458,18 @@ export const AdminHistory: React.FC = () => {
                           title="Ver página SEO"
                         >
                           <ExternalLink className="w-4 h-4" />
+                        </a>
+                      )}
+                      {item.starred && item.slug && (
+                        <a
+                          // La versión en inglés de la misma página (/en/catalogo/…).
+                          href={`${baseUrl}/en/catalogo/${item.slug}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-2 bg-emerald-50 text-emerald-700 rounded-lg hover:bg-emerald-200 transition-colors"
+                          title="Ver página SEO en inglés"
+                        >
+                          <Languages className="w-4 h-4" />
                         </a>
                       )}
                       <button

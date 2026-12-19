@@ -24,6 +24,7 @@ import { extraerPerfilDiseno, construirSeoDesdePerfil, construirZonaDeDiseno, no
 // import { PLANES_PUBLICOS } from './sitePlans.js'; — NO: los planes salen del
 // ADMIN (plan_config, dinámicos) como el usuario pidió. sitePlans.js queda
 // solo como referencia del sitio de precios.
+import { eventoEnIngles, alIngles } from './catalogLang.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRAND_NAME = 'Invitaciones Modernas';
@@ -251,7 +252,9 @@ function getRelated(db, item, limit = 4) {
 // Explore links (guía §7: solo hubs con >=2 productos publicados)
 // ---------------------------------------------------------------------------
 const EVENT_LABELS = { boda: 'Invitaciones de boda', 'xv-anos': 'Invitaciones de XV años', cumpleanos: 'Invitaciones de cumpleaños', 'baby-shower': 'Invitaciones de baby shower', bautizo: 'Invitaciones de bautizo', graduacion: 'Invitaciones de graduación' };
-export function getExploreEvents(db) {
+// Lo mismo para el catálogo en inglés (el español no cambia).
+const EVENT_LABELS_EN = { boda: 'Wedding invitations', 'xv-anos': 'Sweet Fifteen invitations', cumpleanos: 'Birthday invitations', 'baby-shower': 'Baby Shower invitations', bautizo: 'Baptism invitations', graduacion: 'Graduation invitations' };
+export function getExploreEvents(db, lang = 'es') {
   try {
     const rows = db.prepare('SELECT event_type, slug FROM catalogo WHERE starred = 1 AND slug IS NOT NULL').all();
     const counts = new Map();
@@ -259,6 +262,14 @@ export function getExploreEvents(db) {
       const k = eventKeyOf(r);
       counts.set(k, (counts.get(k) || 0) + 1);
     });
+    if (lang === 'en') {
+      return [...counts.entries()]
+        .filter(([, n]) => n >= 2)
+        .map(([k]) => {
+          const nombre = rows.find((r) => eventKeyOf(r) === k)?.event_type;
+          return { key: k, url: `/en/catalogo/${k}/`, label: EVENT_LABELS_EN[k] || `${eventoEnIngles(nombre) || alIngles(nombre) || 'Invitation'} invitations` };
+        });
+    }
     return [...counts.entries()]
       .filter(([, n]) => n >= 2)
       .map(([k, n]) => ({ key: k, url: `/catalogo/${k}/`, label: EVENT_LABELS[k] || (rows.find((r) => eventKeyOf(r) === k)?.event_type ? `Invitaciones de ${eventoEnFrase(rows.find((r) => eventKeyOf(r) === k).event_type)}` : 'Invitaciones'), n }));
@@ -909,39 +920,53 @@ function buildProductSchema(item, { h1, title, metaDesc, canonical, ogImage, faq
 }
 
 // ---------------------------------------------------------------------------
-// 404 del catálogo — página real con noindex (guía §3)
+// 404 del catálogo — página real con noindex (guía §3). En el idioma de la
+// dirección que se pidió (ctx.lang: 'en' para /en/catalogo/…).
 // ---------------------------------------------------------------------------
 export function renderCatalogNotFound(ctx = {}) {
   const publicUrl = String(ctx.publicUrl || DEFAULT_PUBLIC_URL).replace(/\/+$/, '');
+  const en = ctx.lang === 'en';
+  const T = en
+    ? {
+      titulo: 'Invitation not found', etiqueta: 'Catalog', h1: 'This invitation doesn’t exist',
+      texto: 'The design you’re looking for isn’t in the catalog or its address changed. Browse the available designs or create a new invitation with AI.',
+      cta1: 'See the full catalog', cta2: 'Create with AI', inicio: 'Home'
+    }
+    : {
+      titulo: 'Invitación no encontrada', etiqueta: 'Catálogo', h1: 'Esta invitación no existe',
+      texto: 'El diseño que buscas no está en el catálogo o cambió de dirección. Explora los diseños disponibles o crea una invitación nueva con IA.',
+      cta1: 'Ver todo el catálogo', cta2: 'Crear con IA', inicio: 'Inicio'
+    };
+  const catalogo = en ? '/en/catalogo/' : '/catalogo/';
   return `<!DOCTYPE html>
-<html lang="es">
+<html lang="${en ? 'en' : 'es'}">
 <head>
   <meta charset="utf-8">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Invitación no encontrada | ${BRAND_NAME}</title>
+  <title>${T.titulo} | ${BRAND_NAME}</title>
   <meta name="robots" content="noindex, follow">
-  <link rel="canonical" href="${esc(publicUrl)}/catalogo/">
+  <link rel="canonical" href="${esc(publicUrl)}${catalogo}">
   <style>${css()}</style>
 </head>
 <body>
   <main id="contenido">
     <section class="hero" style="text-align:center;padding-top:clamp(64px,10vw,120px)">
       <div class="wrap">
-        <span class="eyebrow">Catálogo</span>
-        <h1>Esta invitación no existe</h1>
-        <p class="lead" style="max-width:520px;margin:0 auto 28px">El diseño que buscas no está en el catálogo o cambió de dirección. Explora los diseños disponibles o crea una invitación nueva con IA.</p>
+        <span class="eyebrow">${T.etiqueta}</span>
+        <h1>${T.h1}</h1>
+        <p class="lead" style="max-width:520px;margin:0 auto 28px">${T.texto}</p>
         <div class="cta-row" style="justify-content:center">
-          <a class="btn btn-primary" href="/catalogo/">Ver todo el catálogo</a>
-          <a class="btn btn-ghost" href="/editor">Crear con IA</a>
+          <a class="btn btn-primary" href="${catalogo}">${T.cta1}</a>
+          <a class="btn btn-ghost" href="/editor">${T.cta2}</a>
         </div>
       </div>
     </section>
   </main>
   <footer>
-    <div class="wrap"><span>&copy; ${new Date().getFullYear()} ${BRAND_NAME}</span><span><a href="/">Inicio</a></span></div>
+    <div class="wrap"><span>&copy; ${new Date().getFullYear()} ${BRAND_NAME}</span><span><a href="/">${T.inicio}</a></span></div>
   </footer>
 </body>
 </html>`;

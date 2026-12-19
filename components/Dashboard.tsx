@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   FileText, Plus, Eye, Loader2, AlertCircle, ArrowRight, Share2,
   LogOut, Package, Pencil, Star, Trash2, Check,
-  Zap, RefreshCw, Clock3, Languages
+  Zap, RefreshCw, Clock3, Languages, LayoutGrid
 } from 'lucide-react';
 import { getUser, activateInvitation, deleteInvitation } from '../services/apiService';
 import { useAuth } from '../contexts/AuthContext';
@@ -12,7 +12,7 @@ import { ShareModal } from './ShareModal';
 import { UserWithInvitations, InvitationFile } from '../types';
 import { useLanguage, Lang, eventLabel } from '../i18n';
 import { LOGOUT_URL, NO_SESSION_URL, salirDelGenerador } from '../services/noSessionRedirect';
-import { archivoPublico, enlacePublicoDe } from '../services/publicUrl';
+import { archivoPublico, enlacePublicoDe, enlaceAlCatalogo } from '../services/publicUrl';
 
 // Etiquetas de plan (la marca visual la lleva el rosa/rose del sitio;
 // el chip mantiene un tono suave por plan solo como identificador).
@@ -56,9 +56,28 @@ export const Dashboard: React.FC = () => {
   const [shareInvitation, setShareInvitation] = useState<InvitationFile | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<number | string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | string | null>(null);
+  // El botón fijo del catálogo entra cuando el enlace de arriba (el de debajo
+  // de "Crear nueva invitación") sale de la pantalla: siempre hay un acceso al
+  // catálogo a la vista, y nada queda tapado mientras el de arriba se ve.
+  const [enlaceCatalogoVisible, setEnlaceCatalogoVisible] = useState(true);
+  const enlaceCatalogoRef = React.useRef<HTMLAnchorElement>(null);
 
   const plans = userData?.plans || [];
   const selectedPlan = plans.find(p => p.purchase_id === selectedPlanId) || plans[0] || null;
+
+  useEffect(() => {
+    if (loading) return;
+    const actualizar = () => {
+      const enlace = enlaceCatalogoRef.current;
+      if (!enlace) return;
+      const r = enlace.getBoundingClientRect();
+      setEnlaceCatalogoVisible(r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight);
+    };
+    actualizar();
+    window.addEventListener('scroll', actualizar, { passive: true });
+    window.addEventListener('resize', actualizar);
+    return () => { window.removeEventListener('scroll', actualizar); window.removeEventListener('resize', actualizar); };
+  }, [loading]);
 
   const refreshUserData = async () => {
     if (!authUser) return;
@@ -173,7 +192,7 @@ export const Dashboard: React.FC = () => {
       {/* Ambiente radial suave, mismo lenguaje del inicio */}
       <div className="absolute inset-0 pointer-events-none" style={{ backgroundImage: 'radial-gradient(circle at 15% 10%, rgba(183,110,121,0.10) 0%, transparent 45%), radial-gradient(circle at 85% 90%, rgba(183,110,121,0.10) 0%, transparent 45%)' }} />
 
-      <div className="relative max-w-5xl mx-auto px-4 sm:px-6 py-8">
+      <div className="relative max-w-5xl mx-auto px-4 sm:px-6 py-8 pb-28">
         {/* Header — el monograma de la marca (el mismo de la pestaña y del sitio
             de precios) + selector de idioma */}
         <div className="flex items-center justify-between mb-8">
@@ -245,6 +264,15 @@ export const Dashboard: React.FC = () => {
               {selectedPlan.generation_available < 1 ? t('dash.noGeneration') : selectedPlan.invites_available < 1 ? t('dash.noInvites') : t('dash.create')}
               {selectedPlan.generation_available >= 1 && selectedPlan.invites_available >= 1 && <ArrowRight className="w-4 h-4 opacity-70" />}
             </button>
+            {/* El otro camino a una invitación: elegir un diseño ya hecho del
+                catálogo y ponerle los datos propios. */}
+            <a
+              ref={enlaceCatalogoRef}
+              href={enlaceAlCatalogo(lang)}
+              className="w-full mb-8 -mt-4 py-3 flex items-center justify-center gap-2 text-sm font-semibold text-pink-700 hover:text-pink-900 transition-colors"
+            >
+              <LayoutGrid className="w-4 h-4" /> {t('dash.catalogOr')}
+            </a>
 
             {/* Invitación destacada */}
             {selectedPlan.active_invitation ? (() => {
@@ -349,6 +377,19 @@ export const Dashboard: React.FC = () => {
           </>
         )}
       </div>
+
+      {/* Botón fijo: entra cuando el enlace de arriba sale de la pantalla, así
+          el catálogo se ve siempre, aunque la página sea larga. En el idioma elegido. */}
+      <a
+        href={enlaceAlCatalogo(lang)}
+        title={t('dash.catalogTitle')}
+        aria-label={t('dash.catalogTitle')}
+        aria-hidden={enlaceCatalogoVisible}
+        tabIndex={enlaceCatalogoVisible ? -1 : undefined}
+        className={`fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 flex items-center gap-2 px-4 py-3 bg-pink-600 text-white rounded-full text-sm font-semibold shadow-xl shadow-pink-600/30 hover:bg-pink-700 transition-all duration-200 ${enlaceCatalogoVisible ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'}`}
+      >
+        <LayoutGrid className="w-4 h-4" /> {t('dash.catalog')}
+      </a>
 
       {previewInvitation && (
         <InvitationPreviewModal

@@ -6,8 +6,10 @@
  *   - SÍ se traduce: Dashboard, Wizard de creación (conceptos, pasos,
  *     etiquetas del formulario), y la INVITACIÓN FINAL del usuario
  *     (traducción server-side con Gemini al generar con language=en).
- *   - NO se traduce: sitio público de SEO/catálogo (queda en español),
- *     historial (guarda la versión en español), panel de admin.
+ *   - El catálogo público existe en los dos idiomas ("/catalogo/" y
+ *     "/en/catalogo/…") y usa esta misma preferencia: sus enlaces desde la app
+ *     se arman con services/publicUrl.enlaceAlCatalogo(lang).
+ *   - NO se traduce: historial (guarda la versión en español), panel de admin.
  *
  * La preferencia se guarda en localStorage ('im_lang') y se selecciona
  * desde el Dashboard. El idioma viaja al servidor en los payloads de
@@ -69,6 +71,11 @@ const ES: Dict = {
   'dash.preview': 'Vista Previa',
   'dash.newTab': 'Nueva pestaña',
   'dash.plans': 'Ver planes',
+  'dash.catalog': 'Catálogo',
+  'dash.catalogTitle': 'Ver el catálogo de diseños',
+  'dash.catalogOr': 'O elige un diseño del catálogo',
+  'editor.catalog': 'Catálogo',
+  'editor.catalogTitle': 'Catálogo de diseños (abre en otra pestaña)',
   'plan.premium': 'Premium',
   'plan.catalogo': 'Catálogo',
   'plan.creativa': 'Creativa',
@@ -162,6 +169,11 @@ const EN: Dict = {
   'dash.share': 'Share',
   'dash.edit': 'Edit',
   'dash.plans': 'See plans',
+  'dash.catalog': 'Catalog',
+  'dash.catalogTitle': 'Browse the design catalog',
+  'dash.catalogOr': 'Or pick a design from the catalog',
+  'editor.catalog': 'Catalog',
+  'editor.catalogTitle': 'Design catalog (opens in a new tab)',
   'dash.noFeatured': 'No featured invitation',
   'dash.noFeaturedHint': 'Create your first invitation and feature it here to share its public link.',
   'dash.history': 'History',

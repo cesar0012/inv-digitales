@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { ClipboardList, Palette, Pencil, Save, Home, Image as ImageIcon, Link as LinkIcon, Type, MousePointer2, ChevronDown, ChevronRight, AlignLeft, AlignCenter, AlignRight, AlignJustify, Map, Upload, Eye, EyeOff, Loader2, Calendar, Clock, Wand2, Trash2, RotateCcw, Share2, CalendarCheck, ExternalLink } from 'lucide-react';
+import { ClipboardList, Palette, Pencil, Save, Home, Image as ImageIcon, Link as LinkIcon, Type, MousePointer2, ChevronDown, ChevronRight, AlignLeft, AlignCenter, AlignRight, AlignJustify, Map, Upload, Eye, EyeOff, Loader2, Calendar, Clock, Wand2, Trash2, RotateCcw, Share2, CalendarCheck, ExternalLink, LayoutGrid } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useLanguage } from '../i18n';
+import { enlaceAlCatalogo } from '../services/publicUrl';
 import { compressImage, SUPPORTED_IMAGE_TYPES, SUPPORTED_FORMATS_LABEL } from '../services/imageCompressionService';
 import { GOOGLE_FONT_OPTIONS } from '../constants';
 import { SelectorPalabras, ControlColor, ColorDeInvitacion } from './editor/FriendlyControls';
@@ -1338,6 +1340,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   onOpenEventData
 }) => {
   const navigate = useNavigate();
+  const { lang, t } = useLanguage();
 
   // La lista de elementos. Se reconstruye solo cuando la invitación cambia por
   // completo (interpretarla tarda con archivos de varios MB); cuando el panel
@@ -1696,6 +1699,22 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
             Gestiona tu invitación y las confirmaciones de tus invitados.
           </p>
         </div>
+      </div>
+
+      {/* Pie: el catálogo queda siempre a la mano, aunque la lista de módulos
+          sea larga. Abre en otra pestaña: aquí puede haber cambios sin guardar. */}
+      <div className="shrink-0 border-t border-pink-100 px-3 py-2 bg-white">
+        <a
+          href={enlaceAlCatalogo(lang)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-center gap-2 w-full px-3 py-2 rounded-xl border border-pink-200 bg-pink-50/60 text-pink-700 text-xs font-semibold hover:bg-pink-100 hover:border-pink-300 transition-colors"
+          title={t('editor.catalogTitle')}
+          aria-label={t('editor.catalogTitle')}
+        >
+          <LayoutGrid className="w-4 h-4" />
+          {t('editor.catalog')}
+        </a>
       </div>
     </div>
   );

@@ -1,7 +1,8 @@
 // Prueba en navegador real (Chromium) de la versión en inglés (punto 9 de la
 // revisión): al elegir "EN", el panel, el asistente y las ventanas de compartir
-// dicen todo en inglés; al volver a "ES", todo en español. El editor y el
-// catálogo quedan en español por decisión de producto (ver i18n.tsx).
+// dicen todo en inglés; al volver a "ES", todo en español. El editor queda en
+// español por decisión de producto (ver i18n.tsx); el catálogo público tiene
+// su propia versión en inglés (la prueba es _test-catalogo-idioma.mjs).
 // Levanta sola un servidor de prueba con una copia temporal de la base de
 // datos (ver _test-helpers/servidor-de-prueba.mjs). Requiere `npm run build` previo.
 //
