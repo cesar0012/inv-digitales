@@ -9,7 +9,7 @@
  *     usuario, no copy del diseño)
  *   - <script>/<style>/identificadores/URLs/base64: intactos
  *   - Fechas y horas: la MISMA fecha, escrita como se escribe en inglés
- *   - "Mis XV años" → "My Sweet Fifteen"; "quinceañera" se mantiene como
+ *   - "Mis XV años" → "My quinceañera"; "quinceañera" se mantiene como
  *     término cultural cuando es sustantivo
  *
  * Cómo trabaja (versión por bloques):
@@ -256,7 +256,7 @@ function desenmascarar(texto, etiquetas) {
 // ---------------------------------------------------------------------------
 // Modelo
 // ---------------------------------------------------------------------------
-const GLOSARIO = 'Section names and common terms: Mis padres → My Parents, Mis padrinos → My Godparents, Cuenta regresiva → Countdown, Itinerario → Program, Ubicación → Location, Código de vestimenta → Dress code, Confirmación de asistencia → RSVP, Mesa de regalos → Gift registry, Galería → Gallery, Corte de honor / Damas y chambelanes → Court of honor, Saltar al contenido → Skip to content, Elegir un plan → Choose a plan. "XV años" → "Sweet Fifteen"; "quinceañera" stays "quinceañera" when it is a noun.';
+const GLOSARIO = 'Section names and common terms: Mis padres → My Parents, Mis padrinos → My Godparents, Cuenta regresiva → Countdown, Itinerario → Program, Ubicación → Location, Código de vestimenta → Dress code, Confirmación de asistencia → RSVP, Mesa de regalos → Gift registry, Galería → Gallery, Corte de honor / Damas y chambelanes → Court of honor, Saltar al contenido → Skip to content, Elegir un plan → Choose a plan. XV años: this is the quinceañera (the 15th birthday celebration in Latin America); "XV años" → "quinceañera", "mis XV años" → "my quinceañera", "fiesta de XV años" → "quinceañera party"; never translate it as "Sweet Fifteen". "quinceañera" also stays as "quinceañera" when it is a noun.';
 const REGLAS = 'STRICT RULES:\n'
   + '1. NEVER translate or alter personal names, place names, addresses, phone numbers or emails — copy them unchanged.\n'
   + '2. Dates and times: keep the SAME date and time, written the natural English way (Sábado 12 de junio de 2027 → Saturday, June 12, 2027; 4:30 p.m. stays 4:30 p.m.). Never change a number.\n'
@@ -315,7 +315,11 @@ function cargarCache() {
     try {
       if (existsSync(CACHE_FILE)) {
         const guardado = JSON.parse(readFileSync(CACHE_FILE, 'utf8'));
-        for (const [k, v] of Object.entries(guardado)) if (typeof v === 'string') cache.set(k, v);
+        for (const [k, v] of Object.entries(guardado)) {
+          // "Sweet Fifteen" era como se traducían los XV años; ahora se dice
+          // "quinceañera". Esas traducciones viejas se vuelven a pedir.
+          if (typeof v === 'string' && !/sweet fifteen/i.test(v)) cache.set(k, v);
+        }
       }
     } catch { /* caché dañada: se empieza de cero */ }
   })();
@@ -361,6 +365,44 @@ const enLotes = (lista, maxTexto) => {
 function memorizar(texto, traduccion) {
   if (cache.size >= CACHE_MAX && !cache.has(texto)) return;
   cache.set(texto, traduccion);
+}
+
+/**
+ * Traduce al inglés una lista de textos sueltos (los títulos y respuestas de
+ * los datos estructurados de una página). Usa la misma caché: lo que ya se
+ * tradujo en el texto visible de la página no se vuelve a pedir.
+ * @param {string[]} textos
+ * @param {{geminiKey:string, geminiModel?:string}} creds
+ * @returns {Promise<string[]>} la misma lista, cada texto en inglés (o igual, si no se pudo).
+ */
+export async function traducirTextos(textos, { geminiKey, geminiModel } = {}) {
+  await cargarCache();
+  const lista = textos.map((t) => String(t ?? ''));
+  if (!geminiKey) return lista;
+  const pendientes = new Map();
+  for (const texto of lista) {
+    if (!TIENE_LETRAS.test(texto) || cache.has(texto) || (rechazos.get(texto) || 0) >= 2) continue;
+    pendientes.set(texto, { fuente: texto, texto });
+  }
+  const correr = async (cola) => {
+    const trabajos = cola.splice(0, 2);
+    await Promise.all(trabajos.map(async (lote) => {
+      try {
+        const r = await traducirLote(lote.map((x) => x.texto), { geminiKey, geminiModel }, 'plain');
+        lote.forEach((x, k) => {
+          const listo = typeof r[k] === 'string' ? r[k].trim() : null;
+          if (listo && esTraduccionValida(x.fuente, listo)) memorizar(x.fuente, listo);
+          else rechazos.set(x.fuente, (rechazos.get(x.fuente) || 0) + 1);
+        });
+      } catch { /* el lote que falla se queda como estaba */ }
+    }));
+    if (cola.length) await correr(cola);
+  };
+  if (pendientes.size) {
+    await correr(enLotes([...pendientes.values()], 5000));
+    guardarCache();
+  }
+  return lista.map((texto) => cache.get(texto) || texto);
 }
 
 /**

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join, resolve } from 'path';
 import { mkdirSync } from 'fs';
 import { NO_SESSION_URL, esDestinoSinSesionProhibido } from './noSessionRedirect.js';
+import { CAMPOS_WEB, llenarDatosWeb } from './ssr/sitePlans.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -309,7 +310,19 @@ try {
   }
 } catch (e) { console.log('⚠️ Error con la configuración de planes:', e.message); }
 
-
+// Campo adicional de cada plan para lo que se ve en la web: el precio en
+// dólares y los datos que se muestran junto a él. Se llena UNA sola vez, al
+// crearse, con lo que dice el sitio de precios; después se cambia desde el
+// administrador y aquí no se vuelve a tocar.
+try {
+  const columnas = new Set(db.prepare('PRAGMA table_info(plan_config)').all().map((c) => c.name));
+  const nuevas = CAMPOS_WEB.filter((c) => !columnas.has(c.col));
+  for (const c of nuevas) db.exec(`ALTER TABLE plan_config ADD COLUMN ${c.col} ${c.tipo}`);
+  if (nuevas.length) {
+    const llenos = llenarDatosWeb(db);
+    console.log(`✅ Precio en la web de los planes: ${nuevas.length} columna(s) agregada(s), ${llenos} plan(es) lleno(s)`);
+  }
+} catch (e) { console.warn('⚠️ No se pudieron agregar los datos web a los planes:', e.message); }
 
 // 🆕 Tabla de planes de usuario
 db.exec(`

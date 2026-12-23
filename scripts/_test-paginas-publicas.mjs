@@ -33,7 +33,7 @@ async function ejecutar() {
   check(!/Diseñar con IA desde \$55/.test(html), 'ya no aparece "desde $55" escrito a mano junto al "desde $30"');
   check(/Desde \$30 USD/.test(html) && /O créalo con IA · desde \$55 USD/.test(html), 'los dos caminos tienen su precio claro: diseños desde $30, con IA desde $55');
   check(/Elegir un diseño/.test(html) && /id="disenos"/.test(html), 'el botón principal lleva a los diseños del catálogo');
-  check(icono.test(html) && /\/icon-192\.png" alt="" width="24"/.test(html), 'declara el icono y usa el monograma de la marca');
+  check(icono.test(html) && /class="im-hd__logo"[\s\S]{0,200}?<img src="[^"]*logo-invitaciones-modernas-rosa\.png[^"]*"[^>]*alt="Invitaciones Modernas"/.test(html), 'declara el icono y usa el logotipo de la marca');
   check(!/<linearGradient id="hg"/.test(html), 'ya no usa el corazón degradado genérico como logo');
   const css = await (await fetch(`${base}/catalogo/`)).text();
   check(/--accent:\s*#A1576A/i.test(css) && /--bg-alt:\s*#F0E5D9/i.test(css) && /"Playfair Display"/.test(css) && /"Inter"/.test(css), 'la hoja de estilos usa la paleta y las fuentes de la marca');
@@ -78,6 +78,36 @@ async function ejecutar() {
   check(medidas.titulo === 'Playfair Display' && medidas.fuente === 'Inter', `títulos en Playfair Display y texto en Inter (${medidas.titulo}, ${medidas.fuente})`);
   check(medidas.boton === 'none', 'los botones son de un solo color, sin degradado');
   await page.close();
+
+  console.log('\nNada de medición antes de aceptar las cookies');
+  if (!producto) {
+    console.log('  (sin página de producto en esta base: sin comprobar)');
+  } else {
+    // Las peticiones de medición se interceptan y se cortan: la prueba no manda
+    // visitas falsas a las cuentas reales.
+    const p = await browser.newPage();
+    const medidas = [];
+    await p.setRequestInterception(true);
+    p.on('request', (r) => {
+      if (/googletagmanager|google-analytics|clarity\.ms|doubleclick|facebook\.net/i.test(r.url())) { medidas.push(r.url()); return r.abort(); }
+      r.continue();
+    });
+    await p.goto(new URL(producto[1], base).toString(), { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await new Promise((r) => setTimeout(r, 2500));
+    check(medidas.length === 0, `antes de aceptar no se pide nada de medición (${medidas.length} peticiones)`);
+    const visibleAviso = await p.evaluate(() => { const b = document.querySelector('[data-im-cookie]'); return b ? !b.hidden : null; });
+    check(visibleAviso === true, 'el aviso de cookies se ve');
+    await p.evaluate(() => document.querySelector('[data-im-consent="granted"]').click());
+    await new Promise((r) => setTimeout(r, 3500));
+    const joined = medidas.join(' ');
+    check(/googletagmanager/.test(joined) && /clarity\.ms/.test(joined), `al aceptar se cargan GA4 y Clarity (${medidas.length} peticiones, cortadas)`);
+    // Al volver a entrar ya está la decisión guardada: se carga sin volver a preguntar.
+    await p.goto(new URL(producto[1], base).toString(), { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await new Promise((r) => setTimeout(r, 1500));
+    const yaAceptado = await p.evaluate(() => { const b = document.querySelector('[data-im-cookie]'); return b ? b.hidden : null; });
+    check(yaAceptado === true, 'con la decisión guardada, el aviso no vuelve a salir');
+    await p.close();
+  }
 
   console.log('\nEnlace del administrador a su página de SEO');
   {

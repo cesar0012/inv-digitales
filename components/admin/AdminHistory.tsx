@@ -1,6 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { History, Star, Eye, Trash2, ExternalLink, Loader2, Sparkles, X, CheckCircle, AlertTriangle, Download, Trash, Languages } from 'lucide-react';
-import { getCatalogo, openCatalogoFile, starCatalogo, unstarCatalogo, deleteCatalogoItem, generateSEO, CatalogoItem, getHistorialStats, downloadHistorialBackup, clearHistorial, HistorialStats } from '../../services/adminService';
+import { History, Star, Eye, Trash2, ExternalLink, Loader2, X, CheckCircle, AlertTriangle, Download, Trash, Languages, SlidersHorizontal } from 'lucide-react';
+import { getCatalogo, openCatalogoFile, starCatalogo, unstarCatalogo, deleteCatalogoItem, generateSEO, CatalogoItem, getHistorialStats, downloadHistorialBackup, clearHistorial, HistorialStats, getRevisionDiseno, confirmarDiseno, RevisionDeDiseno, CambiosDeDiseno, AvisoDeDemo } from '../../services/adminService';
+
+/** Los datos de un diseño que el administrador revisa antes de publicar (o después, para corregirlos). */
+interface RevisionAbierta {
+  item: CatalogoItem;
+  modo: 'publicar' | 'guardar';
+  datos: RevisionDeDiseno | null;
+  error: string;
+}
+const FORMULARIO_VACIO = { event: '', theme: '', design_name: '', demo: '', nombreArchivo: '' };
 
 export const AdminHistory: React.FC = () => {
   const [activeSubTab, setActiveSubTab] = useState<'all' | 'starred' | 'backup'>('all');
@@ -8,7 +17,9 @@ export const AdminHistory: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<number | null>(null);
   const [isGeneratingSEO, setIsGeneratingSEO] = useState<number | null>(null);
-  const [showConfirmModal, setShowConfirmModal] = useState<CatalogoItem | null>(null);
+  const [revision, setRevision] = useState<RevisionAbierta | null>(null);
+  const [formulario, setFormulario] = useState(FORMULARIO_VACIO);
+  const [avisosDemo, setAvisosDemo] = useState<{ id: number; avisos: AvisoDeDemo[] } | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [historialStats, setHistorialStats] = useState<HistorialStats | null>(null);
   const [historialStatsLoading, setHistorialStatsLoading] = useState(false);
@@ -94,7 +105,49 @@ export const AdminHistory: React.FC = () => {
     if (item.starred) {
       handleUnstar(item);
     } else {
-      setShowConfirmModal(item);
+      abrirRevision(item, 'publicar');
+    }
+  };
+
+  // Abre los datos del diseño: lo detectado en su demo (evento, tema, nombre),
+  // lo que sale de ello y los avisos (textos de otro evento, en inglés…).
+  const abrirRevision = async (item: CatalogoItem, modo: 'publicar' | 'guardar') => {
+    setFormulario(FORMULARIO_VACIO);
+    setRevision({ item, modo, datos: null, error: '' });
+    try {
+      const datos = await getRevisionDiseno(item.id);
+      setRevision((r) => (r && r.item.id === item.id ? { ...r, datos } : r));
+      setFormulario({ ...FORMULARIO_VACIO, event: datos.event, theme: datos.theme, design_name: datos.design_name });
+    } catch (error: any) {
+      setRevision((r) => (r && r.item.id === item.id ? { ...r, error: error?.message || 'No se pudieron leer los datos del diseño' } : r));
+    }
+  };
+
+  // Lo que el administrador cambió respecto a lo detectado.
+  const cambiosDelFormulario = (): CambiosDeDiseno | null => {
+    const datos = revision?.datos;
+    if (!datos) return null;
+    const cambios: CambiosDeDiseno = {};
+    if (formulario.event !== datos.event) cambios.event = formulario.event;
+    if (formulario.theme !== datos.theme) cambios.theme = formulario.theme;
+    if (formulario.design_name.trim() !== datos.design_name) cambios.design_name = formulario.design_name.trim();
+    if (formulario.demo) cambios.demo = formulario.demo;
+    return Object.keys(cambios).length ? cambios : null;
+  };
+
+  // La demo corregida se lee del archivo elegido; va con los demás datos y el
+  // servidor respalda la anterior.
+  const leerDemoElegida = async (archivo: File | undefined) => {
+    if (!archivo) return;
+    if (!/\.html?$/i.test(archivo.name)) {
+      alert('La demo debe ser un archivo .html');
+      return;
+    }
+    try {
+      const demo = await archivo.text();
+      setFormulario((f) => ({ ...f, demo, nombreArchivo: archivo.name }));
+    } catch (error: any) {
+      alert(`No se pudo leer el archivo: ${error?.message || 'Error desconocido'}`);
     }
   };
 
@@ -110,16 +163,26 @@ export const AdminHistory: React.FC = () => {
     }
   };
 
+  // Guarda lo confirmado y, si se está publicando, genera la página.
   const handleConfirmSEO = async () => {
-    if (!showConfirmModal) return;
-    const item = showConfirmModal;
-    setShowConfirmModal(null);
+    if (!revision) return;
+    const item = revision.item;
+    const modo = revision.modo;
+    const cambios = cambiosDelFormulario();
+    setRevision(null);
     setIsGeneratingSEO(item.id);
-
     try {
-      const result = await generateSEO(item.id);
-      await loadItems();
-      setSuccessMessage(`Página SEO generada exitosamente — Slug: ${result.slug}`);
+      if (cambios) await confirmarDiseno(item.id, cambios);
+      if (modo === 'publicar') {
+        const result = await generateSEO(item.id);
+        await loadItems();
+        setSuccessMessage(`Página publicada: ${result.slug}`);
+        setAvisosDemo(result.avisos?.length ? { id: item.id, avisos: result.avisos } : null);
+      } else {
+        await loadItems();
+        setSuccessMessage('Datos del diseño guardados: la página ya usa la dirección, el título y el encabezado que salen de ellos.');
+        setAvisosDemo(null);
+      }
     } catch (error: any) {
       console.error('Error generating SEO:', error);
       alert(`Error al generar SEO: ${error.message || 'Error desconocido'}`);
@@ -180,6 +243,28 @@ export const AdminHistory: React.FC = () => {
           <p className="text-sm text-emerald-800 font-medium">{successMessage}</p>
           <button onClick={() => setSuccessMessage(null)} className="ml-auto p-1 hover:bg-emerald-100 rounded-lg transition-colors">
             <X className="w-4 h-4 text-emerald-500" />
+          </button>
+        </div>
+      )}
+
+      {avisosDemo && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+          <p className="text-sm font-semibold text-amber-800 flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            La página se publicó, pero la demo tiene textos que no corresponden. Revísala:
+          </p>
+          <ul className="text-sm text-amber-800 mt-1 ml-7 list-disc space-y-0.5">
+            {avisosDemo.avisos.map((a, i) => <li key={i}>{a.mensaje}</li>)}
+          </ul>
+          <button
+            type="button"
+            onClick={() => {
+              const item = items.find((x) => x.id === avisosDemo.id);
+              if (item) { setAvisosDemo(null); abrirRevision(item, 'guardar'); }
+            }}
+            className="mt-2 text-sm font-medium text-amber-900 underline underline-offset-2 hover:text-amber-700"
+          >
+            Revisar la demo y los datos del diseño
           </button>
         </div>
       )}
@@ -345,7 +430,7 @@ export const AdminHistory: React.FC = () => {
                     <td colSpan={9} className="absolute inset-0 bg-white/80 backdrop-blur-sm z-10 flex items-center justify-center rounded-lg">
                       <div className="flex items-center gap-3">
                         <Loader2 className="w-5 h-5 text-amber-500 animate-spin" />
-                        <span className="text-sm font-medium text-amber-700">Generando página SEO con IA...</span>
+                        <span className="text-sm font-medium text-amber-700">Generando página SEO...</span>
                       </div>
                     </td>
                   )}
@@ -462,8 +547,9 @@ export const AdminHistory: React.FC = () => {
                       )}
                       {item.starred && item.slug && (
                         <a
-                          // La versión en inglés de la misma página (/en/catalogo/…).
-                          href={`${baseUrl}/en/catalogo/${item.slug}`}
+                          // La versión en inglés de la misma página. Su carpeta va en inglés
+                          // (/en/catalogo/quinceanera/…): el servidor manda la dirección exacta.
+                          href={`${baseUrl}${item.slug_en || `/en/catalogo/${item.slug}`}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="p-2 bg-emerald-50 text-emerald-700 rounded-lg hover:bg-emerald-200 transition-colors"
@@ -471,6 +557,17 @@ export const AdminHistory: React.FC = () => {
                         >
                           <Languages className="w-4 h-4" />
                         </a>
+                      )}
+                      {item.starred && item.slug && (
+                        <button
+                          type="button"
+                          onClick={() => abrirRevision(item, 'guardar')}
+                          disabled={actionLoading === item.id || isGeneratingSEO === item.id}
+                          className="p-2 bg-sky-50 text-sky-700 rounded-lg hover:bg-sky-200 transition-colors disabled:opacity-50"
+                          title="Revisar los datos del diseño (evento, tema, nombre y demo)"
+                        >
+                          <SlidersHorizontal className="w-4 h-4" />
+                        </button>
                       )}
                       <button
                         onClick={() => handleStarClick(item)}
@@ -509,48 +606,119 @@ export const AdminHistory: React.FC = () => {
         </div>
       )}
 
-      {showConfirmModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setShowConfirmModal(null)}>
+      {revision && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setRevision(null)}>
           <div
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden"
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden max-h-[92vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 px-6 py-4 border-b border-amber-100 bg-gradient-to-r from-amber-50 to-orange-50">
               <div className="w-10 h-10 bg-gradient-to-br from-amber-400 to-orange-500 rounded-xl flex items-center justify-center">
-                <Sparkles className="w-5 h-5 text-white" />
+                <SlidersHorizontal className="w-5 h-5 text-white" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-gray-800">Agregar al Catálogo Público</h2>
-                <p className="text-sm text-amber-700">{showConfirmModal.title || showConfirmModal.filename}</p>
+                <h2 className="text-lg font-semibold text-gray-800">{revision.modo === 'publicar' ? 'Agregar al Catálogo Público' : 'Datos del diseño'}</h2>
+                <p className="text-sm text-amber-700">{revision.item.title || revision.item.filename}</p>
               </div>
             </div>
 
-            <div className="p-6">
-              <div className="flex items-start gap-3 mb-4">
-                <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-                <p className="text-sm text-gray-600 leading-relaxed">
-                  ¿Confirmas que deseas agregar esta invitación al catálogo público? Esto activará la generación automática de su página de ventas y metadatos SEO utilizando la IA de Gemini. El proceso puede demorar entre 5 y 10 segundos debido a la redacción asíncrona de los contenidos.
-                </p>
-              </div>
-              <div className="bg-gray-50 rounded-xl p-3 text-xs text-gray-500 space-y-1">
-                <p><span className="font-medium text-gray-700">Tipo:</span> {showConfirmModal.event_type || 'Sin tipo'}</p>
-                <p><span className="font-medium text-gray-700">Tema:</span> {showConfirmModal.theme || 'Sin tema'}</p>
-                <p><span className="font-medium text-gray-700">Archivo:</span> {showConfirmModal.filename}</p>
-              </div>
+            <div className="p-6 space-y-4">
+              {!revision.datos ? (
+                revision.error ? (
+                  <p className="text-sm text-red-600">{revision.error}</p>
+                ) : (
+                  <p className="text-sm text-gray-500 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Leyendo los datos del diseño…</p>
+                )
+              ) : (
+                <>
+                  <p className="text-sm text-gray-600 leading-relaxed">
+                    {revision.modo === 'publicar'
+                      ? 'Revisa cómo se publica este diseño. Con el tipo de evento, el tema y el nombre se arman la dirección, el título y la descripción de su página.'
+                      : 'Con el tipo de evento, el tema y el nombre se arman la dirección, el título y la descripción de la página. Si cambian, la dirección anterior sigue redirigiendo a la nueva.'}
+                  </p>
+
+                  {revision.datos.avisos.length > 0 && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
+                      <p className="text-sm font-semibold text-amber-800 mb-1 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4" />
+                        Revisa la demo antes de publicarla
+                      </p>
+                      <ul className="text-sm text-amber-800 space-y-1 list-disc pl-5">
+                        {revision.datos.avisos.map((a, i) => <li key={i}>{a.mensaje}</li>)}
+                      </ul>
+                      <p className="text-xs text-amber-700 mt-2">Si la demo está mal, corrige el archivo y cárgalo abajo: el anterior queda respaldado en el servidor.</p>
+                    </div>
+                  )}
+
+                  <label className="block">
+                    <span className="text-sm font-medium text-gray-700">Tipo de evento</span>
+                    <select
+                      value={formulario.event}
+                      onChange={(e) => setFormulario((f) => ({ ...f, event: e.target.value }))}
+                      className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-sm bg-white"
+                    >
+                      {Object.entries(revision.datos.eventos).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                      {!revision.datos.eventos[formulario.event] && <option value={formulario.event}>{revision.item.event_type || formulario.event}</option>}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="text-sm font-medium text-gray-700">Tema del diseño</span>
+                    <select
+                      value={formulario.theme}
+                      onChange={(e) => setFormulario((f) => ({ ...f, theme: e.target.value }))}
+                      className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-sm bg-white"
+                    >
+                      <option value="">Sin tema</option>
+                      {revision.datos.temas.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="text-sm font-medium text-gray-700">Nombre del diseño</span>
+                    <input
+                      type="text"
+                      value={formulario.design_name}
+                      maxLength={60}
+                      onChange={(e) => setFormulario((f) => ({ ...f, design_name: e.target.value }))}
+                      className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-sm"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="text-sm font-medium text-gray-700">Corregir la demo (opcional)</span>
+                    <input
+                      type="file"
+                      accept=".html,text/html"
+                      onChange={(e) => leerDemoElegida(e.target.files?.[0])}
+                      className="mt-1 w-full text-sm text-gray-500 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-pink-50 file:text-pink-600 file:text-sm file:font-medium"
+                    />
+                    {formulario.nombreArchivo && <p className="text-xs text-amber-700 mt-1">Se reemplazará la demo por «{formulario.nombreArchivo}». El archivo actual queda respaldado.</p>}
+                  </label>
+
+                  <div className="bg-gray-50 rounded-xl p-3 text-xs text-gray-500 space-y-1">
+                    <p><span className="font-medium text-gray-700">Dirección actual:</span> {revision.datos.direccion || 'aún sin publicar'}</p>
+                    <p><span className="font-medium text-gray-700">Título actual:</span> {revision.datos.titulo}</p>
+                    <p><span className="font-medium text-gray-700">Encabezado actual:</span> {revision.datos.h1}</p>
+                    <p><span className="font-medium text-gray-700">Archivo:</span> {revision.datos.filename}</p>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="flex gap-3 px-6 py-4 bg-gray-50 border-t border-gray-100">
               <button
-                onClick={() => setShowConfirmModal(null)}
+                onClick={() => setRevision(null)}
                 className="flex-1 px-4 py-2.5 rounded-xl text-sm font-medium bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 transition-colors"
               >
                 Cancelar
               </button>
               <button
                 onClick={handleConfirmSEO}
-                className="flex-1 px-4 py-2.5 rounded-xl text-sm font-medium bg-gradient-to-r from-amber-500 to-orange-500 text-white hover:from-amber-600 hover:to-orange-600 transition-all shadow-lg shadow-amber-200"
+                disabled={!revision.datos}
+                className="flex-1 px-4 py-2.5 rounded-xl text-sm font-medium bg-gradient-to-r from-amber-500 to-orange-500 text-white hover:from-amber-600 hover:to-orange-600 transition-all shadow-lg shadow-amber-200 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Confirmar y Generar
+                {revision.modo === 'publicar' ? 'Confirmar y Generar' : 'Guardar cambios'}
               </button>
             </div>
           </div>

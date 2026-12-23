@@ -223,6 +223,8 @@ export interface CatalogoItem {
   user_data: string | null;
   starred: boolean;
   slug: string | null;
+  // La versión en inglés de la misma página ("/en/catalogo/quinceanera/…"): su carpeta va en inglés.
+  slug_en?: string | null;
   seo_title?: string | null;
   meta_description?: string | null;
   h1?: string | null;
@@ -282,7 +284,77 @@ export const deleteCatalogoItem = async (id: number): Promise<void> => {
   }
 };
 
-export const generateSEO = async (id: number): Promise<{ success: boolean; slug: string }> => {
+export interface AvisoDeDemo {
+  tipo: string;
+  mensaje: string;
+}
+
+/** Lo que el administrador revisa antes de publicar: lo detectado, lo que saldría de ello y los avisos de la demo. */
+export interface RevisionDeDiseno {
+  id: number;
+  filename: string;
+  publicado: boolean;
+  direccion: string;
+  event: string;
+  theme: string;
+  design_name: string;
+  titulo: string;
+  h1: string;
+  descripcion: string;
+  avisos: AvisoDeDemo[];
+  eventos: Record<string, string>;
+  temas: { key: string; label: string }[];
+}
+
+export interface CambiosDeDiseno {
+  event?: string;
+  theme?: string;
+  design_name?: string;
+  demo?: string;
+}
+
+export interface DisenoConfirmado {
+  success: boolean;
+  slug: string;
+  slugAnterior: string | null;
+  respaldo: string;
+  avisos: AvisoDeDemo[];
+  titulo: string;
+  h1: string;
+  descripcion: string;
+  event: string;
+  theme: string;
+  design_name: string;
+}
+
+export const getRevisionDiseno = async (id: number): Promise<RevisionDeDiseno> => {
+  const response = await fetch(`${API_BASE}/admin/catalogo/${id}/diseno`, { headers: getAdminHeaders() });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ error: 'No se pudieron leer los datos del diseño' }));
+    throw new Error(error.error || 'No se pudieron leer los datos del diseño');
+  }
+  return response.json();
+};
+
+/**
+ * Confirma el tipo de evento, el tema o el nombre del diseño (y, si se manda,
+ * reemplaza la demo por una corregida: el archivo anterior queda respaldado).
+ * La dirección, el título y el encabezado de la página salen de esos datos.
+ */
+export const confirmarDiseno = async (id: number, cambios: CambiosDeDiseno): Promise<DisenoConfirmado> => {
+  const response = await fetch(`${API_BASE}/admin/catalogo/${id}/diseno`, {
+    method: 'POST',
+    headers: { ...getAdminHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(cambios)
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ error: 'No se pudieron guardar los datos del diseño' }));
+    throw new Error(error.error || 'No se pudieron guardar los datos del diseño');
+  }
+  return response.json();
+};
+
+export const generateSEO = async (id: number): Promise<{ success: boolean; slug: string; avisos?: AvisoDeDemo[] }> => {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}/admin/catalogo/${id}/generate-seo`, {
@@ -423,6 +495,13 @@ export interface PlanConfig {
   iteration_credits: number;
   has_rsvp: number;
   price?: number | null;
+  // Precio y datos que se ven en las páginas del catálogo (campo adicional del administrador)
+  precio_web?: number | null;
+  invitaciones_web?: number | null;
+  extra_invitaciones?: number | null;
+  extra_precio?: number | null;
+  disenos_ia?: number | null;
+  cambios_diseno?: number | null;
   created_at: string;
 }
 

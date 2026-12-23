@@ -2,38 +2,45 @@
  * ============================================================================
  * PRODUCT PAGE SSR — página de producto del catálogo
  * ============================================================================
- * Implementación fiel de product-page-reference/product-page-reference.html
- * (v1.0) siguiendo product-page-dev-guide.md:
- *   - HTML 100% server-rendered (guía §2): sin JS, demo y FAQ con <details>.
- *   - 12 secciones del Doc + planes + related + explore (guía §6).
- *   - data-slot en los elementos que vienen de datos; data-hva en los CTAs
- *     (guía §10).
- *   - Related products y explore links SIEMPRE desde la BD, nunca inventados
- *     (guía §7); se ocultan si no hay suficientes reales.
- *   - Un solo @graph con Organization, WebSite, WebPage, BreadcrumbList (4
- *     niveles), ImageObject, Product (offers solo con precio) y FAQPage
- *     (guía §8). Nunca ratings ni Event.
- *   - Sin tokens {{ }} ni palabras prohibidas en texto visible (guía §5).
+ * La página se arma completa en el servidor en cada visita (nada de JS para el
+ * contenido) con lo que dice el DISEÑO real:
+ *
+ *   - Título, H1, descripción y textos de la zona de diseño salen del perfil
+ *     del diseño (designProfile.js): dos diseños no comparten sus frases.
+ *   - Los planes, sus precios y lo que incluye cada uno salen del ADMIN
+ *     (Configuración de Planes → "Precio y datos en la web", sitePlans.js).
+ *     Cada plan lleva su enlace de pago; los que envían mensajes de texto
+ *     piden el celular y el permiso antes de pagar (mismo aviso del sitio de
+ *     precios).
+ *   - Las preguntas frecuentes se arman con los datos de los planes: ninguna
+ *     respuesta promete algo de un plan que no lo tiene.
+ *   - Encabezado, pie, aviso de cookies y medición son el marco común
+ *     (brand.js): se agregan al entregar la página, fuera de <main>.
+ *   - Diseños parecidos y tipos de evento salen SIEMPRE de la base, nunca se
+ *     inventan; si no hay, la sección no se muestra.
+ *
+ * Marca `<!--dz-->…<!--/dz-->` la zona de diseño: es el texto que la puerta de
+ * unicidad (uniqueness.js) compara entre diseños.
  * ============================================================================
  */
-import { readFileSync } from 'fs';
+import { readFileSync, existsSync, statSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { hasOgScreenshot, ogScreenshotFile } from '../screenshotService.js';
-import { extraerPerfilDiseno, construirSeoDesdePerfil, construirZonaDeDiseno, notaDeSeccion, eventoEnFrase, sujetoDeEvento, nombreDeSeccion, frasesDelDiseno } from './designProfile.js';
-// import { PLANES_PUBLICOS } from './sitePlans.js'; — NO: los planes salen del
-// ADMIN (plan_config, dinámicos) como el usuario pidió. sitePlans.js queda
-// solo como referencia del sitio de precios.
+import { imagenHero, imagenCompartir, textoDeImagen, limpiarVersiones, imagenesDelDiseno } from './imagenesDiseno.js';
+import { asegurarImagenesDeDiseno } from '../screenshotService.js';
+import { perfilVigente, construirSeoDesdePerfil, construirZonaDeDiseno, notaDeSeccion, eventoEnFrase, esXv, nombreDelDiseno, frasesParaCitar, nombreDeQuienCelebra, listaColores } from './designProfile.js';
+import { planesPublicos, tituloDePlan, lineasDe, precioDesde, planDeIA, dinero, enlaceCalculadora, enlaceDePago, NOTA_MONEDA, PAGO_BASE, COTIZACION_BASE } from './sitePlans.js';
 import { eventoEnIngles, alIngles } from './catalogLang.js';
+import { RAIZ_DATOS } from './raizDatos.js';
+import { conChrome, datosDeChrome, MARCA, NOMBRE_PLAN_EN, CARPETA_EN, LOGO_URL } from './brand.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const BRAND_NAME = 'Invitaciones Modernas';
 export const DEFAULT_PUBLIC_URL = 'https://generador.invitacionesmodernas.com';
 
-// CSS compartido (una sola lectura, cacheado) — copia exacta del reference
+// CSS compartido (una sola lectura, cacheado)
 let _css = null;
 const css = () => {
-  if (!_css) {
+  if (_css === null) {
     try { _css = readFileSync(join(__dirname, 'product-page.css'), 'utf8'); }
     catch { _css = ''; }
   }
@@ -55,12 +62,6 @@ const stripDates = (t) => String(t || '')
   .replace(/,?\s+a\s+las?\s+\d{1,2}[:.]\d{2}\s*(hrs?|horas?)?/gi, '')
   .replace(/\s{2,}/g, ' ').trim();
 
-const sanitizeHtml = (html) => String(html || '')
-  .replace(/<script[\s\S]*?<\/script>/gi, '')
-  .replace(/<style[\s\S]*?<\/style>/gi, '')
-  .replace(/\son\w+\s*=\s*"[^"]*"/gi, '')
-  .replace(/javascript:/gi, '');
-
 // slug-segmento del evento: "Boda"→"boda", "XV años"→"xv-anos"
 const slugify = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 export const eventKeyOf = (item) => {
@@ -68,240 +69,296 @@ export const eventKeyOf = (item) => {
   if (slug.includes('/')) return slug.split('/')[0];
   return slugify(item.event_type) || 'invitacion';
 };
+const quitarMarca = (t) => stripDates(String(t || '').replace(/\s*\|\s*(Invitaciones Modernas|Personal[ií]zala)\s*$/i, '').trim());
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
-const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-const dateOnly = (s) => { const m = String(s || '').match(/(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]}` : new Date().toISOString().slice(0, 10); };
-const humanDate = (s) => { const m = String(s || '').match(/(\d{4})-(\d{2})-(\d{2})/); return m ? `${parseInt(m[3], 10)} de ${MESES[parseInt(m[2], 10) - 1]} de ${m[1]}` : ''; };
+/** La fecha (año-mes-día) de un instante en el horario de México. */
+const fechaMexico = (ms) => {
+  const partes = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms));
+  const v = (t) => partes.find((p) => p.type === t).value;
+  return `${v('year')}-${v('month')}-${v('day')}`;
+};
 
-// gradiente SVG como placeholder de imagen de tarjeta (mismo patrón del reference)
+/**
+ * Última actualización de un diseño (año-mes-día): la más reciente entre el
+ * alta y la última corrección de la demo, en la fecha de México (el servidor
+ * guarda las horas en UTC). La usan la página ("Última actualización" y
+ * dateModified) y el mapa del sitio (lastmod).
+ */
+export function ultimaModificacion(item) {
+  const creada = item?.created_at ? Date.parse(String(item.created_at).replace(' ', 'T') + 'Z') : Date.now();
+  let fecha = fechaMexico(Number.isFinite(creada) ? creada : Date.now());
+  if (item?.filename) {
+    try {
+      const d = fechaMexico(statSync(join(RAIZ_DATOS, 'storage', 'historico', item.filename)).mtimeMs);
+      if (d > fecha) fecha = d;
+    } catch { /* sin archivo: queda la fecha del alta */ }
+  }
+  return fecha;
+}
+
+// gradiente SVG como placeholder de imagen de tarjeta
+const colorValido = (c) => (/^#[0-9a-f]{6}$/i.test(String(c || '')) ? c : '');
 const gradientPlaceholder = (c1, c2) => {
-  const a = /^#([0-9a-f]{6})$/i.test(String(c1 || '')) ? c1 : '#F0E5D9';
-  const b = /^#([0-9a-f]{6})$/i.test(String(c2 || '')) ? c2 : '#A1576A';
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 5'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/></linearGradient></defs><rect width='4' height='5' fill='url(%23g)'/></svg>`;
+  const a = colorValido(c1) || '#F0E5D9';
+  const b = colorValido(c2) || '#A1576A';
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 39 76'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/></linearGradient></defs><rect width='39' height='76' fill='url(%23g)'/></svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, '%27').replace(/%22/g, '"')}`;
 };
 
 // ---------------------------------------------------------------------------
-// Detectar secciones incluidas desde el HTML de la invitación (guía §4:
-// "modules must come from the actual invitation file")
+// Secciones de la invitación: las que trae el diseño (de su perfil) y las que
+// se le pueden agregar. Lo que no trae ni se puede agregar se dice con guion.
 // ---------------------------------------------------------------------------
-const SECTION_LABELS = {
-  portada: { label: 'Portada con tu nombre', note: 'Presentación principal con tu nombre.' },
-  padres: { label: 'Mis padres', note: 'Un espacio para honrar a tus papás.' },
-  padrinos: { label: 'Mis padrinos', note: 'Nombres de cada pareja de padrinos.' },
-  countdown: { label: 'Cuenta regresiva', note: 'Días, horas y minutos para tu fiesta.' },
-  itinerario: { label: 'Itinerario', note: 'Misa, recepción, vals, cena y baile.' },
-  ubicacion: { label: 'Ubicación con mapa', note: 'El lugar y cómo llegar con un toque.' },
-  confirmacion: { label: 'Confirmación de asistencia', note: 'Tus invitados confirman desde la invitación.' },
-  galeria: { label: 'Galería de fotos', note: 'Tus fotos favoritas en una sola sección.' },
-  regalos: { label: 'Mesa de regalos', note: 'Tu lista de regalos o un mensaje especial.' },
-  vestimenta: { label: 'Código de vestimenta', note: 'Etiqueta, colores reservados y detalles.' },
-  corte: { label: 'Corte de honor', note: 'Damas y chambelanes.' },
-  detalles: { label: 'Detalles del evento', note: 'Información adicional de tu celebración.' }
+const SECCIONES = {
+  portada: 'Portada',
+  padres: 'Padres',
+  padrinos: 'Padrinos',
+  countdown: 'Cuenta regresiva',
+  itinerario: 'Itinerario',
+  ubicacion: 'Ubicación con mapa',
+  confirmacion: 'Confirmación de asistencia',
+  galeria: 'Galería de fotos',
+  regalos: 'Mesa de regalos',
+  vestimenta: 'Código de vestimenta',
+  corte: 'Corte de honor',
+  detalles: 'Detalles del evento'
 };
 const AGREGABLES = ['confirmacion', 'galeria', 'regalos', 'corte'];
 
-function detectarSecciones(html) {
-  if (!html) return { incluidas: [], agregables: [], tipos: new Set(), keyLabel: '', includedLabel: '' };
-  const tipos = new Set();
-  const ids = html.match(/data-gemini-id="([a-z]+)/g) || [];
-  ids.forEach((m) => { const t = m.replace(/data-gemini-id="/, ''); if (SECTION_LABELS[t]) tipos.add(t); });
-  const sections = html.match(/<section[^>]*data-gemini-id="([a-z]+)/g) || [];
-  sections.forEach((s) => { const m = s.match(/data-gemini-id="([a-z]+)/); if (m && SECTION_LABELS[m[1]]) tipos.add(m[1]); });
-
-  const incluidas = [...tipos].filter((t) => !AGREGABLES.includes(t)).map((t) => SECTION_LABELS[t]);
-  const agregables = AGREGABLES.filter((t) => !tipos.has(t)).map((t) => SECTION_LABELS[t]);
-  const keyLabel = incluidas.slice(0, 3).map((s) => s.label.split(' con')[0].split(' de ')[0]).join(', ');
-  const includedLabel = incluidas.map((s) => s.label).join(', ');
-  return { incluidas, agregables, tipos, keyLabel, includedLabel };
+function clasificarSecciones(html, perfil) {
+  const incluidas = (perfil?.sections_actual || []).map((s) => s.key).filter((k) => SECCIONES[k]);
+  const tipos = new Set(incluidas);
+  // Sin perfil guardado, las secciones se leen del HTML de la invitación.
+  if (!tipos.size && html) {
+    for (const m of html.matchAll(/<section[^>]*data-gemini-id="([a-z]+)/g)) if (SECCIONES[m[1]]) tipos.add(m[1]);
+    for (const m of html.matchAll(/data-gemini-id="([a-z]+)/g)) if (SECCIONES[m[1]]) tipos.add(m[1]);
+  }
+  const todas = [...tipos];
+  const agregables = AGREGABLES.filter((k) => !tipos.has(k));
+  const sin = Object.keys(SECCIONES).filter((k) => !tipos.has(k) && !agregables.includes(k));
+  return { todas, agregables, sin, tiene: (k) => tipos.has(k) };
 }
 
-// ---------------------------------------------------------------------------
-// Planes (desde la BD o defaults de 3 — guía §6: "Three plans only")
-// ---------------------------------------------------------------------------
-const PLAN_DEFAULTS = [
-  { key: 'catalogo', name: 'Plan Catálogo', featured: false, designs: 5, changes: 10 },
-  { key: 'creativa', name: 'Plan Creativa', featured: true, designs: 7, changes: 14 },
-  { key: 'premium', name: 'Plan Premium', featured: false, designs: 10, changes: 20 }
-];
-
-// El mismo plan puede estar con el código de Laravel ("catalog", "creative") o
-// con el del generador ("catalogo", "creativa"): el orden de la cuadrícula y el
-// plan recomendado no dependen de cuál se use.
-function rangoDePlan(slug) {
-  const s = String(slug || '').toLowerCase();
-  if (/^cat/.test(s)) return 1;
-  if (/^creativ/.test(s)) return 2;
-  if (/^premium/.test(s)) return 3;
-  return 4;
-}
-
-function getPlanes(db) {
-  // TODOS los planes configurados en el admin (1..N): la página refleja la
-  // tabla plan_config tal cual en cada request — si el admin crea, borra o
-  // edita planes, el catálogo lo muestra sin tocar código. La cuadrícula se
-  // adapta al número de planes (CSS auto-fit). Fallback a los 3 defaults
-  // solo si la tabla está vacía (instalación fresca).
-  try {
-    const rows = db.prepare('SELECT * FROM plan_config ORDER BY created_at, rowid').all();
-    if (rows.length) {
-      // Un 0 configurado se respeta: antes "0 || 5" lo convertía en 5 y el plan
-      // se anunciaba con diseños y cambios que no incluye.
-      const numero = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-      return rows.map((r) => ({
-        key: r.plan_slug, name: r.plan_name || r.plan_slug,
-        featured: rangoDePlan(r.plan_slug) === 2,
-        designs: numero(r.generation_credits), changes: numero(r.iteration_credits),
-        price: r.price ?? null, url: 'https://app.invitacionesmodernas.com/app/planes'
-      })).sort((a, b) => rangoDePlan(a.key) - rangoDePlan(b.key));
-    }
-  } catch { /* usar defaults */ }
-  return PLAN_DEFAULTS.map((p) => ({ ...p, price: null, url: 'https://app.invitacionesmodernas.com/app/planes' }));
-}
+// Las imágenes propias del diseño (foto del héroe e imagen para compartir)
+// viven en imagenesDiseno.js: allí se buscan y allí se generan si faltan.
 
 // ---------------------------------------------------------------------------
-// FAQ — 13 preguntas con respuestas ALINEADAS A LOS PLANES REALES (F6):
-// ninguna promesa aplica a "todos los planes" cuando es de un plan concreto.
-// Al menos 2 respuestas mencionan el tema o los colores del diseño (F1).
+// Diseños parecidos (scoring sobre la base, nunca enlaces inventados).
+// Puntúan primero los del mismo evento; se agregan colores, tema y etiquetas
+// para ordenarlos. Si hay de otro evento con el mismo tema o colores, va uno.
 // ---------------------------------------------------------------------------
-function buildFaqs(modulos, eventoLabel, zona = null) {
-  const tiene = (t) => modulos.tipos.has(t);
-  const tema = zona?.tema || '';
-  const temaLow = tema ? tema.toLowerCase() : '';
-  const colores = zona?.colores || '';
-  const rsvp = tiene('confirmacion')
-    ? 'Sí, con el Plan Creativo o el Plan Premium tus invitados confirman su asistencia desde la propia invitación y tú ves la lista de respuestas.'
-    : 'La confirmación de asistencia se incluye en los planes Creativo y Premium; este diseño se puede complementar con ella manteniendo el mismo estilo.';
-  const mapa = tiene('ubicacion')
-    ? `Sí. La sección de ubicación muestra el lugar de la fiesta con un mapa que tus invitados abren con un toque${temaLow ? `, integrado al estilo ${temaLow} del diseño` : ''}.`
-    : 'Puedes agregar una sección de ubicación con mapa que tus invitados abren con un toque.';
-  const countdown = tiene('countdown')
-    ? `Sí, incluye una cuenta regresiva que se actualiza sola cada vez que tus invitados abren el enlace${colores ? `, con los tonos ${colores} del diseño` : ''}.`
-    : 'Puedes agregar una cuenta regresiva que se actualiza sola hasta la fecha de tu evento.';
-
-  return [
-    { q: '¿Puedo personalizar esta invitación digital?', a: `Sí. Cambias los nombres, la fecha, los horarios, los lugares, los nombres de los padres y padrinos, tus fotos y cada texto, y ves el resultado antes de compartirla.` },
-    { q: '¿Hay límite de invitados?', a: 'Sí: Creativo hasta 100 y Premium hasta 200 (+2 USD por cada 25 extra).' },
-    { q: '¿Puedo cambiar los colores?', a: `En los planes Creativo y Premium${colores ? `; este diseño combina ${colores}` : ''}.` },
-    { q: '¿Puedo agregar o quitar secciones?', a: 'Sí. Confirmación de asistencia y galería: planes Creativo y Premium.' },
-    { q: '¿Puedo cambiar solo una sección?', a: 'Sí: 10 cambios con Creativo y 20 con Premium, dejando el resto del diseño igual.' },
-    { q: '¿Puedo crear una invitación completamente nueva con IA?', a: 'Sí: Creativo incluye 2 rediseños y Premium 10 — describes tu fiesta y la IA crea el diseño.' },
-    { q: '¿Mis invitados pueden confirmar asistencia desde la invitación?', a: rsvp },
-    { q: '¿La invitación incluye un mapa?', a: mapa },
-    { q: '¿Puedo agregar fotos?', a: 'Sí. Puedes subir tus fotos favoritas; con los planes Creativo y Premium también puedes agregar una galería completa.' },
-    { q: '¿Puedo hacer la invitación bilingüe?', a: 'Sí. Puedes escribir los textos en español y en inglés para que todos tus invitados entiendan cada detalle.' },
-    { q: '¿Puedo compartirla por mensaje de texto o WhatsApp?', a: 'Tu enlace se comparte con cualquier plan; el envío automático (SMS, y WhatsApp en Premium) va con Creativo y Premium.' },
-    { q: '¿Se ve bien en el celular?', a: `Sí. Está diseñada primero para el celular${temaLow ? ` y el tema de ${temaLow} se ve igual de bien en pantallas grandes` : ''}.` },
-    { q: '¿Mis invitados necesitan descargar una app?', a: 'No. La invitación se abre en el navegador del teléfono al tocar el enlace, sin descargas ni registros.' }
-  ];
-}
-
-// ---------------------------------------------------------------------------
-// Related products (guía §7 — scoring sobre la BD, nunca links inventados)
-// ---------------------------------------------------------------------------
+const tokens = (s) => [...new Set(String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9ñ]+/).filter((t) => t.length > 2 && !['los', 'las', 'con', 'para'].includes(t)))];
 function getRelated(db, item, limit = 4) {
   let rows;
   try {
-    rows = db.prepare('SELECT filename, title, event_type, theme, colors, tags, slug, primary_color, secondary_color FROM catalogo WHERE starred = 1 AND slug IS NOT NULL').all();
+    rows = db.prepare('SELECT filename, title, seo_title, event_type, theme, colors, tags, slug, design_profile, primary_color, secondary_color FROM catalogo WHERE starred = 1 AND slug IS NOT NULL').all();
   } catch { return []; }
-  const colorTokens = (s) => [...new Set(String(s || '').toLowerCase().split(/[,/]|\sy\s/).map((t) => t.trim()).filter((t) => t.length > 2 && !['los', 'las', 'con'].includes(t)))];
   const curEvent = eventKeyOf(item);
-  const curTheme = String(item.theme || '').toLowerCase().trim();
-  const curColors = colorTokens(item.colors);
-  const curTags = new Set((parseJson(item.tags, []) || []).map((t) => String(t).toLowerCase()));
+  const curTheme = new Set(tokens(item.theme));
+  const curColors = new Set(tokens(item.colors));
+  const curTags = new Set((parseJson(item.tags, []) || []).map((t) => String(t).toLowerCase().trim()).filter(Boolean));
 
-  const candidates = rows
-    .filter((r) => r.slug && r.slug !== item.slug)
-    .map((r) => {
-      const ev = eventKeyOf(r);
-      const sameEvent = ev === curEvent;
-      const sameTheme = curTheme && String(r.theme || '').toLowerCase().trim() === curTheme;
-      const colors = colorTokens(r.colors);
-      const sharesColor = curColors.some((c) => colors.some((cc) => cc === c || (c.length > 3 && cc.includes(c))));
-      const sharesStyle = (parseJson(r.tags, []) || []).some((t) => curTags.has(String(t).toLowerCase()));
-      let score = 0;
-      if (sameEvent && sameTheme) score += 3;
-      else if (sameEvent && sharesColor) score += 2;
-      else if (sameEvent && sharesStyle) score += 2;
-      else if (!sameEvent && sameTheme) score += 1;
-      else if (!sameEvent && sharesColor) score += 1;
-      let label = 'Otro evento · mismo tema';
-      if (sameEvent && sameTheme) label = 'Mismo evento · estilo similar';
-      else if (sameEvent && sharesColor) label = 'Mismo evento · mismos colores';
-      else if (sameEvent) label = 'Mismo evento · otro tema';
-      else if (sameTheme) label = 'Otro evento · mismo tema';
-      else if (sharesColor) label = 'Otro evento · mismos colores';
-      return { row: r, sameEvent, score, label };
-    })
-    .filter((c) => c.score > 0)
-    .sort((a, b) => b.score - a.score);
+  const candidatos = rows.filter((r) => r.slug && r.slug !== item.slug).map((r) => {
+    const sameEvent = eventKeyOf(r) === curEvent;
+    const tema = tokens(r.theme);
+    const colores = tokens(r.colors);
+    const sharesTheme = tema.some((t) => curTheme.has(t));
+    const sharesColor = colores.some((c) => curColors.has(c));
+    const sharesTag = (parseJson(r.tags, []) || []).some((t) => curTags.has(String(t).toLowerCase().trim()));
+    let score = 0;
+    if (sameEvent) score += 2;
+    if (sharesTheme) score += 2;
+    if (sharesColor) score += 1;
+    if (sharesTag) score += 1;
+    let label;
+    if (sameEvent) label = sharesTheme ? 'Mismo evento y tema' : sharesColor ? 'Mismo evento, mismos colores' : 'Mismo evento, otro tema';
+    else label = sharesTheme ? 'Mismo tema, otro evento' : sharesColor ? 'Mismos colores, otro evento' : 'Otro tipo de evento';
+    return { row: r, sameEvent, score, label };
+  });
 
-  // top N con máximo limit-1 del mismo evento (para garantizar variedad)
-  const picked = [];
-  let sameEventCount = 0;
-  for (const c of candidates) {
-    if (picked.length >= limit) break;
-    if (c.sameEvent && sameEventCount >= limit - 1) continue;
-    if (c.sameEvent) sameEventCount++;
-    picked.push(c);
-  }
-  return picked;
+  const orden = (lista) => lista.sort((a, b) => b.score - a.score || String(a.row.created_at || a.row.slug).localeCompare(String(b.row.created_at || b.row.slug)));
+  const mismos = orden(candidatos.filter((c) => c.sameEvent));
+  const otros = orden(candidatos.filter((c) => !c.sameEvent && c.score > 0));
+  const escogidos = [];
+  // Hasta limit-1 del mismo evento y, si lo hay, uno de otro evento.
+  for (const c of mismos) { if (escogidos.length >= limit - 1) break; escogidos.push(c); }
+  if (otros.length && escogidos.length < limit) escogidos.push(otros[0]);
+  for (const c of mismos) { if (escogidos.length >= limit) break; if (!escogidos.includes(c)) escogidos.push(c); }
+  return escogidos;
+}
+
+/** El nombre corto de un diseño para su tarjeta (aquí y en el listado): el que guarda su perfil o, si no, su título limpio. */
+export function nombreDeTarjeta(r) {
+  const perfil = parseJson(r.design_profile, null);
+  if (perfil && perfil.design_name) return String(perfil.design_name);
+  const t = quitarMarca(r.seo_title || r.title || 'Invitación digital').replace(/^Invitaci[oó]n Digital\s+/i, '');
+  return cap(t);
 }
 
 // ---------------------------------------------------------------------------
-// Explore links (guía §7: solo hubs con >=2 productos publicados)
+// Tipos de evento (solo los que tienen 2 o más diseños publicados)
 // ---------------------------------------------------------------------------
-const EVENT_LABELS = { boda: 'Invitaciones de boda', 'xv-anos': 'Invitaciones de XV años', cumpleanos: 'Invitaciones de cumpleaños', 'baby-shower': 'Invitaciones de baby shower', bautizo: 'Invitaciones de bautizo', graduacion: 'Invitaciones de graduación' };
-// Lo mismo para el catálogo en inglés (el español no cambia).
-const EVENT_LABELS_EN = { boda: 'Wedding invitations', 'xv-anos': 'Sweet Fifteen invitations', cumpleanos: 'Birthday invitations', 'baby-shower': 'Baby Shower invitations', bautizo: 'Baptism invitations', graduacion: 'Graduation invitations' };
+const EVENT_LABELS = { boda: 'Invitaciones de boda', 'xv-anos': 'Invitaciones de XV años', cumpleanos: 'Invitaciones de cumpleaños', 'baby-shower': 'Invitaciones de baby shower', bautizo: 'Invitaciones de bautizo', graduacion: 'Invitaciones de graduación', comunion: 'Invitaciones de primera comunión', confirmacion: 'Invitaciones de confirmación' };
+const EVENT_LABELS_EN = { boda: 'Wedding invitations', 'xv-anos': 'Quinceañera invitations', cumpleanos: 'Birthday invitations', 'baby-shower': 'Baby Shower invitations', bautizo: 'Baptism invitations', graduacion: 'Graduation invitations', comunion: 'First Communion invitations', confirmacion: 'Confirmation invitations' };
 export function getExploreEvents(db, lang = 'es') {
   try {
     const rows = db.prepare('SELECT event_type, slug FROM catalogo WHERE starred = 1 AND slug IS NOT NULL').all();
     const counts = new Map();
-    rows.forEach((r) => {
-      const k = eventKeyOf(r);
-      counts.set(k, (counts.get(k) || 0) + 1);
+    rows.forEach((r) => { const k = eventKeyOf(r); counts.set(k, (counts.get(k) || 0) + 1); });
+    return [...counts.entries()].filter(([, n]) => n >= 2).map(([k, n]) => {
+      const nombre = rows.find((r) => eventKeyOf(r) === k)?.event_type;
+      const label = lang === 'en'
+        ? (EVENT_LABELS_EN[k] || `${eventoEnIngles(nombre) || alIngles(nombre) || 'Invitation'} invitations`)
+        : (EVENT_LABELS[k] || (nombre ? `Invitaciones de ${eventoEnFrase(nombre)}` : 'Invitaciones'));
+      // En inglés la carpeta del evento también va en inglés (/en/catalogo/quinceanera/).
+      return { key: k, url: lang === 'en' ? `/en/catalogo/${CARPETA_EN[k] || k}/` : `/catalogo/${k}/`, label, n };
     });
-    if (lang === 'en') {
-      return [...counts.entries()]
-        .filter(([, n]) => n >= 2)
-        .map(([k]) => {
-          const nombre = rows.find((r) => eventKeyOf(r) === k)?.event_type;
-          return { key: k, url: `/en/catalogo/${k}/`, label: EVENT_LABELS_EN[k] || `${eventoEnIngles(nombre) || alIngles(nombre) || 'Invitation'} invitations` };
-        });
-    }
-    return [...counts.entries()]
-      .filter(([, n]) => n >= 2)
-      .map(([k, n]) => ({ key: k, url: `/catalogo/${k}/`, label: EVENT_LABELS[k] || (rows.find((r) => eventKeyOf(r) === k)?.event_type ? `Invitaciones de ${eventoEnFrase(rows.find((r) => eventKeyOf(r) === k).event_type)}` : 'Invitaciones'), n }));
   } catch { return []; }
 }
 
+/**
+ * La dirección en inglés del mismo diseño (su carpeta y su nombre traducidos
+ * si ya los tiene). Acepta "/catalogo/<evento>/<slug>", "/en/catalogo/…",
+ * "<evento>/<slug>" o la dirección completa ("https://…/catalogo/…"). Para el
+ * listado (sin evento ni diseño) da "/en/catalogo/".
+ */
+export function rutaEnDe(item, requestPath) {
+  let partes = String(requestPath || '').replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+/, '').split('/').filter(Boolean);
+  if (partes[0] === 'en') partes = partes.slice(1);
+  if (partes[0] === 'catalogo') partes = partes.slice(1);
+  const evento = partes[0] || '';
+  const resto = partes.slice(1).join('/');
+  if (!evento && !resto) return '/en/catalogo/';
+  const slugEn = String(item.slug_en || '').split('/').filter(Boolean).pop() || resto;
+  return `/en/catalogo/${CARPETA_EN[evento] || evento}/${slugEn}`;
+}
+
 // ---------------------------------------------------------------------------
-// Renderer principal — espejo de product-page-reference.html
+// Preguntas frecuentes: se arman con los datos de los planes y del diseño.
+// ---------------------------------------------------------------------------
+// Siete preguntas, cortas y armadas con los datos de los planes y del diseño.
+// Lo que ya dicen la sección de planes y los paneles de arriba (qué incluye
+// cada plan, cómo se piden cambios a la IA) no se repite aquí: dos diseños
+// del mismo evento no deben quedar con el mismo texto.
+function construirFaqs({ planes, secciones, zona, tuEvento, datos }) {
+  const ia = planes.filter((p) => p.aiDesigns > 0);
+  const cambios = planes.filter((p) => p.changes > 0);
+  const traeConfirmacion = (p) => p.incluye.some((l) => /confirmaci[oó]n de asistencia/i.test(l));
+  // Un plan que trae "todo lo del plan anterior" también lo hereda.
+  const rsvp = planes.filter((p, i) => traeConfirmacion(p) || (p.incluye.some((l) => /^todo lo del plan anterior/i.test(l)) && planes.slice(0, i).some(traeConfirmacion)));
+  const sms = planes.filter((p) => p.sms);
+  const wa = planes.find((p) => p.incluye.some((l) => /WhatsApp/.test(l)));
+  const lista = (ps) => ps.map((p) => tituloDePlan(p)).join(', ').replace(/, ([^,]*)$/, ' y $1');
+  const con = zona.colores ? ` en ${zona.colores}` : '';
+  const agregables = secciones.agregables.map((k) => SECCIONES[k].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' o $1');
+  // La invitación no trae formulario de confirmación: lleva un botón que abre
+  // la respuesta en la app, y ahí el anfitrión ve quién confirmó.
+  const conConfirmacion = secciones.tiene('confirmacion');
+
+  const faqs = [
+    planes.length ? { q: `¿Cuánto cuesta una invitación de ${tuEvento} con este diseño?`, a: `Desde ${precioDesde(planes)}, con pago único: ${planes.map((p) => `${tituloDePlan(p)} a ${dinero(p.price)}`).join(', ').replace(/, ([^,]*)$/, ' y $1')}. Eliges el plan, pagas en línea y luego le pones tus datos en el editor. Todos usan este mismo diseño${con}.` } : null,
+    { q: '¿Puedo personalizar esta invitación?', a: `Sí. Cambias ${datos ? `${datos.replace(/ y /, ', ')} y textos` : 'nombres, fecha, horarios, lugar, padrinos, fotos y textos'}, y ves el resultado antes de compartirla${ia.length ? `. Con ${lista(ia)} también cambias los colores y las letras: esta invitación viene${con} y puedes ajustarla a tu decoración` : ''}.` },
+    { q: '¿Puedo agregar o quitar secciones de este diseño?', a: `Sí. Puedes quitar las que no uses${agregables ? ` y agregar ${agregables}` : ''}, todas con el mismo estilo${cambios.length ? `. Y si solo quieres cambiar una, con ${lista(cambios)} escribes qué quieres y la IA la rediseña sin mover el resto` : ''}.` },
+    planes.length ? { q: '¿Cuántas personas puedo invitar?', a: `${planes.map((p) => `${tituloDePlan(p)} incluye ${p.invites} invitaciones${p.blockSize > 0 ? ` y le agregas ${p.blockSize} por ${dinero(p.blockPrice)}` : ''}`).join('; ')}.` } : null,
+    rsvp.length
+      ? { q: '¿Mis invitados pueden confirmar su asistencia?', a: conConfirmacion
+        ? `Este diseño trae el botón de confirmar asistencia: tus invitados lo tocan, responden y tú ves quién confirmó en tu panel. Se activa con ${lista(rsvp)}.`
+        : `Este diseño no trae el botón de confirmar asistencia, pero puedes agregarlo; se activa con ${lista(rsvp)}.` }
+      : null,
+    { q: '¿Cómo comparto la invitación con mis invitados?', a: `Compartes el enlace por WhatsApp o por mensaje con cualquier plan; se abre en el navegador del teléfono, sin descargar nada${sms.length ? `. ${lista(sms)} ${sms.length === 1 ? 'incluye' : 'incluyen'} el envío por SMS` : ''}${wa ? `, y ${tituloDePlan(wa)} también los recordatorios automáticos` : ''}.` },
+    { q: '¿Puedo hacer la invitación en inglés?', a: 'Sí. Puedes escribir los textos en español, en inglés o en los dos idiomas para que todos tus invitados entiendan cada detalle.' }
+  ];
+  return faqs.filter(Boolean);
+}
+
+// ---------------------------------------------------------------------------
+// Datos estructurados
+// ---------------------------------------------------------------------------
+function jsonSeguro(obj) { return JSON.stringify(obj).replace(/</g, '\\u003c'); }
+
+const ORG_ID = 'https://invitacionesmodernas.com/#organization';
+const SITIO_ID = 'https://digital.invitacionesmodernas.com/#website';
+const ENLACES_SOCIALES = ['https://www.facebook.com/invitacionesmodernasusa/', 'https://www.instagram.com/invitacionesmodernasusa/', 'https://www.tiktok.com/@invitacionesmodernasusa', 'https://www.youtube.com/@invitacionesmodernasusa'];
+/** La organización y el sitio web: los mismos datos en todas las páginas del catálogo. */
+export function organizacionYSitio(publicUrl) {
+  return [
+    {
+      '@type': 'Organization', '@id': ORG_ID, name: MARCA.nombre, url: 'https://invitacionesmodernas.com/',
+      logo: { '@type': 'ImageObject', url: `${publicUrl}${LOGO_URL}`, width: 420, height: 129 },
+      image: `${publicUrl}${LOGO_URL}`,
+      telephone: '+1-623-208-6099',
+      contactPoint: { '@type': 'ContactPoint', telephone: '+1-623-208-6099', contactType: 'customer service', areaServed: 'US', availableLanguage: ['Spanish', 'English'] },
+      sameAs: ENLACES_SOCIALES
+    },
+    {
+      '@type': 'WebSite', '@id': SITIO_ID, url: 'https://digital.invitacionesmodernas.com/', name: MARCA.nombre,
+      publisher: { '@id': ORG_ID }, inLanguage: ['es-MX', 'en-US']
+    }
+  ];
+}
+
+function buildProductSchema(o) {
+  const paginaId = `${o.canonical}#webpage`;
+  const grafo = [
+    ...organizacionYSitio(o.publicUrl),
+    {
+      '@type': 'WebPage', '@id': paginaId, url: o.canonical, name: o.title, description: o.metaDesc,
+      isPartOf: { '@id': SITIO_ID }, about: { '@id': `${o.canonical}#product` },
+      workTranslation: { '@id': `${o.enUrl}#webpage` },
+      dateModified: o.dateModified, inLanguage: 'es-MX',
+      breadcrumb: { '@id': `${o.canonical}#breadcrumb` }
+    },
+    {
+      '@type': 'BreadcrumbList', '@id': `${o.canonical}#breadcrumb`,
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Inicio', item: 'https://digital.invitacionesmodernas.com/es-us/' },
+        { '@type': 'ListItem', position: 2, name: 'Catálogo', item: `${o.publicUrl}/catalogo/` },
+        { '@type': 'ListItem', position: 3, name: o.eventoLabel, item: `${o.publicUrl}/catalogo/${o.eventoKey}/` },
+        { '@type': 'ListItem', position: 4, name: o.nombre || o.h1, item: o.canonical }
+      ]
+    }
+  ];
+  // La imagen del producto: primero la foto de la invitación en el teléfono
+  // (si ya se generó) y luego la de compartir.
+  if (o.ogImage) {
+    grafo.push({ '@type': 'ImageObject', '@id': `${o.canonical}#image`, url: o.ogImage, width: 1200, height: 630, name: o.h1, description: o.heroAlt, inLanguage: 'es-MX', representativeOfPage: true });
+    grafo[2].primaryImageOfPage = { '@id': `${o.canonical}#image` };
+  }
+  const heroUrl = o.heroUrl || o.heroSrc;
+  if (heroUrl) {
+    grafo.push({ '@type': 'ImageObject', '@id': `${o.canonical}#hero`, contentUrl: heroUrl, width: o.heroAncho || 1170, height: o.heroAlto || 2280, name: o.h1, caption: o.heroAlt, inLanguage: 'es-MX' });
+  }
+  const imagenes = [heroUrl, o.ogImage].filter(Boolean);
+  // Con varios planes hay un rango de precios ("desde"): se declara como tal.
+  const precios = o.planes.map((p) => Number(p.price)).filter((n) => Number.isFinite(n) && n >= 0);
+  const comun = { priceCurrency: 'USD', url: `${o.canonical}#planes`, availability: 'https://schema.org/InStock', itemCondition: 'https://schema.org/NewCondition' };
+  const offers = precios.length > 1
+    ? { '@type': 'AggregateOffer', ...comun, lowPrice: Math.min(...precios), highPrice: Math.max(...precios), offerCount: precios.length }
+    : o.planes[0] ? { '@type': 'Offer', ...comun, price: o.planes[0].price, sku: o.planes[0].codigo, name: tituloDePlan(o.planes[0]), description: o.planes[0].lema } : undefined;
+  grafo.push({
+    '@type': 'Product', '@id': `${o.canonical}#product`, name: o.h1, description: o.metaDesc, sku: o.sku || undefined,
+    ...(imagenes.length ? { image: imagenes } : {}),
+    category: o.eventoLabel, brand: { '@id': ORG_ID }, color: o.colores || undefined,
+    offers
+  });
+  if (o.faqs.length) {
+    grafo.push({ '@type': 'FAQPage', '@id': `${o.canonical}#faq`, mainEntity: o.faqs.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
+  }
+  return jsonSeguro({ '@context': 'https://schema.org', '@graph': grafo });
+}
+
+// ---------------------------------------------------------------------------
+// Renderer principal
 // ---------------------------------------------------------------------------
 export function renderProductPage(item, ctx = {}) {
   const db = ctx.db;
   const publicUrl = String(ctx.publicUrl || DEFAULT_PUBLIC_URL).replace(/\/+$/, '');
   const requestPath = ctx.requestPath || `/catalogo/${item.slug}`;
   const canonical = `${publicUrl}${requestPath}`;
+  const rutaEn = rutaEnDe(item, requestPath);
+  const html = ctx.invitationHtml || '';
 
-  const seo = parseJson(item.seo_content_json, {}) || {};
-  const sections = seo?.sections || {};
-  const secHtml = (n) => sanitizeHtml(sections[`section_${n}`]?.html || '');
-
-  // Detectar módulos desde la invitación
-  const modulos = detectarSecciones(ctx.invitationHtml || '');
-
-  // PERFIL DE DISEÑO (F1): guardado en catalogo.design_profile o extraído
-  // al vuelo del HTML real de la invitación. Todo el copy de la zona de
-  // diseño sale de aquí — dos diseños distintos producen textos distintos.
-  const perfil = parseJson(item.design_profile, null)
-    || (ctx.invitationHtml ? extraerPerfilDiseno(ctx.invitationHtml, item) : null);
-  const zona = perfil ? construirZonaDeDiseno(perfil) : null;
-  const seoPerfil = perfil ? construirSeoDesdePerfil(perfil) : null;
-
-  // Meta — se limpia cualquier "[]" que el copy guardado arrastre (colors
-  // vacío serializado) para no mostrar símbolos sueltos al usuario.
   const limpiarVacios = (s) => stripDates(s)
     .replace(/invitaci[oó]n digital de invitaci[oó]n digital/gi, 'invitación digital')
     .replace(/\s*\[\]\s*/g, ' ')
@@ -310,664 +367,434 @@ export function renderProductPage(item, ctx = {}) {
     .replace(/,\s*,/g, ',')
     .replace(/\s{2,}/g, ' ')
     .trim();
-  // Con perfil, el SEO viene DEL PERFIL (query primaria única por página,
-  // sin truncados "..." ni fugas de placeholders del demo). El copy guardado
-  // solo se usa como fallback cuando no hay perfil.
-  const title = limpiarVacios(seoPerfil?.title || item.seo_title || item.title || 'Invitación digital');
-  const metaDesc = limpiarVacios(seoPerfil?.meta || item.meta_description || `Invitación digital de ${eventoEnFrase(item.event_type || 'celebración')}. Personalízala en minutos y compártela por WhatsApp.`);
-  const h1Text = limpiarVacios(seoPerfil?.h1 || seo?.h1 || item.h1 || item.seo_title || item.title || 'Invitación digital');
-  const h1 = esc(h1Text);
 
-  // Evento: el perfil manda (se leyó del contenido real de la invitación —
-  // F4); si no hay perfil, del event_type o del slug.
-  const EVENTO_DE_SLUG = { boda: 'Boda', 'xv-anos': 'XV años', bautizo: 'Bautizo', comunion: 'Primera comunión', confirmacion: 'Confirmación', 'baby-shower': 'Baby shower', cumpleanos: 'Cumpleaños', graduacion: 'Graduación' };
-  const esEventoGenerico = !item.event_type || /^(invitaci[oó]n digital|general|invitaci[oó]n|evento)$/i.test(item.event_type.trim());
-  const eventoKey = perfil?.event?.key || eventKeyOf(item);
-  const eventoLabel = perfil?.event?.label || (esEventoGenerico ? (EVENTO_DE_SLUG[eventoKey] || 'Invitación digital') : item.event_type);
-  // En minúsculas para ir dentro de las frases, con "XV" como se escribe: "XV años".
+  // El perfil vigente del diseño (el guardado si es de esta misma demo) y lo
+  // que se publica: planes del administrador.
+  const perfil = perfilVigente(item, html);
+  const planes = planesPublicos(db);
+  const zona = construirZonaDeDiseno(perfil, planes);
+  const seo = construirSeoDesdePerfil(perfil, planes);
+
+  const title = limpiarVacios(seo.title || item.seo_title || item.title || 'Invitación digital');
+  const titleCompleto = title.length <= 44 ? `${title} | ${MARCA.nombre}` : title;
+  const metaDesc = limpiarVacios(seo.meta || item.meta_description || `Invitación digital de ${eventoEnFrase(item.event_type || 'celebración')}. Personalízala en minutos y compártela por WhatsApp.`);
+  const h1Text = limpiarVacios(seo.h1 || item.h1 || item.seo_title || item.title || 'Invitación digital');
+
+  const eventoKey = perfil.event.key || eventKeyOf(item);
+  const eventoLabel = perfil.event.label || item.event_type || 'Invitación digital';
   const eventoLow = eventoEnFrase(eventoLabel);
-  // De qué evento se habla: "unos XV años", "una boda", "un cumpleaños".
-  const sujetoEvento = sujetoDeEvento(eventoLabel);
-  // colors viene como texto plano o como JSON ('[]' vacío, '["rosa","coral"]'):
-  // nunca se usa crudo — el "[]" se ve como símbolos raros en la página.
-  // Con perfil, los colores son los REALES del CSS de la invitación (F7).
-  const parseListaColores = (raw) => {
-    if (!raw) return '';
-    const s = String(raw).trim();
-    if (!s || s === '[]' || s === '{}') return '';
-    if (/^[[{]/.test(s)) {
-      try { const v = JSON.parse(s); return Array.isArray(v) ? v.filter(Boolean).join(', ') : String(v || ''); } catch { return s; }
-    }
-    return s;
-  };
-  const colorsLabel = zona?.colores || parseListaColores(item.colors);
-  const themeLabel = zona?.tema || (item.theme && !/^\[/.test(item.theme) ? item.theme : '');
-  const styleTags = (parseJson(item.tags, []) || []).filter(Boolean).map((t) => String(t).replace(/^\[+|\]+$/g, '').trim()).filter(Boolean);
-  const styleLabel = styleTags.length ? styleTags.map((t) => t.toLowerCase()).join(', ') : 'elegante';
+  const tuEvento = esXv(eventoLabel) ? 'tu fiesta de XV años' : `tu ${eventoLow}`;
+  const nombreDiseno = perfil.design_name || nombreDelDiseno(perfil, item.title);
+  const colores = zona.colores;
+  const c1 = colorValido(perfil?.colors?.main?.[0]?.hex) || colorValido(item.primary_color);
+  const c2 = colorValido(perfil?.colors?.main?.[1]?.hex) || colorValido(item.secondary_color);
 
-  // hero_summary: DOS frases construidas desde el perfil (qué es este
-  // diseño + qué viven los invitados), o fallback genérico sin perfil.
-  const heroSummary = zona?.hero || stripTags(secHtml(1)) || `Esta invitación digital de ${eventoLow}${colorsLabel ? ` combina ${colorsLabel}` : ''}${themeLabel ? ` con tema de ${themeLabel.toLowerCase()}` : ''}. Tus invitados la abren desde un enlace de WhatsApp${modulos.keyLabel ? ` y encuentran ${modulos.keyLabel.toLowerCase()}` : ' y ven todos los datos de tu celebración'}.`;
-  const heroSummaryLimpia = limpiarVacios(heroSummary);
-
-  // Planes: TODOS los configurados en el ADMIN (plan_config, dinámicos, 1..N).
-  // SIN precios visibles en las cards — el precio se consulta en la página de
-  // planes (app.invitacionesmodernas.com/app/planes), a donde llevan los
-  // botones.
-  const planes = getPlanes(db);
-  const customFaqs = Array.isArray(sections.section_11?.faqs) ? sections.section_11.faqs : [];
-  const faqs = customFaqs.length >= 6
-    ? customFaqs.map((f) => ({ q: f.question || f.q, a: f.answer || f.a }))
-    : buildFaqs(modulos, eventoLabel, zona);
+  const secciones = clasificarSecciones(html, perfil);
+  const propias = (perfil.sections_actual || []).filter((s) => SECCIONES[s.key]);
+  const titulosPropios = propias.map((s) => s.own_title);
+  // La frase real de la portada del diseño (no un nombre suelto): es texto
+  // propio de cada invitación y se muestra como cita.
+  const frasesPortada = frasesParaCitar(perfil);
+  // El precio va en su propia línea bajo el título: en el párrafo no se repite.
+  const heroLimpio = zona.hero.replace(/, desde \$[\d.]+ [A-Z]{3}(?=\.)/g, '').replace(/ cuesta desde \$[\d.]+ [A-Z]{3} y /g, ' ');
+  // Lo que se pone en el editor, dicho según el evento y lo que trae el diseño
+  // ("los nombres de los novios, fecha, lugar, padrinos y fotos").
+  const datosDelEditor = [nombreDeQuienCelebra(eventoKey), 'fecha', secciones.tiene('itinerario') ? 'horarios' : '', 'lugar', secciones.tiene('padrinos') ? 'padrinos' : '', 'fotos'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' y $1');
+  const faqs = construirFaqs({ planes, secciones, zona, tuEvento, datos: datosDelEditor });
   const related = getRelated(db, item);
   const exploreEvents = getExploreEvents(db);
 
-  // Iteration examples (guía §6 #7): desde el perfil (mencionan el tema y
-  // los colores REALES del diseño) o fallback genérico.
-  const prompts = zona?.ejemplos
-    || (Array.isArray(sections.section_7?.example_prompts) && sections.section_7.example_prompts.length
-      ? sections.section_7.example_prompts
-      : [
-          'Agrega una sección de música que combine con este diseño.',
-          'Haz la confirmación de asistencia más elegante.',
-          'Crea una cuenta regresiva de lujo con el mismo estilo.',
-          'Agrega una galería de fotos más grande.',
-          'Cambia el código de vestimenta a otros tonos.',
-          'Agrega la mesa de regalos con la misma paleta.'
-        ]);
+  const planIa = planDeIA(planes);
+  const planesIa = planes.filter((p) => p.aiDesigns > 0);
+  const desde = precioDesde(planes);
+  const conCambios = planes.filter((p) => p.changes > 0);
 
-  // Colores del diseño → variables CSS + theme-color. Con perfil son los
-  // extraídos del CSS real de la invitación (F7).
-  const c1 = perfil?.colors?.main?.[0]?.hex || (/^#[0-9a-f]{6}$/i.test(item.primary_color || '') ? item.primary_color : '');
-  const c2 = perfil?.colors?.main?.[1]?.hex || (/^#[0-9a-f]{6}$/i.test(item.secondary_color || '') ? item.secondary_color : '');
-  const accentOverride = (c1 || c2)
-    ? `<style>:root{${c1 ? `--accent:${c1};` : ''}${c2 ? `--accent-2:${c2};` : ''}}</style>\n`
-    : '';
+  const dateModified = ultimaModificacion(item);
 
-  // OG image
-  const ogImage = hasOgScreenshot(item.slug)
-    ? `${publicUrl}/storage/og/${ogScreenshotFile(item.slug)}`
-    : '';
-  const heroImg = ogImage || gradientPlaceholder(c1 || '#F0E5D9', c2 || '#A1576A');
-  const heroAlt = zona?.alt || `Invitación digital de ${eventoLow}${themeLabel ? ` con tema de ${themeLabel.toLowerCase()}` : ''}${colorsLabel ? ` en tonos ${colorsLabel}` : ''} vista en un celular`;
-
-  // URL helpers
-  const demoUrl = `${publicUrl}/preview/${item.filename}`;
-  // El editor lee el filename del PATH PARAM (/editor/:filename), no de query
-  // params — si se manda como ?filename=… el editor abre el generador de
-  // invitaciones nuevas en vez de editar esta.
-  const customizeUrl = `/editor/${encodeURIComponent(item.filename)}`;
-  const editorHref = item.filename ? customizeUrl : '/editor';
-  const aiUrl = '/editor';
-
-  // Fechas
-  const dateModified = dateOnly(item.created_at);
-  const updatedHuman = humanDate(item.created_at);
-
-  // JSON-LD
-  const jsonLd = buildProductSchema(item, {
-    h1: h1Text, title, metaDesc, canonical, ogImage, faqs, planes, publicUrl,
-    dateModified, eventoLabel, colorsLabel, modulos
-  });
+  // Imágenes
+  const hero = imagenHero(item.filename, publicUrl);
+  const ogImage = imagenCompartir(item.slug, publicUrl);
+  const heroAlt = zona.alt;
+  // Si a este diseño le faltan sus imágenes (o su demo cambió), se generan en
+  // segundo plano: esta visita se sirve con lo que hay y la siguiente ya las trae.
+  if (item.starred && item.slug && item.filename) {
+    asegurarImagenesDeDiseno({
+      filename: item.filename, slug: item.slug, texto: textoDeImagen(item, perfil),
+      rutaHtml: join(RAIZ_DATOS, 'storage', 'historico', item.filename)
+    }).then((r) => { if (r) limpiarVersiones(); });
+  }
+  // Sin dominio: la invitación de ejemplo sale del mismo sitio que esta página.
+  const demoUrl = `/preview/${item.filename}`;
+  const demoTitulo = `Invitación de ejemplo: ${nombreDiseno}`;
 
   // ---- bloques ------------------------------------------------------------
-  const faqHtml = faqs.map((f) => `
-        <details><summary><h3>${esc(f.q)}</h3></summary><p>${esc(f.a)}</p></details>`).join('\n');
+  const chips = [`<li><b>Evento:</b> ${esc(eventoLabel)}</li>`, zona.tema ? `<li><b>Tema:</b> ${esc(zona.tema.toLowerCase())}</li>` : '', colores ? `<li><b>Colores:</b> ${esc(colores)}</li>` : '', propias.length ? `<li><b>Secciones:</b> ${propias.length}</li>` : ''].filter(Boolean).join('\n        ');
 
-  // Cards de planes SIN precio: del admin (plan_config) con nombre y
-  // beneficios (créditos). El precio se consulta en la página de planes,
-  // a donde lleva el botón de cada card.
-  // Lo que el plan no incluye se dice tal cual ("No incluye…"), no con un 0.
-  const lineaDeCredito = (n, singular, plural) => (n > 0 ? `${n} ${n === 1 ? singular : plural}` : `No incluye ${plural}`);
-  const planesHtml = planes.map((p) => `
-          <article class="plan${p.featured ? ' is-featured' : ''}">
-            ${p.featured ? '<span class="badge">Recomendado</span>' : ''}
-            <h3>${esc(p.name)}</h3>
-            <ul class="ticks">
-              <li>1 invitación con este diseño</li>
-              <li>${lineaDeCredito(p.designs, 'diseño nuevo con IA', 'diseños nuevos con IA')}</li>
-              <li>${lineaDeCredito(p.changes, 'cambio de sección con IA', 'cambios de sección con IA')}</li>
-            </ul>
-            <a class="btn ${p.featured ? 'btn-primary' : 'btn-ghost'}" href="${esc(p.url)}" data-slot="plans.${p.key}.url"
-               data-hva="cta_click" data-hva-cta="plan_${p.key}" data-hva-location="plans">Elegir ${esc(p.name)}</a>
-          </article>`).join('\n');
+  const datosRapidos = [
+    ['Tipo de evento', esc(eventoLabel)],
+    zona.tema ? ['Tema', esc(zona.tema.toLowerCase())] : null,
+    colores ? ['Colores', esc(colores)] : null,
+    titulosPropios.length ? ['Secciones', esc(titulosPropios.slice(0, 6).join(', ') + (titulosPropios.length > 6 ? ` y ${titulosPropios.length - 6} más` : ''))] : null,
+    (perfil.itinerary_sample || []).length ? ['Programa de la muestra', esc(perfil.itinerary_sample.slice(0, 6).join(', '))] : null,
+    ['Confirmación de asistencia', secciones.tiene('confirmacion') ? 'Incluida en este diseño' : 'Se puede agregar'],
+    desde ? ['Precio', `Desde ${esc(desde)} · pago único`] : null
+  ].filter(Boolean).map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join('\n        ');
 
-  // Secciones incluidas: con perfil se listan los TÍTULOS REALES del diseño
-  // y notas por evento (F11) — cada diseño describe sus propias secciones.
-  const incluidasHtml = (perfil?.sections_actual || []).length
-    ? perfil.sections_actual.map((s) => `<li><span class="ico" aria-hidden="true">✓</span><span>${esc(s.own_title)}<small>${esc(notaDeSeccion(s.key, perfil.event.key, perfil))}</small></span></li>`).join('\n              ')
-    : modulos.incluidas.map((s) => `<li><span class="ico" aria-hidden="true">✓</span><span>${esc(s.label)}<small>${esc(s.note)}</small></span></li>`).join('\n              ');
-  const agregablesHtml = modulos.agregables.map((s) => `<li><span class="ico" aria-hidden="true">＋</span><span>${esc(s.label)}<small>${esc(s.note)}</small></span></li>`).join('\n              ');
+  const incluidasHtml = propias.length
+    ? propias.map((s) => `<li class="is-included"><span class="ico" aria-hidden="true">✓</span><span>${esc(s.own_title)}<small>${esc(notaDeSeccion(s.key, eventoKey, perfil))}</small></span></li>`).join('\n          ')
+    : secciones.todas.map((k) => `<li class="is-included"><span class="ico" aria-hidden="true">✓</span><span>${esc(SECCIONES[k])}</span></li>`).join('\n          ');
+  const agregablesHtml = secciones.agregables.map((k) => `<li class="is-available"><span class="ico" aria-hidden="true">＋</span><span>${esc(SECCIONES[k])}<small>${esc(notaDeSeccion(k, eventoKey, perfil))}</small></span></li>`).join('\n          ');
+  const sinHtml = secciones.sin.map((k) => `<li class="is-not-included"><span class="ico" aria-hidden="true">—</span><span>${esc(SECCIONES[k])}</span></li>`).join('\n          ');
 
-  const promptsHtml = prompts.slice(0, 6).map((p) => `<li>“${esc(String(p).replace(/^“|”$/g, ''))}”</li>`).join('\n          ');
+  const planesHtml = planes.map((p) => {
+    const lineas = lineasDe(p);
+    const titulo = tituloDePlan(p);
+    const attrs = `data-slot="plans.${p.codigo}.url" data-im-cta="plan_${p.codigo}" data-im-loc="plans"`;
+    const boton = p.sms
+      ? `<a class="btn ${p.destacado ? 'btn-primary' : 'btn-ghost'}" href="${esc(enlaceCalculadora('es'))}" ${attrs} data-im-sms="${esc(p.codigo)}">Elegir ${esc(titulo)}</a>`
+      : `<a class="btn ${p.destacado ? 'btn-primary' : 'btn-ghost'}" href="${esc(enlaceDePago(p))}" ${attrs} data-im-checkout="${esc(p.codigo)}">Elegir ${esc(titulo)}</a>`;
+    return `
+        <article class="plan${p.destacado ? ' is-featured' : ''}" aria-labelledby="plan-${esc(p.codigo)}">
+          ${p.badge ? `<span class="badge">${esc(p.badge)}</span>` : ''}
+          <h3 id="plan-${esc(p.codigo)}">${esc(titulo)}</h3>
+          <p class="plan-lema">${esc(p.lema)}</p>
+          <p class="price">${esc(dinero(p.price))}<small> · pago único</small></p>
+          <ul class="ticks">
+            ${lineas.incluye.map((l) => `<li>${esc(l)}</li>`).join('\n            ')}
+          </ul>
+          ${lineas.noIncluye.length ? `<ul class="tachos">
+            ${lineas.noIncluye.map((l) => `<li>${esc(l)}</li>`).join('\n            ')}
+          </ul>` : ''}
+          ${lineas.nota ? `<p class="plan-nota">${esc(lineas.nota)}</p>` : ''}
+          ${boton}
+        </article>`;
+  }).join('\n');
 
+  const ejemplo = zona.ejemplos[0] || '';
+  const cambiosTxt = conCambios.map((p) => `${p.changes} cambios con ${tituloDePlan(p)}`).join(' y ');
+  const nombresIa = planesIa.map((p) => tituloDePlan(p)).join(' y ');
+
+  // Cada tarjeta dice en qué se diferencia ese diseño del de esta página,
+  // con datos reales de los dos (colores y secciones que uno trae y el otro no).
+  const clavesPropias = new Set(propias.map((s) => s.key));
   const relatedHtml = related.map((c) => {
     const r = c.row;
-    const img = hasOgScreenshot(r.slug)
-      ? `${publicUrl}/storage/og/${ogScreenshotFile(r.slug)}`
-      : gradientPlaceholder(r.primary_color, r.secondary_color);
-    const alt = stripDates(String(r.seo_title || r.title || 'Invitación digital').replace(/\s*\|\s*Invitaciones Modernas\s*$/i, ''));
+    const pr = parseJson(r.design_profile, null) || {};
+    const h = imagenHero(r.filename, publicUrl);
+    const img = h ? h.src : (imagenCompartir(r.slug, publicUrl) || gradientPlaceholder(r.primary_color, r.secondary_color));
+    // Si a un diseño parecido todavía no le hicieron su foto, se pide aquí:
+    // la tarjeta sale ahora con lo que hay y con la foto en la siguiente visita.
+    if (!h) imagenesDelDiseno(r, { perfil: pr });
+    const nombre = nombreDeTarjeta(r);
+    const coloresR = listaColores(pr);
+    const clavesR = new Set((pr.sections_actual || []).map((s) => s.key));
+    const trae = [...clavesR].filter((k) => !clavesPropias.has(k) && SECCIONES[k]).map((k) => SECCIONES[k].toLowerCase()).slice(0, 2);
+    const sinR = [...clavesPropias].filter((k) => !clavesR.has(k) && SECCIONES[k]).map((k) => SECCIONES[k].toLowerCase()).slice(0, 2);
+    // Si el nombre de la tarjeta ya dice sus colores ("Gris y dorado"), no se repiten.
+    const diferencia = [coloresR && !nombre.toLowerCase().includes(coloresR.toLowerCase()) ? `En ${coloresR}` : '', trae.length ? `trae ${trae.join(' y ')}` : '', sinR.length ? `sin ${sinR.join(' ni ')}` : ''].filter(Boolean).join(' · ');
     return `
-          <article class="card">
-            <img src="${esc(img)}" alt="${esc(alt)}" width="400" height="500" loading="lazy">
-            <div class="card-body">
-              <p class="rel">${esc(c.label)}</p>
-              <h3><a href="/catalogo/${esc(r.slug)}">${esc(alt)}</a></h3>
-              <p>${esc((() => { const c = String(r.colors || '').trim(); const colores = (c && c !== '[]' && c.startsWith('[')) ? (() => { try { return JSON.parse(c).filter(Boolean).join(', '); } catch { return c; } })() : (c === '[]' ? '' : c); return r.theme || colores || 'Diseño personalizable'; })())}</p>
-            </div>
-          </article>`;
+        <article class="card">
+          <img src="${esc(img)}" alt="${esc(nombre)}: ${esc(eventoEnFrase(r.event_type))}" width="${h ? h.ancho : 390}" height="${h ? h.alto : 760}" loading="lazy" decoding="async">
+          <div class="card-body">
+            <p class="rel">${esc(c.label)}</p>
+            <h3><a href="/catalogo/${esc(r.slug)}" data-im-tarjeta>${esc(nombre)}</a></h3>
+${diferencia ? `            <p class="card-dif"><!--dz-->${esc(diferencia)}<!--/dz--></p>` : ''}
+          </div>
+        </article>`;
   }).join('\n');
 
   const exploreHtml = exploreEvents.length
-    ? `
-        <p class="group-label">Por tipo de evento</p>
-        <ul class="pills" data-slot="explore.events[]">
-${exploreEvents.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)}</a></li>`).join('\n')}
-        </ul>`
-    : '';
-  const exploreSection = exploreEvents.length ? `
-    <!-- Doc §10 — solo hubs con >=2 diseños publicados; estilo/color/tema se muestran cuando existan -->
-    <section aria-labelledby="explorar">
+    ? `<section class="sec-tipos" aria-labelledby="tipos">
       <div class="wrap">
-        <h2 id="explorar">Más estilos de invitaciones digitales para tu celebración</h2>
-        <div class="rule"></div>${exploreHtml}
+        <h2 id="tipos">Invitaciones digitales por tipo de evento</h2>
+        <div class="rule"></div>
+        <ul class="pills" data-slot="explore.events[]">${exploreEvents.map((e) => `
+          <li><a href="${esc(e.url)}">${esc(e.label)}</a></li>`).join('')}
+        </ul>
       </div>
-    </section>` : '';
+    </section>`
+    : '';
 
-  return `<!DOCTYPE html>
-<html lang="es">
+  const faqHtml = faqs.map((f) => `
+          <details data-im-faq="${esc(f.q)}"><summary><h3>${esc(f.q)}</h3></summary><p>${esc(f.a)}</p></details>`).join('\n');
+
+  const jsonLd = buildProductSchema({
+    title, h1: h1Text, metaDesc, canonical, publicUrl, enUrl: `${publicUrl}${rutaEn}`, ogImage, heroSrc: hero ? hero.src : '', heroUrl: hero ? hero.url : '', heroAlt,
+    nombre: nombreDiseno,
+    heroAncho: hero ? hero.ancho : 0, heroAlto: hero ? hero.alto : 0,
+    sku: String(perfil.design_id || item.filename || item.id || '').replace(/\.html?$/i, ''),
+    faqs, planes, dateModified, eventoLabel, eventoKey, colores
+  });
+
+  const datos = {
+    pagina: 'producto', id: item.slug, nombre: nombreDiseno, evento: eventoLabel,
+    precio: planes.length ? planes[0].price : null, desde,
+    pago: PAGO_BASE, cotizacion: COTIZACION_BASE,
+    planes: Object.fromEntries(planes.map((p) => [p.codigo, {
+      nombre: tituloDePlan(p), nombreEn: NOMBRE_PLAN_EN[p.codigo] || p.name, precio: p.price,
+      invita: p.invites, bloque: p.blockSize, bloquePrecio: p.blockPrice, sms: p.sms
+    }]))
+  };
+
+  // Los botones y enlaces van siempre en el rosa de la marca (así lo decide la
+  // hoja de estilos): un diseño en blanco haría invisibles sus propios botones.
+  const preloadHero = hero ? `  <link rel="preload" as="image" type="image/webp" href="${esc(hero.src)}"${hero.src800 ? ` imagesrcset="${esc(hero.src)} 1170w, ${esc(hero.src800)} 780w" imagesizes="(min-width: 880px) 330px, 74vw"` : ''} fetchpriority="high">\n` : '';
+  const imagenHeroHtml = hero
+    ? `<img src="${esc(hero.src)}"${hero.src800 ? ` srcset="${esc(hero.src)} 1170w, ${esc(hero.src800)} 780w" sizes="(min-width: 880px) 330px, 74vw"` : ''} width="${hero.ancho}" height="${hero.alto}" alt="${esc(heroAlt)}" fetchpriority="high" decoding="async">`
+    : `<img src="${esc(gradientPlaceholder(c1, c2))}" width="390" height="760" alt="" decoding="async">`;
+
+  const html2 = `<!DOCTYPE html>
+<html lang="es-MX">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-slot="seo.title">${esc(titleCompleto)}</title>
+  <meta name="description" content="${esc(metaDesc)}" data-slot="seo.meta_description">
+  <link rel="canonical" href="${esc(canonical)}" data-slot="page.canonical_url">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="alternate" hreflang="es-MX" href="${esc(canonical)}">
+  <link rel="alternate" hreflang="en-US" href="${esc(`${publicUrl}${rutaEn}`)}">
+  <link rel="alternate" hreflang="x-default" href="${esc(canonical)}">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-
-  <title data-slot="seo.title">${esc(title)}</title>
-  <meta name="description" data-slot="seo.meta_description" content="${esc(metaDesc)}">
-  <link rel="canonical" data-slot="page.canonical_url" href="${esc(canonical)}">
-  <!-- Bilingüe: versión EN espejo en /en/catalogo/… — Google envía a cada
-       visitante al idioma de su navegador (hreflang + x-default=es base) -->
-  <link rel="alternate" hreflang="es" href="${esc(publicUrl)}/catalogo/${esc(item.slug)}">
-  <link rel="alternate" hreflang="en" href="${esc(publicUrl)}/en/catalogo/${esc(item.slug)}">
-  <link rel="alternate" hreflang="x-default" href="${esc(publicUrl)}/catalogo/${esc(item.slug)}">
-  <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="${esc(c1 || '#A1576A')}">
-
   <meta property="og:type" content="product">
+  <meta property="og:site_name" content="${esc(MARCA.nombre)}">
   <meta property="og:locale" content="es_MX">
-  <meta property="og:site_name" content="${BRAND_NAME}">
-  <meta property="og:title" content="${esc(h1Text)}">
-  <meta property="og:description" content="${esc(metaDesc)}">
+  <meta property="og:locale:alternate" content="en_US">
   <meta property="og:url" content="${esc(canonical)}">
-  ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}">
+  <meta property="og:title" content="${esc(title)}">
+  <meta property="og:description" content="${esc(metaDesc)}">
+${ogImage ? `  <meta property="og:image" content="${esc(ogImage)}">
+  <meta property="og:image:secure_url" content="${esc(ogImage)}">
+  <meta property="og:image:type" content="image/jpeg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="${esc(heroAlt)}">` : ''}
+  <meta property="og:image:alt" content="${esc(heroAlt)}">
+` : ''}  <meta property="product:price:amount" content="${planes.length ? planes[0].price : ''}">
+  <meta property="product:price:currency" content="USD">
   <meta name="twitter:card" content="summary_large_image">
-
-  <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>
-  ${accentOverride}<style>${css()}</style>
-  <!-- C2: GA4 (misma propiedad que el sitio digital) + Clarity -->
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-RWPQEFQ878"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-    gtag('config', 'G-RWPQEFQ878', { send_page_view: false });
-  </script>
-  <script>
-    (function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","z5inbiskc8");
-  </script>
+  <meta name="twitter:title" content="${esc(title)}">
+  <meta name="twitter:description" content="${esc(metaDesc)}">
+${ogImage ? `  <meta name="twitter:image" content="${esc(ogImage)}">
+  <meta name="twitter:image:alt" content="${esc(heroAlt)}">
+` : ''}${preloadHero}  <style>${css()}</style>
+  <script type="application/ld+json">${jsonLd}</script>
+  <!--im:chrome:head--><!--/im:chrome:head-->
 </head>
-
-<body>
+<body data-im-pagina="producto">
   <a class="skip" href="#contenido">Saltar al contenido</a>
-
-  <nav class="crumbs wrap" aria-label="Migas de pan">
-    <ol>
-      <li><a href="https://digital.invitacionesmodernas.com/es-us/">Inicio</a></li>
-      <li><a href="/catalogo/">Catálogo</a></li>
-      <li><a href="/catalogo/${esc(eventoKey)}/" data-slot="taxonomy.event.url">Invitaciones de ${esc(eventoLow)}</a></li>
-      <li aria-current="page" data-slot="copy.h1">${h1}</li>
-    </ol>
-  </nav>
-
+  <!--im:chrome:encabezado--><!--/im:chrome:encabezado-->
+  <nav class="crumbs" aria-label="Migas de pan"><div class="wrap"><ol>
+    <li><a href="https://digital.invitacionesmodernas.com/es-us/">Inicio</a></li>
+    <li><a href="/catalogo/" data-slot="taxonomy.event.url">Catálogo</a></li>
+    <li><a href="/catalogo/${esc(eventoKey)}/" data-slot="taxonomy.event.label">${esc(eventoLabel)}</a></li>
+    <li aria-current="page" data-im-nombre>${esc(nombreDiseno)}</li>
+  </ol></div></nav>
   <main id="contenido">
-
-    <!-- ========== Doc §1 HERO ========== -->
-    <section class="hero" aria-labelledby="h1" data-design-zone="hero">
+    <section class="hero" aria-labelledby="titulo" data-im-hero>
       <div class="wrap hero-grid">
-        <div>
-          <span class="eyebrow">Invitación digital · ${esc(eventoLabel)}</span>
-          <h1 id="h1" data-slot="copy.h1">${h1}</h1>
-          <p class="lead" data-slot="copy.hero_summary"><!--dz-->${esc(heroSummaryLimpia)}<!--/dz--></p>
-
-          <ul class="chips" aria-label="Resumen del diseño">
-            <li><b>Evento:</b> <span data-slot="taxonomy.event.label">${esc(eventoLabel)}</span></li>
-            ${item.theme ? `<li><b>Tema:</b> <span>${esc(item.theme)}</span></li>` : ''}
-            ${colorsLabel ? `<li><b>Colores:</b> <span>${esc(colorsLabel)}</span></li>` : ''}
-            ${modulos.keyLabel ? `<li><b>Incluye:</b> <span>${esc(modulos.keyLabel)}</span></li>` : ''}
-          </ul>
-
+        <div class="hero-texto">
+          <p class="eyebrow">Invitaciones de ${esc(eventoLabel)}</p>
+          <h1 id="titulo" data-slot="copy.h1">${esc(h1Text)}</h1>
+          ${desde ? `<p class="hero-precio">Desde <strong>${esc(desde)}</strong> · pago único</p>` : ''}
+          <p class="lead" data-slot="copy.hero_summary"><!--dz-->${esc(heroLimpio)}<!--/dz--></p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="${esc(editorHref)}" data-slot="urls.customize"
-               data-hva="cta_click" data-hva-cta="customize" data-hva-location="hero">Personalizar esta invitación</a>
-            <a class="btn btn-ghost" href="${esc(demoUrl)}" target="_blank" rel="noopener"
-               data-hva="cta_click" data-hva-cta="view_demo" data-hva-location="hero">Ver la invitación en vivo</a>
+            <a class="btn btn-primary" href="#planes" data-im-cta="view_plans" data-im-loc="hero">Ver planes y precios</a>
+            <a class="btn btn-ghost" href="${esc(demoUrl)}" target="_blank" rel="noopener" data-im-cta="demo_fullscreen" data-im-loc="hero">Ver la invitación en vivo</a>
           </div>
-          <p class="reassure">Sin descargas · Se comparte por WhatsApp · Cambias tus datos cuando quieras ·
-            <a href="#crear-con-ia" data-hva="cta_click" data-hva-cta="generate_ai" data-hva-location="hero">¿Buscas otro estilo? Créala con IA</a></p>
+          <ul class="chips">
+        ${chips}
+          </ul>
         </div>
-
-        <figure class="hero-media hero-media--live" style="margin:0">
-          <!-- Vista VIVA de la invitación en marco de teléfono — TAP para
-               abrirla en pantalla completa. La imagen estática solo queda
-               como og:image para redes sociales. -->
-          <a class="hero-phone" href="${esc(demoUrl)}" target="_blank" rel="noopener"
-             aria-label="${esc(heroAlt)} — abrir en pantalla completa"
-             data-hva="cta_click" data-hva-cta="open_demo" data-hva-location="hero_phone">
-            <iframe src="${esc(demoUrl)}" title="${esc(heroAlt)}" loading="lazy"></iframe>
-          </a>
-        </figure>
+        <div class="hero-media">
+          <div class="hero-phone">
+            <div class="hero-pantalla" data-im-demo-marco>
+              <a href="${esc(demoUrl)}" target="_blank" rel="noopener" data-im-demo data-im-src="${esc(demoUrl)}" data-im-cta="open_demo" data-im-loc="hero" data-im-titulo="${esc(demoTitulo)}" aria-label="${esc(demoTitulo)}"${c1 ? ` style="background:${c1}"` : ''}>${imagenHeroHtml}</a>
+            </div>
+          </div>
+          <p class="hero-pie">La invitación de ejemplo: tócala para verla moverse</p>
+        </div>
       </div>
     </section>
 
-    <!-- ========== Doc §2 QUICK PRODUCT DETAILS ========== -->
-    <section class="alt" aria-labelledby="detalles">
+    <section class="alt sec-datos" aria-label="Datos rápidos">
       <div class="wrap">
-        <h2 id="detalles">Detalles de esta invitación de ${esc(eventoLow)}</h2>
-        <div class="rule"></div>
         <dl class="facts">
-          <div><dt>Evento</dt><dd data-slot="taxonomy.event.label">${esc(eventoLabel)}</dd></div>
-          ${themeLabel ? `<div><dt>Tema</dt><dd>${esc(themeLabel)}</dd></div>` : ''}
-          <div><dt>Estilo</dt><dd>${esc(styleLabel)}</dd></div>
-          ${colorsLabel ? `<div><dt>Colores principales</dt><dd>${esc(colorsLabel)}</dd></div>` : ''}
-          ${perfil?.sections_actual?.length ? `<div><dt>Secciones de este diseño</dt><dd>${esc(perfil.sections_actual.map((s) => nombreDeSeccion(s.key)).join(', '))}</dd></div>` : (modulos.includedLabel ? `<div><dt>Secciones incluidas</dt><dd>${esc(modulos.includedLabel)}</dd></div>` : '')}
-          ${frasesDelDiseno(perfil).length ? `<div><dt>Frases del diseño</dt><dd>${esc(frasesDelDiseno(perfil).slice(0, 3).map((l) => `“${l}”`).join(' '))}</dd></div>` : ''}
-          ${perfil?.itinerary_sample?.length ? `<div><dt>Programa de ejemplo</dt><dd>${esc(perfil.itinerary_sample.join(' · '))}</dd></div>` : ''}
-          ${modulos.agregables.length ? `<div><dt>Puedes agregar</dt><dd>${esc(modulos.agregables.map((s) => s.label).join(', '))} (según plan)</dd></div>` : ''}
-          <div><dt>Idioma</dt><dd>Español (puedes agregar textos en inglés)</dd></div>
-          <div><dt>Formato</dt><dd>Invitación digital interactiva, hecha para celular</dd></div>
-          <div><dt>Cómo se entrega</dt><dd>Un enlace para compartir por WhatsApp, mensaje o redes sociales</dd></div>
-          <div><dt>Dispositivos</dt><dd>Celular, tableta y computadora, sin instalar apps</dd></div>
+        ${datosRapidos}
         </dl>
       </div>
     </section>
 
-    <!-- ========== Doc §3 WHAT THIS INVITATION IS ABOUT (desde el perfil) ========== -->
-    <section aria-labelledby="sobre" data-design-zone="about">
+    <section id="diseno" aria-labelledby="s-diseno">
       <div class="wrap split">
         <div>
-          <h2 id="sobre">Cómo es esta invitación digital de ${esc(eventoLow)}${themeLabel ? ` con tema de ${esc(themeLabel.toLowerCase())}` : ''}</h2>
-          <div class="rule"></div>
-          <div data-slot="copy.about_html"><!--dz-->${zona ? `<p>${esc(zona.about1)}</p><p>${esc(zona.about2)}</p>${frasesDelDiseno(perfil).length > 1 ? `<blockquote style="margin:14px 0 0;padding:10px 16px;border-left:3px solid var(--accent);font-style:italic;color:var(--ink-soft)">${frasesDelDiseno(perfil).slice(0, 3).map((l) => `“${esc(l)}”`).join(' · ')}</blockquote>` : ''}` : (secHtml(4) || `<p>Esta invitación fue creada para ${sujetoEvento}${colorsLabel ? ` en ${colorsLabel}` : ''}, pensada para que la primera pantalla se sienta como la entrada a la fiesta.</p><p>Tus invitados ven la presentación con tus nombres, siguen la cuenta regresiva y revisan cada momento de la celebración. Con un toque abren el mapa del lugar y saben qué código de vestimenta llevar.</p>`)}<!--/dz--></div>
+          <h2 id="s-diseno">La invitación ${esc(nombreDiseno)}, pensada para ${esc(tuEvento)}</h2>
+${frasesPortada.length ? `          <blockquote class="frase-diseno"><!--dz-->${frasesPortada.map((f) => `<p>“${esc(f)}”</p>`).join('')}<!--/dz--><footer>Lo que dice la invitación de ejemplo</footer></blockquote>` : ''}
+          <div class="prosa" data-slot="copy.about_html"><!--dz--><p>${esc(zona.about1)}</p><p>${esc(zona.about2)}</p><!--/dz--></div>
         </div>
         <div>
-          <h3>Por qué funciona para ${sujetoEvento} con estilo ${esc(styleLabel.split(',')[0])}</h3>
-          <ul class="ticks" data-slot="copy.fit_points"><!--dz-->
-${(zona?.porQue || [
-              'Todo lo importante de la fiesta en un solo enlace, fácil de reenviar.',
-              modulos.tipos.has('itinerario') ? 'El itinerario ayuda a que nadie se pierda ningún momento de la celebración.' : '',
-              modulos.tipos.has('vestimenta') ? 'El código de vestimenta evita dudas y llamadas de última hora.' : '',
-              modulos.tipos.has('ubicacion') ? 'El mapa lleva a tus invitados al lugar sin confusiones.' : '',
-              colorsLabel ? `Los tonos ${colorsLabel} combinan con la decoración de tu celebración.` : ''
-            ].filter(Boolean)).map((t) => `            <li>${esc(t)}</li>`).join('\n')}
-          <!--/dz--></ul>
+          <h3 class="sub-porque">Por qué funciona para ${esc(tuEvento)}</h3>
+          <ul class="ticks ticks--zona" data-slot="copy.fit_points"><!--dz-->${zona.porQue.map((x) => `<li>${esc(x)}</li>`).join('')}<!--/dz--></ul>
         </div>
       </div>
     </section>
 
-    <!-- ========== Doc §4 DEMO: ahora VIVE en el hero (hero-phone) — el botón
-         "Ver la invitación en vivo" y el propio teléfono la abren en pantalla
-         completa. Esta sección de panel desplegable se eliminó. ========== -->
-
-    <!-- ========== Doc §5 INCLUDED SECTIONS (3 estados) ========== -->
-    ${modulos.incluidas.length || modulos.agregables.length ? `
-    <section aria-labelledby="secciones">
+    <section class="alt" id="secciones" aria-labelledby="s-secciones">
       <div class="wrap">
-        <h2 id="secciones">Secciones incluidas en esta invitación de ${esc(eventoLow)}</h2>
+        <h2 id="s-secciones">Lo que trae esta invitación</h2>
         <div class="rule"></div>
-        <p>Este diseño ya trae lo esencial para una invitación completa. Puedes dejarlo como está, ocultar secciones o agregar nuevas con el mismo estilo.</p>
-        <div class="status-grid">
-          ${modulos.incluidas.length ? `<div class="status is-included">
-            <h3>Ya incluidas en el diseño</h3>
-            <ul data-slot="modules.included[]">
-              ${incluidasHtml}
-            </ul>
-          </div>` : ''}
-          ${modulos.agregables.length ? `<div class="status is-available">
-            <h3>Puedes agregarlas con el mismo estilo</h3>
-            <ul data-slot="modules.available[]">
-              ${agregablesHtml}
-            </ul>
-          </div>` : ''}
+        <ul class="status" data-slot="modules.included[]">
+          ${incluidasHtml}
+        </ul>
+        ${agregablesHtml ? `<h3 class="sub-secciones" data-slot="modules.available[]">Lo que le puedes agregar</h3>
+        <ul class="status">
+          ${agregablesHtml}
+        </ul>` : ''}
+        ${sinHtml ? `<details class="sin-secciones" data-im-plegable><summary><h3>Secciones que este diseño no trae</h3></summary>
+        <ul class="status">
+          ${sinHtml}
+        </ul></details>` : ''}
+      </div>
+    </section>
+
+    <section id="planes" class="sec-planes" aria-labelledby="s-planes">
+      <div class="wrap">
+        <p class="eyebrow" data-slot="plans[]">Planes para tu invitación de ${esc(eventoLow)}</p>
+        <h2 id="s-planes">Elige tu plan</h2>
+        <p class="lead">Todos usan este diseño${colores ? ` en ${esc(colores)}` : ''}. Pagas una sola vez y la invitación es tuya.</p>
+        <div class="plans">
+${planesHtml}
         </div>
-        <p class="reassure">Algunas secciones dependen del plan que elijas. Te lo indicamos antes de pagar.</p>
+        <p class="nota-moneda">${esc(NOTA_MONEDA)}</p>
+      </div>
+    </section>
+
+    <section class="alt" id="personalizar">
+      <div class="wrap">
+        <details class="plegable" data-im-plegable open>
+          <summary><h2>Cómo personalizar tu invitación</h2></summary>
+          <div class="plegable-cuerpo">
+            <ol class="steps">
+              <li><strong>Elige tu plan y paga.</strong> <small>Una sola vez.</small></li>
+              <li><strong>Pon tus datos.</strong> <small>Abres este diseño en el editor: ${esc(datosDelEditor)}.</small></li>
+              <li><strong>Pide cambios a la IA.</strong> <small>${conCambios.length ? `${esc(cambiosTxt)} por diseño.` : 'Según el plan, ajustas secciones con IA.'}</small></li>
+              <li><strong>Comparte el enlace.</strong> <small>Por WhatsApp o por mensaje.</small></li>
+            </ol>
+            <a class="btn btn-primary" href="#planes" data-slot="urls.customize" data-im-cta="customize" data-im-loc="how_to_customize">Empezar con este diseño</a>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section class="alt sec-cambios" aria-labelledby="s-cambios">
+      <div class="wrap dos">
+        <details class="acordeon" data-im-plegable>
+          <summary><span class="num" aria-hidden="true">1</span><span class="acordeon-titulo"><span class="eyebrow">Cambia una sola sección</span><h2 id="s-cambios">Deja el resto igual</h2></span></summary>
+          <div class="acordeon-cuerpo">
+            <p>${conCambios.length ? `Pides ${esc(cambiosTxt)}: escribes lo que quieres y la IA rediseña solo esa sección de tu invitación de ${esc(eventoLow)}, sin tocar las demás.` : 'Elige un plan con cambios de sección para pedirle a la IA que rediseñe solo una parte de tu invitación.'}</p>
+            <p class="group-label">Pídele por ejemplo</p>
+            <ul class="requests" data-slot="copy.iteration_examples[]"><!--dz-->${zona.ejemplos.map((e) => `<li>${esc(String(e).replace(/^[“"]|["”]$/g, ''))}</li>`).join('')}<!--/dz--></ul>
+            <a class="btn btn-primary" href="#planes" data-slot="urls.request_section_change" data-im-cta="request_section_change" data-im-loc="change_one_section">Ver planes con cambios</a>
+          </div>
+        </details>
+${planIa ? `        <details class="acordeon" data-im-plegable>
+          <summary><span class="num" aria-hidden="true">2</span><span class="acordeon-titulo"><span class="eyebrow">Crea con IA</span><h2>O empieza un diseño nuevo</h2></span></summary>
+          <div class="acordeon-cuerpo">
+            <p>Con ${esc(nombresIa)} tienes ${planIa.aiDesigns} ${planIa.aiDesigns === 1 ? 'diseño nuevo' : 'diseños nuevos'} con IA: describes ${esc(tuEvento)} y la IA crea una invitación desde cero${zona.temaTipo ? `, con ${zona.temaTipo === 'estilo' ? `el estilo ${esc(zona.temaFrases.m)}` : `el tema ${esc(zona.tema.toLowerCase())}`} que le pidas` : ', con el estilo que le pidas'}.</p>
+            <a class="btn btn-ghost" href="${esc(planIa.sms ? enlaceCalculadora('es') : enlaceDePago(planIa))}" data-slot="urls.ai_generator" data-im-cta="generate_ai" data-im-loc="create_with_ai"${planIa.sms ? ` data-im-sms="${esc(planIa.codigo)}"` : ` data-im-checkout="${esc(planIa.codigo)}"`}>Crear con IA · ${esc(dinero(planIa.price))}</a>
+          </div>
+        </details>` : ''}
+      </div>
+    </section>
+
+${relatedHtml ? `    <section class="sec-similares" id="similares" aria-labelledby="s-similares">
+      <div class="wrap">
+        <p class="eyebrow">Diseños parecidos</p>
+        <h2 id="s-similares">Otras invitaciones para ${esc(tuEvento)}</h2>
+        <div class="cards cards--disenos" data-slot="related[]">
+${relatedHtml}
+        </div>
       </div>
     </section>` : ''}
 
-    <!-- ========== Doc §6 CUSTOMIZE THIS INVITATION (conversión principal) ========== -->
-    <section class="alt" aria-labelledby="personalizar">
-      <div class="wrap split">
-        <div>
-          <h2 id="personalizar">Cómo personalizar esta invitación con los datos de tu fiesta</h2>
-          <div class="rule"></div>
-          <p>Conservas este diseño y solo cambias tu información. Lo haces desde el navegador, en minutos y sin instalar nada.</p>
-          <ol class="steps">
-            <li><strong>Elige tu plan y abre el editor.</strong> El diseño ya viene cargado.</li>
-            <li><strong>Escribe tus datos.</strong> Nombre, fecha, horarios, salón, dirección, padres y padrinos.</li>
-            <li><strong>Agrega tus fotos y frases.</strong> Ajusta colores, idioma y el mensaje especial.</li>
-            <li><strong>Revísala y compártela.</strong> Ves el resultado al instante y envías tu enlace.</li>
-          </ol>
-          <div class="cta-row">
-            <a class="btn btn-primary" href="${esc(editorHref)}" data-slot="urls.customize"
-               data-hva="cta_click" data-hva-cta="customize" data-hva-location="customize">Personalizar esta invitación</a>
-          </div>
-        </div>
-        <div>
-          <h3>Lo que puedes cambiar</h3>
-          <ul class="ticks">
-            <li>Nombre, fecha y horarios</li>
-            <li>Salón, dirección y mapa</li>
-            <li>Fotos, textos y mensaje especial</li>
-            <li>Colores e idioma</li>
-            <li>Itinerario y código de vestimenta</li>
-            <li>Confirmación de asistencia, música y regalos</li>
-          </ul>
+${exploreHtml}
+
+    <section class="alt sec-faq" id="preguntas" aria-labelledby="s-preguntas">
+      <div class="wrap">
+        <h2 id="s-preguntas">Preguntas sobre esta invitación de ${esc(eventoLow)}</h2>
+        <div class="rule"></div>
+        <div class="faq" data-slot="faq[]">
+${faqHtml}
         </div>
       </div>
     </section>
 
-    <!-- ========== Doc §7 CAMBIO DE UNA SECCIÓN ========== -->
-    <section aria-labelledby="una-seccion">
+    <section class="final" aria-labelledby="s-final">
       <div class="wrap">
-        <h2 id="una-seccion">Cambia una sola sección sin rehacer toda la invitación</h2>
-        <div class="rule"></div>
-        <p>Si te encanta el diseño pero quieres mejorar una parte, pide un cambio con IA solo para esa sección. El resto de tu invitación se queda igual.</p>
-        <ul class="requests" aria-label="Ejemplos de cambios que puedes pedir" data-slot="copy.iteration_examples[]">
-          ${promptsHtml}
-        </ul>
+        <h2 id="s-final">Arma tu invitación de ${esc(eventoLow)} con este diseño</h2>
+        <p>La invitación ${esc(nombreDiseno)}${colores && !nombreDiseno.toLowerCase().includes(colores.toLowerCase()) ? ` en ${esc(colores)}` : ''}${desde ? `, desde ${esc(desde)}` : ''}. Elige tu plan y hoy mismo la tienes con tu información.</p>
         <div class="cta-row">
-          <a class="btn btn-ghost" href="${esc(editorHref)}?mode=iterar" data-slot="urls.request_section_change"
-             data-hva="cta_click" data-hva-cta="request_section_change" data-hva-location="iteration">Pedir un cambio de sección</a>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========== PLANES (Catálogo, Creativa, Premium) ========== -->
-    <section class="alt" id="planes" aria-labelledby="planes-h">
-      <div class="wrap">
-        <h2 id="planes-h">Planes para obtener esta invitación de ${esc(eventoLow)}</h2>
-        <div class="rule"></div>
-        <p>Todos los planes incluyen este diseño personalizado y tu enlace para compartir. Los planes más altos te dan más cambios con IA y secciones adicionales.</p>
-        <div class="plans" data-slot="plans[]">${planesHtml}
-        </div>
-      </div>
-    </section>
-
-    <!-- ========== Doc §8 CREAR CON IA (separado de personalizar) ========== -->
-    <section id="crear-con-ia" aria-labelledby="ia-h">
-      <div class="wrap">
-        <h2 id="ia-h">Crea una invitación nueva con IA si buscas otro estilo</h2>
-        <div class="rule"></div>
-        <p>¿Quieres otro tema, otros colores u otra distribución? Describe tu fiesta y la IA diseña una invitación nueva desde cero, con las secciones que elijas.</p>
-        <form class="ai-form" action="${esc(aiUrl)}" method="get" data-slot="urls.ai_generator">
-          <label>Tipo de evento
-            <select name="evento">
-              <option value="boda"${eventoKey === 'boda' ? ' selected' : ''}>Boda</option>
-              <option value="xv-anos"${eventoKey === 'xv-anos' ? ' selected' : ''}>XV años</option>
-              <option value="bautizo"${eventoKey === 'bautizo' ? ' selected' : ''}>Bautizo</option>
-              <option value="cumpleanos"${eventoKey === 'cumpleanos' ? ' selected' : ''}>Cumpleaños</option>
-              <option value="baby-shower"${eventoKey === 'baby-shower' ? ' selected' : ''}>Baby shower</option>
-              <option value="graduacion"${eventoKey === 'graduacion' ? ' selected' : ''}>Graduación</option>
-            </select>
-          </label>
-          <label>Tema
-            <input name="tema" type="text" placeholder="Ej. mariposas, jardín, Hollywood">
-          </label>
-          <label>Colores
-            <input name="colores" type="text" placeholder="Ej. lila y plateado">
-          </label>
-          <label>Estilo y ambiente
-            <input name="estilo" type="text" placeholder="Ej. moderno, divertido, de gala">
-          </label>
-          <label>Idioma
-            <select name="idioma">
-              <option value="es" selected>Español</option>
-              <option value="es-en">Español e inglés</option>
-            </select>
-          </label>
-          <label>Secciones que quieres
-            <input name="secciones" type="text" placeholder="Ej. confirmación, galería, música">
-          </label>
-          <label class="full">Instrucciones especiales
-            <textarea name="idea" placeholder="Cuéntanos cómo imaginas tu invitación"></textarea>
-          </label>
-          <div class="full">
-            <button class="btn btn-primary" type="submit"
-                    data-hva="cta_click" data-hva-cta="generate_ai" data-hva-location="ai_section">Crear una invitación nueva con IA</button>
-          </div>
-        </form>
-      </div>
-    </section>
-${related.length >= 2 ? `
-    <!-- ========== Doc §9 SIMILARES — solo productos reales publicados ========== -->
-    <section class="alt" aria-labelledby="similares">
-      <div class="wrap">
-        <h2 id="similares">Invitaciones de ${esc(eventoLow)} parecidas a este diseño</h2>
-        <div class="rule"></div>
-        <div class="cards" data-slot="related[]">${relatedHtml}
-        </div>
-      </div>
-    </section>` : ''}${exploreSection}
-    <!-- ========== Doc §11 FAQ (texto idéntico al FAQPage del schema) ========== -->
-    <section class="alt" aria-labelledby="faq-h">
-      <div class="wrap faq">
-        <h2 id="faq-h">Preguntas frecuentes sobre esta invitación de ${esc(eventoLow)}</h2>
-        <div class="rule"></div>
-        <div data-slot="faq[]">${faqHtml}
-        </div>
-      </div>
-    </section>
-
-    <!-- ========== Doc §12 FINAL CTA (ambas acciones) ========== -->
-    <section class="final" aria-labelledby="final-h">
-      <div class="wrap">
-        <h2 id="final-h">Personaliza hoy tu invitación de ${esc(eventoLow)}</h2>
-        <p>Conserva este diseño${item.theme ? ` de ${esc(item.theme.toLowerCase())}` : ''} y agrega los datos de tu fiesta, o crea una invitación nueva con IA si sueñas con otro estilo.</p>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="${esc(editorHref)}" data-slot="urls.customize"
-             data-hva="cta_click" data-hva-cta="customize" data-hva-location="final">Personalizar esta invitación</a>
-          <a class="btn btn-ghost" href="#crear-con-ia" data-hva="cta_click" data-hva-cta="generate_ai" data-hva-location="final">Crear una invitación nueva con IA</a>
+          <a class="btn btn-primary" href="#planes" data-im-cta="view_plans" data-im-loc="final_cta">Ver planes y precios</a>
+          <a class="btn btn-ghost" href="${esc(demoUrl)}" target="_blank" rel="noopener" data-im-cta="demo_fullscreen" data-im-loc="final_cta">Ver la invitación en vivo</a>
         </div>
       </div>
     </section>
   </main>
-
-  <footer>
-    <div class="wrap">
-      <span>© ${new Date().getFullYear()} ${BRAND_NAME} · Todas las invitaciones son digitales.</span>
-      <span>Última actualización: <time datetime="${esc(dateModified)}" data-slot="page.date_modified">${esc(updatedHuman)}</time> · <a href="/catalogo/">Ver todo el catálogo</a></span>
-    </div>
-  </footer>
-
-  <!-- Login condicional: DOS escenarios.
-       Con sesión (cookie de la app, verificada contra /api/auth/me) los CTAs
-       "Personalizar esta invitación" llevan AL EDITOR. Sin sesión llevan a
-       los planes de app.invitacionesmodernas.com. La sesión del usuario vive
-       en cookie httpOnly (no en localStorage), por eso se verifica por API.
-       El HTML servidor conserva el href del editor para crawlers. -->
-  <script>
-  (function () {
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then(function (r) { return r.ok ? r.json() : { authenticated: false }; })
-      .then(function (d) {
-        if (!d || !d.authenticated) {
-          var planes = 'https://app.invitacionesmodernas.com/app/planes';
-          document.querySelectorAll('a[data-hva-cta="customize"]').forEach(function (a) { a.href = planes; });
-        }
-      })
-      .catch(function () { /* fallo de red: se conserva el editor (la app
-                              redirige a su login si no hay sesión) */ });
-  })();
-  </script>
-
-  <!-- C2: eventos del embudo en la página de producto (GA4) -->
-  <script>
-  (function () {
-    function track(name, params) { if (typeof gtag === 'function') gtag('event', name, params || {}); }
-    var itemId = ${JSON.stringify(String(item.slug || ''))};
-    track('view_item', { item_id: itemId, item_category: ${JSON.stringify(String(eventoLabel || ''))} });
-    // demo_open: el teléfono del hero y el botón "Ver la invitación en vivo"
-    document.querySelectorAll('a[data-hva-cta="open_demo"], a[data-hva-cta="view_demo"]').forEach(function (a) {
-      a.addEventListener('click', function () { track('demo_open', { item_id: itemId }); });
-    });
-    // plan_select / begin_checkout / cta_click por delegación
-    document.addEventListener('click', function (e) {
-      var a = e.target.closest ? e.target.closest('a[data-hva-cta]') : null;
-      if (!a) return;
-      var cta = a.getAttribute('data-hva-cta') || '';
-      if (/^plan_/.test(cta)) track('plan_select', { item_id: itemId, plan: cta.replace('plan_', '') });
-      if (cta === 'customize') track('begin_checkout', { item_id: itemId });
-      track('cta_click', { cta: cta, location: a.getAttribute('data-hva-location') || '' });
-    });
-    gtag('event', 'page_view', { page_title: document.title, page_location: location.href });
-  })();
-  </script>
+  <script type="application/json" id="im-datos">${jsonSeguro(datos)}</script>
+  ${datosDeChrome({ eventos: exploreEvents.map((e) => ({ key: e.key, url: e.url, label: e.label })), actualizado: dateModified, rutaEn })}
+  <!--im:chrome:pie--><!--/im:chrome:pie-->
+  <!--im:chrome:cuerpo--><!--/im:chrome:cuerpo-->
 </body>
 </html>`;
+
+  return ctx.chrome === false ? html2 : conChrome(html2, { lang: ctx.lang || 'es', rutaEs: requestPath, rutaEn, pagina: 'producto' });
 }
 
 // ---------------------------------------------------------------------------
-// JSON-LD — un @graph por página (guía §8)
-// ---------------------------------------------------------------------------
-function buildProductSchema(item, { h1, title, metaDesc, canonical, ogImage, faqs, planes, publicUrl, dateModified, eventoLabel, colorsLabel, modulos }) {
-  const desc = `Invitación digital de ${eventoEnFrase(eventoLabel || 'celebración')}${colorsLabel ? ` que combina ${colorsLabel}` : ''}${item.theme ? ` con tema de ${item.theme.toLowerCase()}` : ''}.${modulos.includedLabel ? ` Incluye ${modulos.includedLabel.toLowerCase()}.` : ''} Se personaliza y se comparte por WhatsApp.`;
-  const graph = [
-    {
-      '@type': 'Organization',
-      '@id': 'https://invitacionesmodernas.com/#organization',
-      name: BRAND_NAME,
-      url: 'https://invitacionesmodernas.com/',
-      description: 'Invitaciones digitales personalizables para bodas, XV años, bautizos, cumpleaños y celebraciones que se comparten por WhatsApp, sin descargas.'
-    },
-    {
-      '@type': 'WebSite',
-      '@id': `${publicUrl}/#website`,
-      url: `${publicUrl}/`,
-      name: BRAND_NAME,
-      inLanguage: 'es',
-      publisher: { '@id': 'https://invitacionesmodernas.com/#organization' }
-    },
-    {
-      '@type': 'WebPage',
-      '@id': `${canonical}#webpage`,
-      url: canonical,
-      name: title,
-      description: metaDesc,
-      inLanguage: 'es',
-      isPartOf: { '@id': `${publicUrl}/#website` },
-      breadcrumb: { '@id': `${canonical}#breadcrumb` },
-      ...(ogImage ? { primaryImageOfPage: { '@id': `${canonical}#primaryimage` } } : {}),
-      mainEntity: { '@id': `${canonical}#product` },
-      dateModified
-    },
-    {
-      '@type': 'BreadcrumbList',
-      '@id': `${canonical}#breadcrumb`,
-      itemListElement: [
-        { '@type': 'ListItem', position: 1, name: 'Inicio', item: `${publicUrl}/` },
-        { '@type': 'ListItem', position: 2, name: 'Catálogo', item: `${publicUrl}/catalogo/` },
-        { '@type': 'ListItem', position: 3, name: `Invitaciones de ${eventoEnFrase(eventoLabel || 'invitación')}`, item: `${publicUrl}/catalogo/${eventKeyOf(item)}/` },
-        { '@type': 'ListItem', position: 4, name: h1 }
-      ]
-    },
-    ...(ogImage ? [{
-      '@type': 'ImageObject',
-      '@id': `${canonical}#primaryimage`,
-      contentUrl: ogImage,
-      width: 1200,
-      height: 630,
-      caption: `Vista previa de ${h1}`
-    }] : []),
-    {
-      '@type': 'Product',
-      '@id': `${canonical}#product`,
-      name: h1,
-      description: desc,
-      url: canonical,
-      ...(ogImage ? { image: { '@id': `${canonical}#primaryimage` } } : {}),
-      brand: { '@type': 'Brand', name: BRAND_NAME },
-      category: `Invitaciones digitales de ${eventoEnFrase(eventoLabel || 'celebración')}`,
-      ...(colorsLabel ? { color: colorsLabel } : {})
-      // Sin offers: las cards no muestran precio (se consulta en la página de
-      // planes) y la guía §8 exige que sin precio visible no haya Offer.
-    }
-  ];
-  if (faqs.length) {
-    graph.push({
-      '@type': 'FAQPage',
-      '@id': `${canonical}#faq`,
-      mainEntity: faqs.map((f) => ({
-        '@type': 'Question',
-        name: String(f.q || ''),
-        acceptedAnswer: { '@type': 'Answer', text: String(f.a || '') }
-      }))
-    });
-  }
-  return { '@context': 'https://schema.org', '@graph': graph };
-}
-
-// ---------------------------------------------------------------------------
-// 404 del catálogo — página real con noindex (guía §3). En el idioma de la
-// dirección que se pidió (ctx.lang: 'en' para /en/catalogo/…).
+// 404 del catálogo: página propia, sin indexar, con el marco del sitio.
+// `pagina: true` para una dirección cualquiera del sitio (no de una invitación).
 // ---------------------------------------------------------------------------
 export function renderCatalogNotFound(ctx = {}) {
   const publicUrl = String(ctx.publicUrl || DEFAULT_PUBLIC_URL).replace(/\/+$/, '');
   const en = ctx.lang === 'en';
-  const T = en
-    ? {
-      titulo: 'Invitation not found', etiqueta: 'Catalog', h1: 'This invitation doesn’t exist',
-      texto: 'The design you’re looking for isn’t in the catalog or its address changed. Browse the available designs or create a new invitation with AI.',
-      cta1: 'See the full catalog', cta2: 'Create with AI', inicio: 'Home'
-    }
-    : {
-      titulo: 'Invitación no encontrada', etiqueta: 'Catálogo', h1: 'Esta invitación no existe',
-      texto: 'El diseño que buscas no está en el catálogo o cambió de dirección. Explora los diseños disponibles o crea una invitación nueva con IA.',
-      cta1: 'Ver todo el catálogo', cta2: 'Crear con IA', inicio: 'Inicio'
-    };
-  const catalogo = en ? '/en/catalogo/' : '/catalogo/';
-  return `<!DOCTYPE html>
-<html lang="${en ? 'en' : 'es'}">
+  const t = en
+    ? (ctx.pagina
+        ? { titulo: 'Page not found', texto: 'The address may be wrong or the page may have moved.', cta: 'See the full catalog', inicio: 'Go to the home page', inicioUrl: 'https://digital.invitacionesmodernas.com/en-us/' }
+        : { titulo: 'This invitation does not exist', texto: 'It may have changed its address or is no longer available.', cta: 'See the full catalog', inicio: 'Go to the home page', inicioUrl: 'https://digital.invitacionesmodernas.com/en-us/' })
+    : (ctx.pagina
+        ? { titulo: 'Esta página no existe', texto: 'Puede que la dirección esté mal escrita o que la página haya cambiado de lugar.', cta: 'Ver todo el catálogo', inicio: 'Ir a la página de inicio', inicioUrl: 'https://digital.invitacionesmodernas.com/es-us/' }
+        : { titulo: 'Esta invitación no existe', texto: 'Puede que haya cambiado de dirección o que ya no esté disponible.', cta: 'Ver todo el catálogo', inicio: 'Ir a la página de inicio', inicioUrl: 'https://digital.invitacionesmodernas.com/es-us/' });
+  const urlCatalogo = en ? '/en/catalogo/' : '/catalogo/';
+  const html = `<!DOCTYPE html>
+<html lang="${en ? 'en-US' : 'es-MX'}">
 <head>
   <meta charset="utf-8">
-  <link rel="icon" href="/favicon.ico" sizes="48x48">
-  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${T.titulo} | ${BRAND_NAME}</title>
+  <title>${esc(t.titulo)} | ${esc(MARCA.nombre)}</title>
   <meta name="robots" content="noindex, follow">
-  <link rel="canonical" href="${esc(publicUrl)}${catalogo}">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
   <style>${css()}</style>
+  <!--im:chrome:head--><!--/im:chrome:head-->
 </head>
 <body>
-  <main id="contenido">
-    <section class="hero" style="text-align:center;padding-top:clamp(64px,10vw,120px)">
-      <div class="wrap">
-        <span class="eyebrow">${T.etiqueta}</span>
-        <h1>${T.h1}</h1>
-        <p class="lead" style="max-width:520px;margin:0 auto 28px">${T.texto}</p>
-        <div class="cta-row" style="justify-content:center">
-          <a class="btn btn-primary" href="${catalogo}">${T.cta1}</a>
-          <a class="btn btn-ghost" href="/editor">${T.cta2}</a>
-        </div>
+  <a class="skip" href="#contenido">${en ? 'Skip to content' : 'Saltar al contenido'}</a>
+  <!--im:chrome:encabezado--><!--/im:chrome:encabezado-->
+  <main id="contenido" class="no-encontrada">
+    <div class="wrap">
+      <h1>${esc(t.titulo)}</h1>
+      <p>${esc(t.texto)}</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="${urlCatalogo}">${esc(t.cta)}</a>
+        <a class="btn btn-ghost" href="${t.inicioUrl}">${esc(t.inicio)}</a>
       </div>
-    </section>
+    </div>
   </main>
-  <footer>
-    <div class="wrap"><span>&copy; ${new Date().getFullYear()} ${BRAND_NAME}</span><span><a href="/">${T.inicio}</a></span></div>
-  </footer>
+  ${datosDeChrome({ eventos: getExploreEvents(ctx.db, ctx.lang).map((e) => ({ key: e.key, url: e.url, label: e.label })) })}
+  <!--im:chrome:pie--><!--/im:chrome:pie-->
+  <!--im:chrome:cuerpo--><!--/im:chrome:cuerpo-->
 </body>
 </html>`;
+  return conChrome(html, { lang: en ? 'en' : 'es', rutaEs: '/catalogo/', rutaEn: '/en/catalogo/' });
 }

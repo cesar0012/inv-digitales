@@ -3,6 +3,8 @@
 // Antes el administrador solo veía «Error al generar landing page SEO» aunque el
 // servidor hubiera devuelto la causa (en producción: Google rechazó la llave por
 // falta de créditos). Ahora la causa se traduce a un mensaje que dice qué hacer.
+// Publicar la página en español ya no depende de Google (sale del perfil del
+// diseño): las causas de Google se siguen traduciendo por si vuelven a aparecer.
 // Levanta sola un servidor de prueba con una copia temporal de la base de datos.
 // Requiere `npm run build` previo.
 //
@@ -56,7 +58,8 @@ async function pedirPaginaSeo(respuesta) {
   await page.evaluate(() => [...document.querySelectorAll('button, a')].find((b) => b.offsetParent !== null && b.textContent.trim() === 'Historial').click());
   await page.waitForFunction((titulo) => [...document.querySelectorAll('table tbody tr')].some((tr) => tr.textContent.includes(titulo) && tr.querySelector('button[title="Agregar al catálogo y generar SEO"]')), { timeout: 60000 }, TITULO_PLANTILLA);
   await page.evaluate((titulo) => [...document.querySelectorAll('table tbody tr')].find((tr) => tr.textContent.includes(titulo) && tr.querySelector('button[title="Agregar al catálogo y generar SEO"]')).querySelector('button[title="Agregar al catálogo y generar SEO"]').click(), TITULO_PLANTILLA);
-  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.offsetParent !== null && b.textContent.trim() === 'Confirmar y Generar'), { timeout: 10000 });
+  // La ventana de revisión lee los datos del diseño y recién entonces deja confirmar.
+  await page.waitForFunction(() => { const b = [...document.querySelectorAll('button')].find((x) => x.offsetParent !== null && x.textContent.trim() === 'Confirmar y Generar'); return !!b && !b.disabled; }, { timeout: 20000 });
   await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.offsetParent !== null && b.textContent.trim() === 'Confirmar y Generar').click());
   return page;
 }
@@ -86,28 +89,19 @@ async function ejecutar() {
     const r = await fetch(`${base}${rutaSEO}`, { method: 'POST', headers: { Authorization: `Bearer ${servidor.tokenAdmin}` } });
     return { estado: r.status, cuerpo: await r.json() };
   };
+  // Publicar ya no depende de Google: la página sale del perfil leído de la demo.
+  // (La traducción al inglés sí usa Google, pero se hace aparte, a la primera visita.)
   db.prepare("UPDATE admin_config SET html_google_api_key = '' WHERE id = 1").run();
   const sinLlave = await llamar();
-  check(sinLlave.estado === 400 && sinLlave.cuerpo.error === 'API Key de Google no configurada en admin_config', `sin llave configurada el servidor lo dice (${sinLlave.estado})`);
-  // Una llave falsa: Google la rechaza y el servidor entrega la causa en "details".
+  check(sinLlave.estado === 200 && sinLlave.cuerpo.success === true && typeof sinLlave.cuerpo.slug === 'string' && sinLlave.cuerpo.slug, `sin llave de Google la página igual se publica (${sinLlave.estado}, ${sinLlave.cuerpo?.slug})`);
+  check(db.prepare('SELECT starred, seo_title FROM catalogo WHERE id = ?').get(ID_PLANTILLA).starred === 1, 'y el diseño queda en el catálogo público');
   db.prepare("UPDATE admin_config SET html_google_api_key = 'llave-falsa-para-la-prueba' WHERE id = 1").run();
-  let llaveMala;
-  try {
-    llaveMala = await llamar();
-  } catch (error) {
-    llaveMala = { estado: 0, cuerpo: { error: String(error?.message || error) } };
-  }
+  const llaveMala = await llamar();
   db.prepare("UPDATE admin_config SET html_google_api_key = '' WHERE id = 1").run();
+  check(llaveMala.estado === 200 && llaveMala.cuerpo.success === true, `tampoco falla con una llave que Google rechazaría (${llaveMala.estado})`);
+  // La parte de la pantalla empieza con la plantilla sin publicar.
+  db.prepare('UPDATE catalogo SET starred = 0, slug = NULL WHERE id = ?').run(ID_PLANTILLA);
   db.close();
-  check(llaveMala.estado === 500 && llaveMala.cuerpo.error === GENERICO, `el servidor conserva su aviso genérico (${llaveMala.estado})`);
-  check(typeof llaveMala.cuerpo.details === 'string' && llaveMala.cuerpo.details.length > 0, `y entrega la causa aparte (${String(llaveMala.cuerpo.details).slice(0, 70)})`);
-  if (/api key not valid/i.test(llaveMala.cuerpo.details || '')) {
-    check(/no es válida/.test(explicarErrorDeSEO(llaveMala.cuerpo, llaveMala.estado)), 'la causa real de Google se traduce al aviso de llave inválida');
-  } else {
-    // Sin salida a internet Google no responde: lo que importa es que el aviso no sea el genérico.
-    console.log('  (Google no respondió lo esperado desde esta red: se comprueba solo que el aviso se explique)');
-    check(explicarErrorDeSEO(llaveMala.cuerpo, llaveMala.estado) !== GENERICO, 'el aviso se explica aun sin la respuesta de Google');
-  }
   const inexistente = await fetch(`${base}/api/admin/catalogo/999999/generate-seo`, { method: 'POST', headers: { Authorization: `Bearer ${servidor.tokenAdmin}` } });
   check(inexistente.status === 404, `una plantilla que no existe sigue respondiendo 404 (${inexistente.status})`);
 
@@ -125,15 +119,15 @@ async function ejecutar() {
     const aviso = await page.evaluate(() => window.__avisos[0]);
     check(aviso.startsWith('Error al generar SEO: ') && c.aviso.test(aviso), `${c.nombre}: «${aviso}»`);
     // El aviso sale una sola vez y la pantalla no queda trabada en "Generando...".
-    const estado = await page.evaluate(() => ({ avisos: window.__avisos.length, generando: [...document.querySelectorAll('td')].some((td) => td.textContent.includes('Generando página SEO con IA')) }));
+    const estado = await page.evaluate(() => ({ avisos: window.__avisos.length, generando: [...document.querySelectorAll('td')].some((td) => td.textContent.includes('Generando página SEO')) }));
     check(estado.avisos === 1 && !estado.generando, 'sale un solo aviso y la pantalla vuelve a estar disponible');
     await page.close();
   }
 
   console.log('\nCuando sí se genera');
   const page = await pedirPaginaSeo(responder(200, { success: true, slug: 'xv-anos/invitacion-digital-plantilla-de-prueba' }));
-  await page.waitForFunction(() => /Página SEO generada exitosamente/.test(document.body.innerText), { timeout: 20000 });
-  const exito = await page.evaluate(() => ({ avisos: window.__avisos.length, texto: document.body.innerText.match(/Página SEO generada exitosamente[^\n]*/)[0] }));
+  await page.waitForFunction(() => /Página publicada:/.test(document.body.innerText), { timeout: 20000 });
+  const exito = await page.evaluate(() => ({ avisos: window.__avisos.length, texto: document.body.innerText.match(/Página publicada:[^\n]*/)[0] }));
   check(exito.avisos === 0 && /invitacion-digital-plantilla-de-prueba/.test(exito.texto), `la pantalla muestra el resultado y ningún aviso de error (${exito.texto})`);
   await page.close();
 }

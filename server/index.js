@@ -15,6 +15,7 @@ import './migrate-data.js';
 import db, { DATA_DIR } from './database.js';
 import { analyzeTemplate, validateTemplate, REQUIRED_TAGS } from './ragValidator.js';
 import { DEFAULT_PUBLIC_URL } from './ssr/catalogo-ssr.js';
+import { leerDatosWeb, traeDatosWeb, llenarDatosWeb } from './ssr/sitePlans.js';
 import { moduleMetadataUnicos } from './composer/ids.js';
 import { startBatch, getBatchStatus, requestStop } from './moduleGeneratorBatch.js';
 import demoSetRoutes from './demoSetRoutes.js'; // Demo de sets sin IA (proceso independiente)
@@ -246,6 +247,9 @@ process.on('unhandledRejection', (reason) => {
 
 const imgPath = join(__dirname, '..', 'img');
 app.use('/img', express.static(imgPath));
+// El logo del marco de las páginas públicas (encabezado y pie). Su dirección
+// trae la versión del archivo (?v=…), así que los navegadores lo guardan un mes.
+app.use('/brand', express.static(join(__dirname, 'ssr', 'brand'), { immutable: true, maxAge: '30d', index: false }));
 
 app.get('/api/images/:folder/list', (req, res) => {
   const folder = String(req.params.folder || '').normalize('NFC');
@@ -274,6 +278,12 @@ app.use('/storage', express.static(storagePath));
 app.use('/storage/historico', express.static(historicoPath));
 // RAG Visual: biblioteca de imágenes de referencia (público para el rack del cliente).
 app.use('/storage/visual-rag', express.static(join(DATA_DIR, 'storage', 'visual-rag')));
+// Imágenes generadas de los diseños del catálogo (foto del héroe e imagen para
+// compartir). Sus direcciones llevan la fecha del archivo: caché larga.
+const cacheImagenes = { maxAge: '365d', immutable: true };
+app.use('/storage/hero', express.static(join(DATA_DIR, 'storage', 'hero'), cacheImagenes));
+app.use('/storage/og', express.static(join(DATA_DIR, 'storage', 'og'), cacheImagenes));
+app.get('/storage/og/*', (req, res) => res.status(404).end());
 
 // Demo de sets: generación demo SIN IA, proceso aparte que no toca el flujo agéntico.
 app.use('/api/demo-set', demoSetRoutes);
@@ -1022,6 +1032,17 @@ const handleAuthMe = async (req, res) => {
 };
 
 app.get('/api/auth/me', handleAuthMe);
+
+// ✅ ¿Hay sesión? Lo preguntan las páginas públicas del catálogo para mostrar
+// el enlace "Mis invitaciones". Siempre responde 200 con un sí o un no: el 401
+// de /api/auth/me en cada visita de quien no tiene cuenta aparece como error
+// en las herramientas de red y de SEO.
+app.get('/api/auth/estado', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const token = req.cookies?.auth_token || '';
+  const autenticado = !!token && (token.includes('|') ? !!validateInternalToken(token) : true);
+  res.json({ authenticated: autenticado });
+});
 
 // Alias para compatibilidad
 app.get('/api/auth/user', handleAuthMe);
@@ -1880,9 +1901,10 @@ const sanitizarUserDataLista = (raw) => {
   } catch { return null; }
 };
 
-app.get('/api/catalogo', (req, res) => {
+app.get('/api/catalogo', async (req, res) => {
   try {
     syncHistoricoWithDB();
+    const { rutaEnDe } = await import('./ssr/product-page.js');
     // The full list includes every generation with the families' data; only an
     // admin gets it. The public catalog shows starred designs without user_data.
     const admin = isAdminRequest(req);
@@ -1908,7 +1930,9 @@ app.get('/api/catalogo', (req, res) => {
       event_date: inv.event_date || null,
       event_time: inv.event_time || null,
       user_data: admin ? sanitizarUserDataLista(inv.user_data) : null,
-      slug: inv.slug || null
+      slug: inv.slug || null,
+      // La dirección en inglés de la misma página (su carpeta va en inglés).
+      slug_en: inv.slug ? rutaEnDe(inv, `/catalogo/${inv.slug}`) : null
     }));
     res.json({ invitaciones });
   } catch (error) {
@@ -1944,7 +1968,7 @@ app.get('/api/catalogo/:filename', (req, res) => {
 // GET /__og/:filename?t=<token> — ruta interna para el screenshot service:
 // sirve una invitación del histórico por HTTP (no file://) para que sus
 // recursos absolutos (/img/…, fuentes) resuelvan en el puppeteer local.
-// Solo accesible con token de un solo uso generado por captureInvitationHeroOG.
+// Solo accesible con token de un solo uso generado por el servicio de capturas.
 app.get('/__og/:filename', (req, res) => {
   const { filename } = req.params;
   const t = String(req.query.t || '');
@@ -2232,22 +2256,16 @@ app.post('/api/catalogo/:id/star', adminMiddleware, (req, res) => {
   const { id } = req.params;
   const stmt = db.prepare('UPDATE catalogo SET starred = 1 WHERE id = ?');
   stmt.run(id);
-  // Auto-generar el og:image (vista previa del catálogo): sin él la tarjeta
-  // del listado sale sin foto. Solo cuando el ítem ya tiene slug; si no, el
-  // botón "Generar SEO" del admin crea slug + captura. Fire-and-forget.
-  const item = db.prepare('SELECT filename, slug FROM catalogo WHERE id = ?').get(id);
+  // Auto-generar las imágenes del diseño (foto del héroe e imagen para
+  // compartir): sin ellas la tarjeta del listado sale sin foto. Solo cuando el
+  // ítem ya tiene slug; si no, el botón "Generar SEO" del admin crea slug + imágenes.
+  const item = db.prepare('SELECT * FROM catalogo WHERE id = ?').get(id);
   if (item && item.filename && item.slug) {
-    import('./screenshotService.js').then(async ({ captureInvitationHeroOG, hasOgScreenshot }) => {
+    import('./ssr/imagenesDiseno.js').then(async ({ imagenesDelDiseno }) => {
       try {
-        if (!hasOgScreenshot(item.slug)) {
-          const historicoFile = join(DATA_DIR, 'storage', 'historico', item.filename);
-          if (existsSync(historicoFile)) {
-            await captureInvitationHeroOG(historicoFile, item.slug);
-            console.log('📸 OG auto-generado al destacar:', item.slug);
-          }
-        }
+        if (await imagenesDelDiseno(item)) console.log('📸 imágenes auto-generadas al destacar:', item.slug);
       } catch (e) {
-        console.warn('[STAR] og:image auto falló (se puede regenerar desde el admin):', e.message);
+        console.warn('[STAR] imágenes auto falló (se puede regenerar desde el admin):', e.message);
       }
     }).catch(() => {});
   }
@@ -2312,34 +2330,35 @@ app.delete('/api/admin/catalogo/:id', adminMiddleware, (req, res) => {
   res.json({ success: true });
 });
 
-// POST /api/admin/catalogo/:id/generate-seo - Generar landing page SEO para invitación del catálogo
+// POST /api/admin/catalogo/:id/generate-seo — publica la página de producto
+// del diseño. Todo sale de su perfil, leído de la demo: el evento, el tema,
+// los colores, la dirección, el título, el encabezado y la descripción. Ya no
+// se le piden a la IA (la dirección salía con un tema distinto del título y,
+// sin llave o sin créditos de Google, no se podía publicar).
 app.post('/api/admin/catalogo/:id/generate-seo', adminMiddleware, async (req, res) => {
   try {
-    const { id } = req.params;
-
-    const catalogoStmt = db.prepare('SELECT * FROM catalogo WHERE id = ?');
-    const catalogoItem = catalogoStmt.get(id);
+    const id = parseInt(req.params.id, 10);
+    const catalogoItem = db.prepare('SELECT * FROM catalogo WHERE id = ?').get(id);
     if (!catalogoItem) {
       return res.status(404).json({ error: 'Invitación no encontrada en catálogo' });
     }
-
-    const configStmt = db.prepare('SELECT * FROM admin_config WHERE id = 1');
-    const config = configStmt.get();
-    if (!config || !config.html_google_api_key) {
-      return res.status(400).json({ error: 'API Key de Google no configurada en admin_config' });
-    }
-    const apiKey = config.html_google_api_key;
-    const model = config.html_google_model || 'gemini-2.5-flash';
 
     const htmlFilePath = join(historicoPath, catalogoItem.filename);
     if (!existsSync(htmlFilePath)) {
       return res.status(404).json({ error: 'Archivo HTML de la invitación no encontrado en histórico' });
     }
     const htmlContent = readFileSync(htmlFilePath, 'utf-8');
+
+    const { publicarDiseno } = await import('./ssr/adminCatalogo.js');
+    const publicado = publicarDiseno(db, id);
+    const finalSlug = publicado.slug;
+    if (publicado.slugAnterior) console.log(`↪️ la dirección anterior sigue redirigiendo: /catalogo/${publicado.slugAnterior}`);
+    for (const aviso of publicado.avisos) console.log(`[AVISO DEMO] ${catalogoItem.filename}: ${aviso.mensaje}`);
+
+    // La tarjeta del histórico conserva los datos de la demo de donde nació
+    // (fecha, lugar, festejado). La página de producto no los usa.
     // Limpiar base64 para que extractMetadataFromHTML/extractUserDataFromHTML
-    // no procesen megabytes de imagenes (evita OOM y tokensسات). La card sola
-    // basta para el SEO; el HTML limpio solo se usa en fallback para filas
-    // antiguas sin seo_card persistida.
+    // no procesen megabytes de imagenes (evita OOM).
     const cleanHtml = htmlContent.replace(
       /data:image\/[a-zA-Z0-9.+-]+;base64,[^"')\s]+/g,
       'data:image/placeholder'
@@ -2354,190 +2373,71 @@ app.post('/api/admin/catalogo/:id/generate-seo', adminMiddleware, async (req, re
       seoCard = {};
     }
     // Fallback: si no hay card (filas antiguas), construir desde catálogo + cleanHtml.
-    // Solo identidad de la plantilla: la página de producto NO debe recibir
-    // fecha/hora/ubicaciones/padres (el comprador pondrá sus propios datos).
     if (!seoCard || Object.keys(seoCard).length === 0) {
       const userData = extractUserDataFromHTML(cleanHtml);
       seoCard = {
-        eventType: catalogoItem.event_type || htmlMeta.eventType || 'General',
-        theme: catalogoItem.theme || htmlMeta.theme || 'Elegante',
-        primaryColor: catalogoItem.primary_color || htmlMeta.primaryColor || '',
-        secondaryColor: catalogoItem.secondary_color || htmlMeta.secondaryColor || '',
+        eventType: publicado.perfil.event.label,
+        theme: publicado.perfil.theme.label || 'Elegante',
+        primaryColor: '',
+        secondaryColor: '',
         names: userData.names || '',
         title: catalogoItem.title || htmlMeta.title || '',
         slugSuggestion: '',
         description: ''
       };
     }
-
-    let colors = [];
-    try {
-      colors = catalogoItem.colors ? JSON.parse(catalogoItem.colors) : (htmlMeta.colors || []);
-    } catch (e) {
-      colors = htmlMeta.colors || [];
-    }
-
-    let tags = [];
-    try {
-      tags = catalogoItem.tags ? JSON.parse(catalogoItem.tags) : [];
-    } catch (e) {
-      tags = [];
-    }
-
-    // El perfil del diseño se lee ANTES de generar: trae los colores reales
-    // de su CSS. Sin él, al modelo iba el color de muestra y el slug hablaba de
-    // un color que el diseño no tiene ("…-rosa" en un diseño negro y dorado),
-    // y la fila quedaba con "Sin color primario" en el administrador.
-    const { extraerPerfilDiseno, construirSeoDesdePerfil } = await import('./ssr/designProfile.js');
-    let perfilDiseno = null;
-    try {
-      perfilDiseno = catalogoItem.design_profile
-        ? JSON.parse(catalogoItem.design_profile)
-        : extraerPerfilDiseno(htmlContent, { ...catalogoItem, slug: catalogoItem.slug || '' });
-    } catch (perfilError) {
-      console.warn('[PERFIL] no se pudo leer antes del SEO:', perfilError.message);
-    }
-    const tonos = ((perfilDiseno && perfilDiseno.colors && perfilDiseno.colors.main) || [])
-      .filter((c) => c && /^#[0-9a-f]{6}$/i.test(c.hex || ''));
-    const colorPrincipal = catalogoItem.primary_color || (tonos[0] && tonos[0].hex) || '';
-    const colorSecundario = catalogoItem.secondary_color || (tonos[1] && tonos[1].hex) || '';
-    const nombreDeTono = (hex) => { const t = tonos.find((x) => x.hex === String(hex || '').toLowerCase()); return t ? t.name : ''; };
-    if (!colors.length && tonos.length) colors = tonos.map((c) => c.name);
-
-    // Se pasa SOLO el card + metadata mínima (eventType/colors/modules para
-    // validación de slug). NUNCA htmlContent ni cleanHtml a generateSEOPage.
-    // Sin userData de evento: la página de producto promociona la plantilla.
-    const metadata = {
-      eventType: seoCard.eventType || 'General',
-      theme: seoCard.theme || 'Elegante',
-      primaryColor: colorPrincipal,
-      secondaryColor: colorSecundario,
-      primaryColorName: nombreDeTono(colorPrincipal),
-      secondaryColorName: nombreDeTono(colorSecundario),
-      colors: colors,
-      modules: tags.length > 0 ? tags : ['RSVP', 'Countdown', 'Map', 'Event Details'],
-      title: seoCard.title || '',
-      originalPrompt: '',
-      seoCard: seoCard
-    };
-
-    console.log(`🚀 Generando SEO para catálogo ID ${id}: eventType=${metadata.eventType}, theme=${metadata.theme}, cardKeys=${Object.keys(seoCard).length}`);
-
-    const { generateSEOPage } = await import('./geminiService.js');
-    const seoData = await generateSEOPage(metadata, apiKey, model);
-
-    const fullSlug = seoData.slug;
-    const existingSlug = db.prepare('SELECT id FROM catalogo WHERE slug = ? AND id != ?').get(fullSlug, id);
-    let finalSlug = fullSlug;
-    if (existingSlug) {
-      const suffix = Date.now().toString(36).slice(-4);
-      finalSlug = `${fullSlug}-${suffix}`;
-      console.log(`⚠️ Slug duplicado, aplicando sufijo: ${finalSlug}`);
-    }
-
-    // Línea defensiva: en migración a card mode se dejó userDataForSEO sin
-    // declarar en este scope. Se unifica con seoCard para que el COALESCE de
-    // user_data no rompa si en el futuro alguien reactiva esa referencia.
-    const userDataForSEO = seoCard || {};
-
-    console.log('[SEO-UPDATE] id=', id, 'slug=', finalSlug,
-      'eventDate=', seoCard.eventDate, 'eventTime=', seoCard.eventTime,
-      'hasCard=', !!seoCard, 'cardKeys=', Object.keys(seoCard || {}).length);
-
     db.prepare(`
       UPDATE catalogo SET
-        starred = 1,
-        slug = ?,
-        old_slug = COALESCE(?, old_slug),
-        seo_title = ?,
-        meta_description = ?,
-        h1 = ?,
-        seo_content_json = ?,
-        structured_data = ?,
         event_date = COALESCE(NULLIF(event_date, ''), ?),
         event_time = COALESCE(NULLIF(event_time, ''), ?),
-        user_data = COALESCE(NULLIF(user_data, ''), ?),
-        primary_color = COALESCE(NULLIF(primary_color, ''), ?),
-        secondary_color = COALESCE(NULLIF(secondary_color, ''), ?),
-        colors = COALESCE(NULLIF(colors, ''), NULLIF(?, '[]'))
+        user_data = COALESCE(NULLIF(user_data, ''), ?)
       WHERE id = ?
     `).run(
-      finalSlug,
-      (catalogoItem.slug && catalogoItem.slug !== finalSlug) ? catalogoItem.slug : null,
-      seoData.seo_title || '',
-      seoData.meta_description || '',
-      seoData.h1 || '',
-      JSON.stringify(seoData.sections || {}),
-      JSON.stringify(seoData.structured_data || {}),
       seoCard.eventDate || '',
       seoCard.eventTime || '',
       JSON.stringify(seoCard),
-      colorPrincipal,
-      colorSecundario,
-      JSON.stringify(colors || []),
       id
     );
 
-    console.log(`✅ SEO generado exitosamente para catálogo ID ${id}, slug: ${finalSlug}`);
+    console.log(`✅ Página de producto publicada para catálogo ID ${id}, slug: ${finalSlug} (${publicado.seo.title})`);
 
-    // og:image: screenshot del hero de la invitación (no bloquea el resultado:
-    // si puppeteer/Chromium no está disponible, la página queda con el default).
+    // Imágenes del diseño: foto del héroe e imagen para compartir (no bloquea
+    // el resultado: si no hay navegador disponible, la página queda sin ellas
+    // y se vuelven a intentar al mostrarse).
     try {
-      const { captureInvitationHeroOG } = await import('./screenshotService.js');
-      const historicoDir = join(DATA_DIR, 'storage', 'historico');
-      const shotPath = await captureInvitationHeroOG(join(historicoDir, catalogoItem.filename), finalSlug);
-      if (shotPath) console.log(`📸 og:image listo para ${finalSlug}`);
+      const { imagenesDelDiseno } = await import('./ssr/imagenesDiseno.js');
+      // La dirección puede acabar de nacer: las imágenes se nombran por ella.
+      const imagenes = await imagenesDelDiseno(db.prepare('SELECT * FROM catalogo WHERE id = ?').get(id), { forzar: true });
+      if (imagenes) console.log(`📸 imágenes listas para ${finalSlug}`);
     } catch (shotError) {
       console.warn('[SCREENSHOT] omitido en generate-seo:', shotError.message);
     }
 
-    // PERFIL DE DISEÑO (F1): las páginas NUEVAS nacen con su perfil extraído
-    // del HTML real — evento correcto (F4), colores reales (F7), copy único
-    // (F1/F2) y compuerta de unicidad (F3). No sobreescribe un perfil ya
-    // construido (build-profile manda).
-    try {
-      const fila = db.prepare('SELECT design_profile, slug FROM catalogo WHERE id = ?').get(id);
-      if (fila && !fila.design_profile) {
-        const historicoDir = join(DATA_DIR, 'storage', 'historico');
-        const f = join(historicoDir, catalogoItem.filename);
-        // El perfil ya se leyó para los colores; solo se vuelve a extraer si eso falló.
-        const perfilNuevo = perfilDiseno || (existsSync(f) ? extraerPerfilDiseno(readFileSync(f, 'utf-8'), { ...catalogoItem, slug: fila.slug || finalSlug }) : null);
-        if (perfilNuevo) {
-          const seoNuevo = construirSeoDesdePerfil(perfilNuevo);
-          db.prepare('UPDATE catalogo SET design_profile = ?, seo_title = ?, meta_description = ?, h1 = ?, event_type = ?, theme = ? WHERE id = ?').run(
-            JSON.stringify(perfilNuevo), seoNuevo.title, seoNuevo.meta, seoNuevo.h1,
-            perfilNuevo.event.label, perfilNuevo.theme.label || '', id
-          );
-          console.log(`[PERFIL] generado para id=${id} (evento:${perfilNuevo.event.key}, tema:${perfilNuevo.theme.key || '-'})`);
-        }
-      }
-    } catch (perfilError) {
-      console.warn('[PERFIL] omitido en generate-seo:', perfilError.message);
-    }
-
-    res.json({ success: true, slug: finalSlug });
+    // Avisos de la demo (textos de otro evento, en inglés, de otro diseño): la
+    // página ya está publicada; el administrador los ve para corregir la demo.
+    res.json({ success: true, slug: finalSlug, avisos: publicado.avisos });
   } catch (error) {
     console.error('❌ Error generando SEO:', error);
-    res.status(500).json({ error: 'Error al generar landing page SEO', details: error.message });
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'Error al generar landing page SEO', details: error.message });
   }
 });
 
-// POST /api/admin/catalogo/:id/screenshot — regenera el og:image (screenshot del
-// hero de la invitación) de una plantilla del catálogo.
+// POST /api/admin/catalogo/:id/screenshot — repite las imágenes de una
+// plantilla del catálogo: la foto del héroe y la imagen para compartir.
 app.post('/api/admin/catalogo/:id/screenshot', adminMiddleware, async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const item = db.prepare('SELECT id, slug, filename FROM catalogo WHERE id = ?').get(id);
+    const item = db.prepare('SELECT * FROM catalogo WHERE id = ?').get(id);
     if (!item || !item.slug || !item.filename) {
       return res.status(404).json({ error: 'Plantilla no encontrada o sin slug/filename' });
     }
-    const { captureInvitationHeroOG, ogScreenshotFile, lastCaptureError } = await import('./screenshotService.js');
-    const historicoDir = join(DATA_DIR, 'storage', 'historico');
-    const shotPath = await captureInvitationHeroOG(join(historicoDir, item.filename), item.slug);
-    if (!shotPath) {
+    const { imagenesDelDiseno, imagenCompartir } = await import('./ssr/imagenesDiseno.js');
+    const { lastCaptureError } = await import('./screenshotService.js');
+    const hechas = await imagenesDelDiseno(item, { forzar: true });
+    if (!hechas) {
       return res.status(500).json({ error: 'No se pudo capturar el screenshot', details: lastCaptureError() || 'causa desconocida' });
     }
-    res.json({ success: true, slug: item.slug, image: `/storage/og/${ogScreenshotFile(item.slug)}` });
+    res.json({ success: true, slug: item.slug, image: imagenCompartir(item.slug, '') });
   } catch (error) {
     console.error('Error generando screenshot:', error);
     res.status(500).json({ error: 'Error generando screenshot', details: error.message });
@@ -2571,82 +2471,79 @@ app.get('/api/admin/module-generator/status', adminMiddleware, async (req, res) 
   }
 });
 
-// POST /api/admin/catalogo/:id/build-profile — F1/F4/F7/F8 del fix-list:
-// extrae el PERFIL de diseño del HTML real de la invitación (evento real,
-// tema, colores del CSS, secciones propias, taglines, itinerario), guarda
-// SEO derivado del perfil, genera slug limpio (con old_slug para 301) y
-// dispara la compuerta de unicidad. Las páginas nuevas siguen este mismo
-// camino desde generate-seo.
+// GET /api/admin/catalogo/:id/diseno — lo que el administrador revisa antes
+// de publicar: el evento, el tema y el nombre detectados, la dirección y los
+// textos que saldrían de ellos, y los avisos de la demo.
+app.get('/api/admin/catalogo/:id/diseno', adminMiddleware, async (req, res) => {
+  try {
+    const { revisionDelDiseno } = await import('./ssr/adminCatalogo.js');
+    res.json(revisionDelDiseno(db, parseInt(req.params.id, 10)));
+  } catch (error) {
+    console.error('[PERFIL] Error leyendo el diseño:', error);
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'Error leyendo los datos del diseño' });
+  }
+});
+
+// POST /api/admin/catalogo/:id/diseno — confirma el tipo de evento, el tema o
+// el nombre del diseño y, si viene "demo", reemplaza la demo por una
+// corregida (el archivo anterior queda respaldado). Lo que no se manda se
+// conserva. La dirección, el título y el encabezado salen de esos datos.
+app.post('/api/admin/catalogo/:id/diseno', adminMiddleware, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const cuerpo = req.body || {};
+    const cambios = {};
+    for (const campo of ['event', 'theme', 'design_name', 'demo']) if (cuerpo[campo] !== undefined) cambios[campo] = cuerpo[campo];
+    const { confirmarDiseno } = await import('./ssr/adminCatalogo.js');
+    const resultado = confirmarDiseno(db, id, cambios);
+    console.log(`[PERFIL] id=${id} → evento:${resultado.perfil.event.key} tema:${resultado.perfil.theme.key || '-'} nombre:${resultado.perfil.design_name} slug:${resultado.slug}${resultado.respaldo ? ` (demo respaldada: ${resultado.respaldo})` : ''}`);
+    for (const aviso of resultado.avisos) console.log(`[AVISO DEMO] id=${id}: ${aviso.mensaje}`);
+    try {
+      const { imagenesDelDiseno } = await import('./ssr/imagenesDiseno.js');
+      await imagenesDelDiseno(db.prepare('SELECT * FROM catalogo WHERE id = ?').get(id), { forzar: true });
+    } catch (e) { console.warn('[PERFIL] imágenes pendientes (regenerar desde el admin):', e.message); }
+    res.json({
+      success: true,
+      slug: resultado.slug,
+      slugAnterior: resultado.slugAnterior,
+      respaldo: resultado.respaldo,
+      avisos: resultado.avisos,
+      titulo: resultado.seo.title,
+      h1: resultado.seo.h1,
+      descripcion: resultado.seo.meta,
+      event: resultado.perfil.event.key,
+      theme: resultado.perfil.theme.key,
+      design_name: resultado.perfil.design_name
+    });
+  } catch (error) {
+    console.error('[PERFIL] Error confirmando el diseño:', error);
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'Error confirmando los datos del diseño' });
+  }
+});
+
+// POST /api/admin/catalogo/:id/build-profile — reconstruye el perfil del
+// HTML real de la invitación y guarda lo que sale de él (dirección, título,
+// encabezado, descripción; la dirección anterior sigue redirigiendo). Acepta
+// "event" para corregir la clasificación. Lo confirmado a mano se conserva.
 app.post('/api/admin/catalogo/:id/build-profile', adminMiddleware, async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    let item = db.prepare('SELECT * FROM catalogo WHERE id = ?').get(id);
-    if (!item || !item.filename) return res.status(404).json({ error: 'Ítem no encontrado' });
-
-    const historicoFile = join(DATA_DIR, 'storage', 'historico', item.filename);
-    if (!existsSync(historicoFile)) return res.status(404).json({ error: 'Invitación no encontrada en el histórico' });
-    const { extraerPerfilDiseno, construirSeoDesdePerfil, slugDesdePerfil, EVENTO_LABELS } = await import('./ssr/designProfile.js');
-    const html = readFileSync(historicoFile, 'utf-8');
-    // Override manual de evento (corrección de clasificación): se aplica ANTES
-    // de extraer el perfil para que la adaptación de vocabulario ("Mis XV
-    // años" → "Mi cumpleaños") use el evento correcto desde el principio.
-    const evOverride = req.body && req.body.event;
-    if (evOverride && EVENTO_LABELS[evOverride]) {
-      item = { ...item, event_type: EVENTO_LABELS[evOverride] };
-    }
-    const perfil = extraerPerfilDiseno(html, item);
-    if (evOverride && EVENTO_LABELS[evOverride]) {
-      perfil.event = { key: evOverride, label: EVENTO_LABELS[evOverride], confirmed: true };
-    }
-    const seo = construirSeoDesdePerfil(perfil);
-
-    // Slug limpio desde el perfil; 301 del anterior vía old_slug (se conserva
-    // el old_slug histórico si ya existía)
-    let nuevoSlug = slugDesdePerfil(perfil);
-    if (nuevoSlug === item.slug) nuevoSlug = item.slug;
-    const oldSlugs = [item.slug, item.old_slug].filter((s) => s && s !== nuevoSlug);
-    const slugFinal = (nuevoSlug !== item.slug && db.prepare('SELECT 1 FROM catalogo WHERE slug = ? AND id != ?').get(nuevoSlug, id))
-      ? `${nuevoSlug}-${String(id)}` // colisión: atributo distintivo estable, nunca random
-      : nuevoSlug;
-
-    db.prepare(`UPDATE catalogo SET
-        design_profile = ?, seo_title = ?, meta_description = ?, h1 = ?,
-        event_type = ?, theme = ?, colors = ?, primary_color = ?, secondary_color = ?,
-        slug = ?, old_slug = ?
-      WHERE id = ?`).run(
-      JSON.stringify(perfil), seo.title, seo.meta, seo.h1,
-      perfil.event.label, perfil.theme.label || '',
-      JSON.stringify((perfil.colors.main || []).map((c) => c.name).filter(Boolean)),
-      perfil.colors.main?.[0]?.hex || item.primary_color || '',
-      perfil.colors.main?.[1]?.hex || item.secondary_color || '',
-      slugFinal, oldSlugs[0] || null,
-      id
-    );
+    const { confirmarDiseno } = await import('./ssr/adminCatalogo.js');
+    const hecho = confirmarDiseno(db, id, req.body && req.body.event ? { event: req.body.event } : {});
+    const slugFinal = hecho.slug;
+    const perfil = hecho.perfil;
+    const seo = hecho.seo;
+    const oldSlugs = hecho.slugAnterior ? [hecho.slugAnterior] : [];
+    const html = readFileSync(join(DATA_DIR, 'storage', 'historico', db.prepare('SELECT filename FROM catalogo WHERE id = ?').get(id).filename), 'utf-8');
     console.log(`[PERFIL] id=${id} → evento:${perfil.event.key} tema:${perfil.theme.key || '-'} colores:${(perfil.colors.main || []).map((c) => c.name).join(',')} slug:${slugFinal}`);
+    for (const aviso of hecho.avisos) console.log(`[AVISO DEMO] id=${id}: ${aviso.mensaje}`);
 
-    // og:image para el slug nuevo
+    // Imágenes para la dirección nueva. El nombre, el tema o los colores pueden
+    // haber cambiado: la imagen para compartir se repite.
     try {
-      const { captureInvitationHeroOG, hasOgScreenshot } = await import('./screenshotService.js');
-      if (!hasOgScreenshot(slugFinal)) await captureInvitationHeroOG(historicoFile, slugFinal);
-    } catch (e) { console.warn('[PERFIL] og:image pendiente (regenerar desde admin):', e.message); }
-
-    // Página de producto EN (/en/catalogo/…): se pre-genera aquí con el slug
-    // final para servirse estática. El ES es la fuente; el EN su espejo
-    // hreflang (regla del cliente: generada en español, presentada en inglés).
-    try {
-      const config2 = db.prepare('SELECT html_google_api_key, html_google_model FROM admin_config WHERE id = 1').get() || {};
-      const { renderProductPage } = await import('./ssr/product-page.js');
-      const itemParaRender = db.prepare('SELECT * FROM catalogo WHERE id = ?').get(id);
-      const htmlEs = renderProductPage(itemParaRender, { db, publicUrl: getPublicUrl(), requestPath: `/catalogo/${slugFinal}`, invitationHtml: html });
-      const { generarPaginaEn } = await import('./ssr/productPageEn.js');
-      const en = await generarPaginaEn(htmlEs, { publicUrl: getPublicUrl(), slug: slugFinal }, { geminiKey: config2.html_google_api_key, geminiModel: config2.html_google_model });
-      if (en.html && en.traducidos > 0) {
-        db.prepare('UPDATE catalogo SET product_page_en = ? WHERE id = ?').run(en.html, id);
-        console.log(`[PERFIL] página EN generada (${en.traducidos} textos) → /en/catalogo/${slugFinal}`);
-      }
-    } catch (enError) {
-      console.warn('[PERFIL] página EN pendiente (se generará a la primera visita):', enError.message);
-    }
+      const { imagenesDelDiseno } = await import('./ssr/imagenesDiseno.js');
+      await imagenesDelDiseno(db.prepare('SELECT * FROM catalogo WHERE id = ?').get(id), { forzar: true });
+    } catch (e) { console.warn('[PERFIL] imágenes pendientes (regenerar desde el admin):', e.message); }
 
     // Compuerta de unicidad contra las demás publicadas
     const { uniquenessGate } = await import('./ssr/uniqueness.js');
@@ -3801,9 +3698,16 @@ app.post('/api/admin/plans', adminMiddleware, (req, res) => {
       return res.status(409).json({ error: 'Ya existe un plan con ese slug' });
     }
 
+    // Precio y datos en la web (campo adicional): si no vienen, se llenan con
+    // lo que dice el sitio de precios para ese plan.
+    const leidos = leerDatosWeb(req.body, plan_slug, null);
+    if (leidos.error) return res.status(400).json({ error: leidos.error });
+    const web = leidos.valores;
+
     db.prepare(`
-      INSERT INTO plan_config (plan_slug, plan_name, invites_included, generation_credits, iteration_credits, has_rsvp, price)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO plan_config (plan_slug, plan_name, invites_included, generation_credits, iteration_credits, has_rsvp, price,
+        precio_web, invitaciones_web, extra_invitaciones, extra_precio, disenos_ia, cambios_diseno)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       plan_slug,
       plan_name,
@@ -3811,7 +3715,8 @@ app.post('/api/admin/plans', adminMiddleware, (req, res) => {
       generation_credits ?? 5,
       iteration_credits ?? 10,
       has_rsvp ?? 0,
-      price === '' || price === null || price === undefined ? null : Number(price)
+      price === '' || price === null || price === undefined ? null : Number(price),
+      web.precio_web, web.invitaciones_web, web.extra_invitaciones, web.extra_precio, web.disenos_ia, web.cambios_diseno
     );
 
     const plan = db.prepare('SELECT * FROM plan_config WHERE plan_slug = ?').get(plan_slug);
@@ -3842,6 +3747,12 @@ app.put('/api/admin/plans/:slug', adminMiddleware, (req, res) => {
     if (iteration_credits !== undefined) { updates.push('iteration_credits = ?'); values.push(iteration_credits); }
     if (has_rsvp !== undefined) { updates.push('has_rsvp = ?'); values.push(has_rsvp ? 1 : 0); }
     if (price !== undefined) { updates.push('price = ?'); values.push(price === '' || price === null ? null : Number(price)); }
+    // Precio y datos en la web (campo adicional): solo si vienen en la petición.
+    if (traeDatosWeb(req.body)) {
+      const leidos = leerDatosWeb(req.body, slug, db.prepare('SELECT * FROM plan_config WHERE plan_slug = ?').get(slug));
+      if (leidos.error) return res.status(400).json({ error: leidos.error });
+      for (const [campo, valor] of Object.entries(leidos.valores)) { updates.push(`${campo} = ?`); values.push(valor); }
+    }
 
     if (updates.length === 0) {
       return res.status(400).json({ error: 'No hay campos para actualizar' });
@@ -3924,7 +3835,10 @@ app.post('/api/admin/plans/backup', adminMiddleware, (req, res) => {
     const replace = db.transaction(() => {
       db.exec('DELETE FROM plan_config');
 
-      const columns = Object.keys(plans[0]);
+      // Solo las columnas que existen en la tabla: una copia vieja no trae las
+      // del precio en la web, y un archivo mal hecho no puede traer otras.
+      const deLaTabla = db.prepare('PRAGMA table_info(plan_config)').all().map((c) => c.name);
+      const columns = [...new Set(plans.flatMap((p) => Object.keys(p)))].filter((c) => deLaTabla.includes(c));
       const placeholders = columns.map(() => '?').join(', ');
       const insertStmt = db.prepare(`INSERT INTO plan_config (${columns.join(', ')}) VALUES (${placeholders})`);
 
@@ -3935,9 +3849,16 @@ app.post('/api/admin/plans/backup', adminMiddleware, (req, res) => {
     });
 
     replace();
+    // Una copia de antes del campo "precio en la web" lo trae vacío: se llena
+    // con lo que dice el sitio de precios, para que los planes no desaparezcan de la web.
+    const llenados = llenarDatosWeb(db);
 
     const updatedPlans = db.prepare('SELECT * FROM plan_config ORDER BY created_at ASC').all();
-    res.json({ success: true, message: `Se importaron ${plans.length} plan(es) correctamente`, plans: updatedPlans });
+    res.json({
+      success: true,
+      message: `Se importaron ${plans.length} plan(es) correctamente${llenados ? `. La copia no traía el precio en la web de ${llenados} plan(es): se pusieron los valores de origen, revísalos en "Precio y datos en la web"` : ''}`,
+      plans: updatedPlans
+    });
   } catch (error) {
     console.error('Error restoring plans backup:', error);
     res.status(500).json({ error: 'Error al importar backup de planes: ' + error.message });
@@ -4506,70 +4427,77 @@ app.get(['/test', '/test/*'], (req, res) => {
 });
 
 if (process.env.NODE_ENV === 'production') {
+  // El sitio se usa por HTTPS: se le dice al navegador que lo guarde (6 meses)
+  // para este dominio. No incluye subdominios: los demás no son de este servidor.
+  app.use((req, res, next) => {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    next();
+  });
+  // La inicio ("/") es la herramienta, no una página para Google: se marca para
+  // que no se indexe. Sin esta ruta la servía express.static, sin la marca.
+  app.get('/', (req, res) => {
+    res.setHeader('X-Robots-Tag', 'noindex');
+    res.sendFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  });
   app.use(express.static(path.join(__dirname, '..', 'dist')));
-  // Imagen og:image por defecto para páginas de producto (si existe el asset).
+  // Las imágenes para compartir (/storage/og) se sirven más arriba, con caché
+  // larga y 404 real si el archivo no existe: sin eso el catch-all servía
+  // index.html con status 200 (soft-404) y WhatsApp veía "og:image roto".
   // NUNCA se usa el .html del histórico como imagen (bug anterior).
-  // 404 real si el archivo no existe: sin esto el catch-all servía index.html
-  // con status 200 (soft-404) y WhatsApp/validadores veían "og:image roto".
-  app.use('/storage/og', express.static(path.join(DATA_DIR, 'storage', 'og')));
-  app.get('/storage/og/*', (req, res) => res.status(404).end());
   // Fuentes self-hosted de las páginas SSR (Playfair Display e Inter, las de la marca)
   app.use('/fonts', express.static(join(__dirname, 'ssr', 'fonts'), { maxAge: '30d', immutable: true }));
 
-  // GET /sitemap.xml — sitemap dinámico con las páginas de producto públicas
-  app.get('/sitemap.xml', (req, res) => {
+  // GET /sitemap.xml — sitemap dinámico con las páginas públicas del catálogo
+  app.get('/sitemap.xml', async (req, res) => {
     try {
       const publicUrl = getPublicUrl();
-      const rows = db.prepare('SELECT slug, event_type, created_at, product_page_en FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ?').all('');
-      // lastmod válido W3C: solo fecha (guía §11 — "2026-11-11 23:20:41" es inválido)
-      const lastmodOf = (s) => (String(s || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || undefined;
-      const eventKeys = new Set(rows.map((r) => String(r.slug).split('/')[0]).filter(Boolean));
+      const { rutaEnDe, ultimaModificacion } = await import('./ssr/product-page.js');
+      const { CARPETA_EN } = await import('./ssr/brand.js');
+      const rows = db.prepare('SELECT * FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ? ORDER BY created_at DESC').all('');
       // Cada página existe en los dos idiomas y declara la otra (x-default =
       // español, la base) — formato multilingüe de sitemaps para que Google
-      // asocie ambas versiones.
-      const alternatesDe = (es, en) => [
-        { hreflang: 'es', href: es },
-        { hreflang: 'en', href: en },
-        { hreflang: 'x-default', href: es }
-      ];
+      // asocie ambas versiones. Los códigos son los mismos que declaran las
+      // páginas (es-MX, en-US). `en` vacío: todavía no hay versión en inglés.
+      const alternatesDe = (es, en) => (en
+        ? [
+          { hreflang: 'es-MX', href: es },
+          { hreflang: 'en-US', href: en },
+          { hreflang: 'x-default', href: es }
+        ]
+        : [{ hreflang: 'es-MX', href: es }, { hreflang: 'x-default', href: es }]);
+      const pagina = (loc, es, en, extra) => ({ loc, alternates: alternatesDe(es, en), ...extra });
+      // La carpeta en inglés de cada evento ("xv-anos" → "quinceanera").
+      const carpetaEn = (k) => CARPETA_EN[k] || k;
+      // La inicio (/) es la herramienta y no se indexa: no va en el sitemap.
       const urls = [
-        { loc: `${publicUrl}/`, changefreq: 'weekly', priority: '1.0' },
-        {
-          loc: `${publicUrl}/catalogo/`, changefreq: 'daily', priority: '0.9',
-          alternates: alternatesDe(`${publicUrl}/catalogo/`, `${publicUrl}/en/catalogo/`)
-        },
-        {
-          loc: `${publicUrl}/en/catalogo/`, changefreq: 'daily', priority: '0.8',
-          alternates: alternatesDe(`${publicUrl}/catalogo/`, `${publicUrl}/en/catalogo/`)
-        },
-        ...[...eventKeys].flatMap((k) => ([
-          {
-            loc: `${publicUrl}/catalogo/${k}/`, changefreq: 'weekly', priority: '0.8',
-            alternates: alternatesDe(`${publicUrl}/catalogo/${k}/`, `${publicUrl}/en/catalogo/${k}/`)
-          },
-          {
-            loc: `${publicUrl}/en/catalogo/${k}/`, changefreq: 'weekly', priority: '0.7',
-            alternates: alternatesDe(`${publicUrl}/catalogo/${k}/`, `${publicUrl}/en/catalogo/${k}/`)
-          }
-        ])),
-        ...rows.flatMap((r) => ([
-          {
-            loc: `${publicUrl}/catalogo/${r.slug}`,
-            lastmod: lastmodOf(r.created_at), changefreq: 'weekly', priority: '0.8',
-            // Sin página en inglés todavía, la española no declara esa versión.
-            alternates: r.product_page_en
-              ? alternatesDe(`${publicUrl}/catalogo/${r.slug}`, `${publicUrl}/en/catalogo/${r.slug}`)
-              : [{ hreflang: 'es', href: `${publicUrl}/catalogo/${r.slug}` }, { hreflang: 'x-default', href: `${publicUrl}/catalogo/${r.slug}` }]
-          },
-          // La versión en inglés del diseño entra al sitemap cuando existe:
-          // sin ella, esa dirección muestra la española y no se indexa.
-          ...(r.product_page_en ? [{
-            loc: `${publicUrl}/en/catalogo/${r.slug}`,
-            lastmod: lastmodOf(r.created_at), changefreq: 'weekly', priority: '0.7',
-            alternates: alternatesDe(`${publicUrl}/catalogo/${r.slug}`, `${publicUrl}/en/catalogo/${r.slug}`)
-          }] : [])
-        ]))
+        pagina(`${publicUrl}/catalogo/`, `${publicUrl}/catalogo/`, `${publicUrl}/en/catalogo/`, { changefreq: 'daily', priority: '0.9' }),
+        pagina(`${publicUrl}/en/catalogo/`, `${publicUrl}/catalogo/`, `${publicUrl}/en/catalogo/`, { changefreq: 'daily', priority: '0.8' })
       ];
+      // Una entrada por carpeta de evento con su última actualización (la del
+      // diseño corregido más recientemente). lastmod válido W3C: solo fecha.
+      const porEvento = new Map();
+      rows.forEach((r) => {
+        const k = String(r.slug).split('/')[0];
+        const lastmod = ultimaModificacion(r);
+        if (k && lastmod > (porEvento.get(k) || '')) porEvento.set(k, lastmod);
+      });
+      porEvento.forEach((lastmod, k) => {
+        const es = `${publicUrl}/catalogo/${k}/`;
+        const en = `${publicUrl}/en/catalogo/${carpetaEn(k)}/`;
+        urls.push(pagina(es, es, en, { lastmod, changefreq: 'weekly', priority: '0.8' }));
+        urls.push(pagina(en, es, en, { lastmod, changefreq: 'weekly', priority: '0.7' }));
+      });
+      rows.forEach((r) => {
+        const es = `${publicUrl}/catalogo/${r.slug}`;
+        // La dirección en inglés lleva la carpeta (y el nombre, si lo tiene) en inglés.
+        const en = `${publicUrl}${rutaEnDe(r, `/catalogo/${r.slug}`)}`;
+        const lastmod = ultimaModificacion(r);
+        // Sin página en inglés todavía, la española no declara esa versión.
+        urls.push(pagina(es, es, r.product_page_en ? en : '', { lastmod, changefreq: 'weekly', priority: '0.8' }));
+        // La versión en inglés del diseño entra al sitemap cuando existe:
+        // sin ella, esa dirección no se indexa como página en inglés.
+        if (r.product_page_en) urls.push(pagina(en, es, en, { lastmod, changefreq: 'weekly', priority: '0.7' }));
+      });
       const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls.map((u) => `  <url>\n    <loc>${u.loc}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}${(u.alternates || []).map((a) => `\n    <xhtml:link rel="alternate" hreflang="${a.hreflang}" href="${a.href}"/>`).join('')}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join('\n')}\n</urlset>`;
       res.setHeader('Content-Type', 'application/xml; charset=utf-8');
       res.send(xml);
@@ -4588,9 +4516,10 @@ if (process.env.NODE_ENV === 'production') {
 
   // 404 real del catálogo: página propia con noindex (guía §3), no el shell SPA.
   // `lang` es el idioma de la dirección que se pidió (inglés en /en/catalogo/…).
-  const notFoundCatalogo = async (res, lang = 'es') => {
+  // `pagina` true: una dirección cualquiera del sitio (no de una invitación).
+  const notFoundCatalogo = async (res, lang = 'es', pagina = false) => {
     const { renderCatalogNotFound } = await import('./ssr/product-page.js');
-    res.status(404).setHeader('X-Robots-Tag', 'noindex').setHeader('Content-Type', 'text/html; charset=utf-8').send(renderCatalogNotFound({ publicUrl: getPublicUrl(), lang }));
+    res.status(404).setHeader('X-Robots-Tag', 'noindex').setHeader('Content-Type', 'text/html; charset=utf-8').send(renderCatalogNotFound({ publicUrl: getPublicUrl(), lang, pagina }));
   };
 
   // ¿El diseño tiene su página en inglés al día? Se guarda junto con la huella
@@ -4612,23 +4541,39 @@ if (process.env.NODE_ENV === 'production') {
   // /en/catalogo/:evento/), canónicas CON slash. Los dos idiomas muestran los
   // mismos diseños y precios; solo cambia el texto. En inglés, el nombre de
   // cada tarjeta sale de la página en inglés del diseño.
-  const COLUMNAS_LISTADO = 'slug, seo_title, title, event_type, theme, colors, primary_color, secondary_color';
+  // El listado nombra cada diseño por su perfil y muestra su foto: necesita esas columnas.
+  const COLUMNAS_LISTADO = 'slug, seo_title, title, event_type, theme, colors, primary_color, secondary_color, filename, design_profile, created_at';
   const servirCatalogo = async (req, res, lang, eventType) => {
-    const esCategoria = !!eventType;
-    if (!req.path.endsWith('/')) return res.redirect(301, `/${lang === 'en' ? 'en/' : ''}catalogo/${esCategoria ? `${eventType}/` : ''}`);
-    if (esCategoria && !/^[a-z0-9-]+$/.test(eventType)) return await notFoundCatalogo(res, lang);
+    const pedida = eventType;
+    // La carpeta solo puede tener letras, números y guiones (nada raro llega a
+    // las consultas ni a las tablas de nombres).
+    if (eventType && !/^[a-z0-9-]+$/.test(eventType)) return await notFoundCatalogo(res, lang);
+    // En inglés la carpeta del evento va en inglés (/en/catalogo/quinceanera/):
+    // los diseños se guardan con la carpeta en español, así que se buscan por
+    // esa y una dirección escrita con la otra carpeta redirige a la correcta.
+    const { CARPETA_ES, CARPETA_EN } = await import('./ssr/brand.js');
+    const claveEs = eventType ? (lang === 'en' ? CARPETA_ES[eventType] || eventType : eventType) : '';
+    const carpetaUrl = eventType ? (lang === 'en' ? CARPETA_EN[claveEs] || claveEs : claveEs) : '';
+    if (!req.path.endsWith('/') || (eventType && carpetaUrl !== pedida)) {
+      return res.redirect(301, `/${lang === 'en' ? 'en/' : ''}catalogo/${carpetaUrl ? `${carpetaUrl}/` : ''}`);
+    }
+    const esCategoria = !!claveEs;
     try {
+      // El nombre de cada tarjeta sale del perfil guardado del diseño.
+      const { asegurarPerfiles } = await import('./ssr/perfilesCatalogo.js');
+      await asegurarPerfiles(db);
       // Solo diseños con dirección asignada: sin ella no hay página a donde ir.
       const columnas = lang === 'en' ? `${COLUMNAS_LISTADO}, product_page_en` : COLUMNAS_LISTADO;
       const items = esCategoria
-        ? db.prepare(`SELECT ${columnas} FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ? AND slug LIKE ? ORDER BY created_at DESC`).all('', `${eventType}/%`)
+        ? db.prepare(`SELECT ${columnas} FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ? AND slug LIKE ? ORDER BY created_at DESC`).all('', `${claveEs}/%`)
         : db.prepare(`SELECT ${columnas} FROM catalogo WHERE starred = 1 AND slug IS NOT NULL AND slug != ? ORDER BY created_at DESC`).all('');
       if (esCategoria && !items.length) return await notFoundCatalogo(res, lang);
-      const eventLabel = esCategoria ? (items[0].event_type || eventType.replace(/-/g, ' ')) : '';
+      const eventLabel = esCategoria ? (items[0].event_type || claveEs.replace(/-/g, ' ')) : '';
       const { renderCatalogListing } = await import('./ssr/catalog-listing.js');
-      const html = renderCatalogListing(items, { publicUrl: getPublicUrl(), db, lang, eventKey: eventType, eventLabel });
-      console.log(`[CATALOGO] ${esCategoria ? `Categoría SSR /${eventType}/` : 'Listing SSR'} (${lang}): ${items.length} productos destacados`);
+      const html = renderCatalogListing(items, { publicUrl: getPublicUrl(), db, lang, eventKey: claveEs, eventLabel });
+      console.log(`[CATALOGO] ${esCategoria ? `Categoría SSR /${claveEs}/` : 'Listing SSR'} (${lang}): ${items.length} productos destacados`);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       res.send(html);
     } catch (error) {
       console.error('[CATALOGO] Error listado/categoría:', error);
@@ -4645,6 +4590,8 @@ if (process.env.NODE_ENV === 'production') {
     if (req.path.endsWith('/')) return res.redirect(301, req.path.replace(/\/+$/, ''));
     try {
       const fullSlug = `${req.params.eventType}/${req.params.slug}`;
+      const { asegurarPerfiles } = await import('./ssr/perfilesCatalogo.js');
+      await asegurarPerfiles(db);
       const item = db.prepare('SELECT * FROM catalogo WHERE slug = ? AND starred = 1').get(fullSlug);
 
       if (!item) {
@@ -4664,22 +4611,28 @@ if (process.env.NODE_ENV === 'production') {
         }
       } catch { /* sin invitación: sin detección de módulos */ }
 
-      const { renderProductPage } = await import('./ssr/product-page.js');
+      const { renderProductPage, rutaEnDe } = await import('./ssr/product-page.js');
+      // La página sale sin marco: es la que se traduce al inglés y de la que se
+      // guarda la huella, así el marco no invalida las traducciones.
       const html = renderProductPage(item, {
         db,
         publicUrl: getPublicUrl(),
         requestPath: `/catalogo/${fullSlug}`,
-        invitationHtml
+        invitationHtml,
+        chrome: false
       });
       console.log(`[CATALOGO] Producto SSR: ${fullSlug}`);
-      // La franja de idioma (ES | EN) se agrega al entregar: el HTML de la
-      // página, y la huella que valida su traducción al inglés, no cambian.
-      const { conFranjaDeIdioma } = await import('./ssr/catalogLang.js');
+      // El marco del sitio (encabezado, pie, cookies, medición) se agrega al
+      // entregar, en el idioma de la dirección.
+      const { conChrome } = await import('./ssr/brand.js');
+      const rutaEs = `/catalogo/${fullSlug}`;
+      const rutaEn = rutaEnDe(item, rutaEs);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(conFranjaDeIdioma(html, {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.send(conChrome(html, {
         lang: 'es',
-        rutaEs: `/catalogo/${fullSlug}`,
-        rutaEn: `/en/catalogo/${fullSlug}`,
+        rutaEs,
+        rutaEn,
         sinVersionEn: !(await tienePaginaEn(item, html))
       }));
     } catch (error) {
@@ -4696,13 +4649,20 @@ if (process.env.NODE_ENV === 'production') {
   // guardada se servía siempre, aunque ya no se pareciera a la ES.
   // hreflang es/en/x-default conecta ambas; el ES es la base (x-default).
   app.get('/en/catalogo/:eventType/:slug', async (req, res) => {
-    if (req.path.endsWith('/')) return res.redirect(301, req.path.replace(/\/+$/, ''));
     try {
-      const fullSlug = `${req.params.eventType}/${req.params.slug}`;
+      // La carpeta del evento va en inglés (quinceanera, wedding…). Los diseños
+      // se guardan con la carpeta en español: se busca por esa, y una dirección
+      // escrita con la carpeta equivocada — o una dirección anterior del
+      // diseño, o con barra al final — redirige a la correcta.
+      const { CARPETA_ES } = await import('./ssr/brand.js');
+      const carpeta = String(req.params.eventType || '').toLowerCase();
+      const fullSlug = `${(carpeta && CARPETA_ES[carpeta]) || carpeta}/${req.params.slug}`;
       const item = db.prepare('SELECT * FROM catalogo WHERE (slug = ? OR old_slug = ?) AND starred = 1').get(fullSlug, fullSlug);
-      if (!item) return await notFoundCatalogo(res, 'en');
-      // Una dirección anterior del diseño lleva a la actual.
-      if (item.slug && item.slug !== fullSlug) return res.redirect(301, `/en/catalogo/${item.slug}`);
+      if (!item || !item.slug) return await notFoundCatalogo(res, 'en');
+      const { renderProductPage, rutaEnDe } = await import('./ssr/product-page.js');
+      const rutaEs = `/catalogo/${item.slug}`;
+      const rutaEn = rutaEnDe(item, rutaEs);
+      if (rutaEn !== req.path) return res.redirect(301, rutaEn);
       const slugFinal = item.slug;
       const publicUrl = getPublicUrl();
 
@@ -4711,25 +4671,23 @@ if (process.env.NODE_ENV === 'production') {
         const historicoPath = join(DATA_DIR, 'storage', 'historico', item.filename);
         if (existsSync(historicoPath)) invitationHtml = readFileSync(historicoPath, 'utf8');
       } catch { /* sin invitación */ }
-      const { renderProductPage } = await import('./ssr/product-page.js');
-      const htmlEs = renderProductPage(item, { db, publicUrl, requestPath: `/catalogo/${slugFinal}`, invitationHtml });
+      const htmlEs = renderProductPage(item, { db, publicUrl, requestPath: rutaEs, invitationHtml, chrome: false });
       const { generarPaginaEn, huellaDePaginaEs, huellaGuardadaEn } = await import('./ssr/productPageEn.js');
-      const { conFranjaDeIdioma, enlazarAlCatalogoEn, paginaEnSinTraduccion } = await import('./ssr/catalogLang.js');
-      const rutaEs = `/catalogo/${slugFinal}`;
-      const rutaEn = `/en/catalogo/${slugFinal}`;
-      // La franja de idioma y los enlaces a las páginas en inglés se agregan al
+      const { conChrome } = await import('./ssr/brand.js');
+      // El marco del sitio y los enlaces a las páginas en inglés se agregan al
       // entregar: el HTML guardado (y su huella) queda como se tradujo.
-      const paginaEn = (html) => conFranjaDeIdioma(enlazarAlCatalogoEn(html), { lang: 'en', rutaEs, rutaEn });
+      const paginaEn = (html) => conChrome(html, { lang: 'en', rutaEs, rutaEn });
 
       if (item.product_page_en && huellaGuardadaEn(item.product_page_en) === huellaDePaginaEs(htmlEs)) {
         console.log(`[CATALOGO-EN] Producto EN (vigente): ${slugFinal}`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
         return res.send(paginaEn(item.product_page_en));
       }
 
       // Sin página EN todavía, o la ES cambió desde que se tradujo.
       const config = db.prepare('SELECT html_google_api_key, html_google_model FROM admin_config WHERE id = 1').get() || {};
-      const { html, traducidos, completa } = await generarPaginaEn(htmlEs, { publicUrl, slug: slugFinal }, { geminiKey: config.html_google_api_key, geminiModel: config.html_google_model });
+      const { html, traducidos, completa } = await generarPaginaEn(htmlEs, { publicUrl, slug: slugFinal, rutaEn }, { geminiKey: config.html_google_api_key, geminiModel: config.html_google_model });
       if (html && completa) {
         db.prepare('UPDATE catalogo SET product_page_en = ? WHERE id = ?').run(html, item.id);
       }
@@ -4739,10 +4697,11 @@ if (process.env.NODE_ENV === 'production') {
       if (traducidos === 0) {
         console.log(`[CATALOGO-EN] Producto EN sin traducción disponible, se muestra en español: ${slugFinal}`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.status(200).setHeader('X-Robots-Tag', 'noindex, follow').send(paginaEnSinTraduccion(htmlEs, { rutaEs, rutaEn }));
+        return res.status(200).setHeader('X-Robots-Tag', 'noindex, follow').send(conChrome(htmlEs, { lang: 'en', rutaEs, rutaEn, sinTraduccion: true }));
       }
       console.log(`[CATALOGO-EN] Producto EN ${item.product_page_en ? 'actualizado' : 'generado'} al vuelo: ${slugFinal} (${traducidos} textos${completa ? '' : ' — traducción incompleta, no se guarda'})`);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       res.send(paginaEn(html || htmlEs));
     } catch (error) {
       console.error('Error en SSR de catálogo EN:', error);
@@ -4771,24 +4730,38 @@ if (process.env.NODE_ENV === 'production') {
   });
 
   // ✅ Catch-all para React Router
+  // Solo las pantallas de la aplicación reciben su archivo, y todas se marcan
+  // para que Google no las indexe (la inicio es la herramienta, no contenido
+  // para buscar). Cualquier otra dirección da un 404 real con página propia:
+  // antes el servidor contestaba 200 con la aplicación en blanco.
+  const RUTAS_APLICACION = ['/', '/admin', '/admin-login', '/editor'];
   app.get('*', (req, res, next) => {
     // Si es una ruta API, saltar
     if (
-      req.path.startsWith('/api/') || 
-      req.path.startsWith('/i/') || 
+      req.path.startsWith('/api/') ||
+      req.path.startsWith('/i/') ||
       req.path.startsWith('/sso/')
     ) {
       return next();
     }
-    
-    console.log(`📨 Ruta frontend: ${req.path}, devolviendo index.html`);
-    res.sendFile(path.resolve(__dirname, '..', 'dist', 'index.html'));
+    const ruta = req.path.replace(/\/+$/, '') || '/';
+    if (RUTAS_APLICACION.includes(ruta) || ruta.startsWith('/editor/')) {
+      res.setHeader('X-Robots-Tag', 'noindex');
+      return res.sendFile(path.resolve(__dirname, '..', 'dist', 'index.html'));
+    }
+    console.log(`📨 Dirección sin página (404): ${req.path}`);
+    // Un archivo que no existe (una foto, un script viejo) se responde seco.
+    if (/\.[a-z0-9]{1,5}$/i.test(req.path)) return res.status(404).setHeader('X-Robots-Tag', 'noindex').end();
+    return notFoundCatalogo(res, req.path.startsWith('/en/') ? 'en' : 'es', true);
   });
   
   console.log('🎉 MODO PRODUCCIÓN: Sirviendo frontend desde /dist');
 }
 
 app.listen(PORT, () => {
+  // Los diseños publicados antes de los perfiles reciben el suyo (leído de su
+  // demo) antes de que se generen sus imágenes, que llevan el nombre del diseño.
+  import('./ssr/perfilesCatalogo.js').then((m) => m.asegurarPerfiles(db)).then((n) => { if (n) console.log(`[PERFIL] ${n} diseño(s) publicado(s) recibieron su perfil`); }).catch(() => {});
   console.log(`🚀 Servidor Express corriendo en http://localhost:${PORT}`);
   console.log(`📁 Storage path: ${storagePath}`);
   console.log(`🌐 Public URL: ${PUBLIC_URL}`);

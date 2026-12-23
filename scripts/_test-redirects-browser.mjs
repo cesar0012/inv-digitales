@@ -28,11 +28,18 @@ try {
   const llegadas = { planes: 0, laravel: 0 };
   await page.setRequestInterception(true);
   page.on('request', (req) => {
-    if (req.url().startsWith(LARAVEL)) {
-      if (req.url().startsWith(PLANES)) llegadas.planes++; else llegadas.laravel++;
+    const url = req.url();
+    if (url.startsWith(LARAVEL)) {
+      if (url.startsWith(PLANES)) llegadas.planes++; else llegadas.laravel++;
       req.respond({ status: 200, contentType: 'text/html', body: '<html><body><h1>Sitio de Laravel</h1></body></html>' });
-    } else {
+    } else if (url.startsWith(servidor.baseUrl) || url.startsWith('data:') || url.startsWith('about:')) {
       req.continue();
+    } else {
+      // Lo demás que carga el generador viene de internet (fuentes, y las
+      // imágenes de muestra de las invitaciones de prueba). No es lo que se
+      // prueba y, en una red lenta, esas peticiones pendientes retienen a las
+      // demás: "Salir" parecía no funcionar cuando tardaban hasta 17 segundos.
+      req.abort().catch(() => {});
     }
   });
   // Lo que responde el servidor de prueba cuando se pide algo retirado.
@@ -52,6 +59,9 @@ try {
     await limpiarCookies();
     await page.goto(servidor.baseUrl + ruta, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await esperar(ms);
+    // Si la página va a salir hacia Laravel, se le espera hasta 15 s: en una
+    // máquina cargada el salto tarda más que la pausa fija.
+    for (let i = 0; i < 40 && !enLaravel(page.url()); i++) await esperar(250);
     return { url: page.url(), ...llegadas };
   }
   const enLaravel = (url) => url.startsWith(LARAVEL);
@@ -131,7 +141,7 @@ try {
     await conSesion(servidor.tokenSinPlan);
     llegadas.planes = 0;
     await page.goto(servidor.baseUrl + '/', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await esperar(5000);
+    for (let i = 0; i < 60 && !page.url().startsWith(PLANES); i++) await esperar(250);
     const aPlanes = page.url().startsWith(PLANES);
     const sigueConSesion = (await page.cookies(servidor.baseUrl)).some((c) => c.name === 'auth_token');
     check(aPlanes && llegadas.planes >= 1, `el panel lleva a los planes de Laravel (${page.url()})`);
@@ -163,7 +173,7 @@ try {
     await limpiarCookies();
     llegadas.planes = 0;
     await page.goto(servidor.baseUrl + '/sso/consume', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await esperar(5000);
+    for (let i = 0; i < 60 && !page.url().startsWith(PLANES); i++) await esperar(250);
     check(page.url().startsWith(PLANES) && llegadas.planes >= 1, `/sso/consume sin código sin sesión → planes de Laravel (${page.url()})`);
   }
 

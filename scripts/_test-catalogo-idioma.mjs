@@ -1,12 +1,14 @@
 // Prueba del catálogo en los dos idiomas y de su enlace desde el generador.
 //
 // El catálogo existe en español (/catalogo/…) y en inglés (/en/catalogo/…):
-// listado, categorías y páginas de producto, con la franja ES | EN arriba.
-// El idioma elegido en el generador (localStorage "im_lang") es el mismo que
-// usa el catálogo: quien eligió inglés lo abre en inglés. El panel lleva el
-// enlace debajo del botón de crear y un botón fijo que entra cuando ese enlace
-// sale de la pantalla; el editor lo lleva al pie de la barra lateral (en otra
-// pestaña). El administrador tiene un enlace a la página de cada diseño en inglés.
+// listado, categorías y páginas de producto, con el marco del sitio (encabezado
+// con el cambio de idioma ES | EN y pie). En inglés las carpetas también van
+// en inglés (/en/catalogo/quinceanera/…). El idioma elegido en el generador
+// (localStorage "im_lang") es el mismo que usa el catálogo: quien eligió inglés
+// lo abre en inglés. El panel lleva el enlace debajo del botón de crear y un
+// botón fijo que entra cuando ese enlace sale de la pantalla; el editor lo
+// lleva al pie de la barra lateral (en otra pestaña). El administrador tiene un
+// enlace a la página de cada diseño en inglés.
 //
 // La página en inglés de un diseño se traduce con Google. Aquí no se llama a
 // Google: se llena la caché de traducciones del servidor de prueba con los
@@ -14,11 +16,13 @@
 // vuelo, guardar y después servir la guardada).
 //
 // Levanta sola un servidor de prueba con una copia temporal de la base de datos
-// (ver _test-helpers/servidor-de-prueba.mjs). Requiere `npm run build` previo.
+// (ver _test-helpers/servidor-de-prueba.mjs) y le pone dos diseños de prueba.
+// Requiere `npm run build` previo y que el puerto 3001 esté libre.
 //
 //   node scripts/_test-catalogo-idioma.mjs
 import puppeteer from 'puppeteer';
 import Database from 'better-sqlite3';
+import { createHash } from 'crypto';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { iniciarServidorDePrueba } from './_test-helpers/servidor-de-prueba.mjs';
@@ -29,36 +33,41 @@ const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox']
 let fallos = 0;
 const check = (ok, nombre) => { if (!ok) fallos++; console.log(`  ${ok ? '✓' : '✗ FALLO'} ${nombre}`); };
 
-const PUBLIC_URL = 'https://generador.invitacionesmodernas.com';
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 // Se cierra al terminar (en Windows, la copia temporal no se borra con la base abierta).
 const db = new Database(servidor.dbFile);
+
+// Los mismos dos diseños de prueba de la prueba de rutas.
+const demo = (evento, nombre, extra) => `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${evento} · ${nombre}</title>
+<style>:root{--primary:#111111;--secondary:#C9A227}body{margin:0;font-family:Georgia,serif;background:#111;color:#C9A227;text-align:center}section{min-height:760px;padding:60px 20px;box-sizing:border-box}h1{color:#fff;font-size:64px;margin:0 0 12px}</style></head><body>
+<section data-gemini-id="portada"><p>${evento}</p><h1>${nombre}</h1><p>14 de marzo de 2027</p></section>
+<section data-gemini-id="countdown"><h2>Cuenta regresiva</h2></section>
+<section data-gemini-id="itinerario"><h2>Itinerario</h2></section>
+<section data-gemini-id="padres"><h2>Mis padres</h2></section>
+<section data-gemini-id="ubicacion"><h2>Ubicación</h2></section>${extra || ''}</body></html>`;
+const demoXv = demo('Mis XV años', 'Ana', '<section data-gemini-id="corte"><h2>Corte de honor</h2></section>');
+const demoBoda = demo('Nuestra boda', 'Amy y Lewis', '<section data-gemini-id="padrinos"><h2>Padrinos</h2></section>');
+const huella = (html) => createHash('sha1').update(html).digest('hex').slice(0, 16);
+const SLUG_XV = 'xv-anos/invitacion-digital-vaquera-negro-dorado';
+const SLUG_XV_VIEJO = 'xv-anos/invitacion-digital-retrato-elegante-rosas';
+const SLUG_BODA = 'boda/invitacion-digital-elegante-en-gris';
+const NOMBRE_XV = SLUG_XV.split('/')[1];
 
 /** Pide una página al servidor de prueba sin seguir redirecciones. */
 const pedir = async (ruta) => {
   const r = await fetch(`${servidor.baseUrl}${ruta}`, { redirect: 'manual' });
   return { estado: r.status, cabeceras: r.headers, html: await r.text() };
 };
-
-/** La franja de idioma de una página: idioma actual y, en las españolas, la dirección de su versión en inglés. */
-const franja = (html) => {
-  const m = /<div class="im-langbar" data-im-langbar data-im-page-lang="(es|en)"(?: data-im-alt-href="([^"]*)")?>/.exec(html);
-  return m ? { idioma: m[1], alterna: m[2] || null } : null;
-};
-
-/** La página sin la franja (su hoja de estilos, su bloque y su guion). */
-const sinFranja = (html) => {
-  let s = html.replace(/<style>\.im-langbar\{[\s\S]*?color:#fff\}<\/style>/g, '');
-  const i = s.indexOf('\n  <div class="im-langbar"');
-  if (i >= 0) {
-    const k = s.indexOf('</script>', s.indexOf('<script>', i));
-    s = s.slice(0, i) + s.slice(k + '</script>'.length);
-  }
-  return s;
-};
-
 /** Solo lo que se lee (sin estilos, guiones ni comentarios). */
 const visible = (html) => html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+const texto = (s) => String(s || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+/** El enlace de cambio de idioma de una página ("es" o "en"): sus atributos y su texto. */
+const conmutor = (html, cual) => {
+  const m = new RegExp(`<a ([^>]*data-im-lang="${cual}"[^>]*)>([\\s\\S]*?)</a>`).exec(html);
+  return m ? { attrs: m[1], href: (/href="([^"]*)"/.exec(m[1]) || [])[1], actual: /aria-current="page"/.test(m[1]), etiqueta: texto(m[2]) } : null;
+};
+/** Los enlaces del cuerpo que llevan a la versión en español, sin contar el del cambio de idioma. */
+const enlacesAlEspanol = (html) => [...html.split('</head>')[1].matchAll(/<a ([^>]*)>/g)].map((m) => m[1]).filter((a) => /href="\/catalogo\//.test(a) && !/data-im-lang="es"/.test(a));
 
 // Cada página se abre en un contexto propio: su almacenamiento (la preferencia
 // de idioma que deja una página) no se mezcla con el de las demás.
@@ -101,157 +110,163 @@ const idiomaDelPanel = (page, cual) => page.evaluate((c) => {
 async function ejecutar() {
   const base = servidor.baseUrl;
 
+  // Datos de prueba: solo estos dos diseños están publicados.
+  db.prepare('UPDATE catalogo SET starred = 0').run();
+  const historico = join(servidor.dataDir, 'storage', 'historico');
+  mkdirSync(historico, { recursive: true });
+  writeFileSync(join(historico, 'demo_xv.html'), demoXv);
+  writeFileSync(join(historico, 'demo_boda.html'), demoBoda);
+  const perfilXv = {
+    design_id: 'demo-xv', demo_huella: huella(demoXv),
+    event: { key: 'xv-anos', label: 'XV años', confirmed: true },
+    theme: { key: 'vaquera', label: 'Vaquera', confirmed: true },
+    colors: { main: [{ name: 'negro', hex: '#111111' }, { name: 'dorado', hex: '#C9A227' }] },
+    sections_actual: [{ key: 'portada', title: 'Portada' }, { key: 'countdown', title: 'Cuenta regresiva' }, { key: 'itinerario', title: 'Itinerario' }, { key: 'padres', title: 'Mis padres' }, { key: 'ubicacion', title: 'Ubicación' }, { key: 'corte', title: 'Corte de honor' }],
+    signature_lines: ['Con mi familia y amigos'],
+    design_name: 'Vaquera'
+  };
+  const insertar = db.prepare("INSERT INTO catalogo (id, filename, title, seo_title, event_type, theme, colors, primary_color, secondary_color, slug, old_slug, starred, design_profile, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, datetime('now'))");
+  insertar.run(9001, 'demo_xv.html', 'XV Años - Vaquera', 'Invitación Digital XV años Vaquera | Personalízala', 'XV años', 'vaquera', 'negro, dorado', '#111111', '#C9A227', SLUG_XV, SLUG_XV_VIEJO, JSON.stringify(perfilXv));
+  insertar.run(9002, 'demo_boda.html', 'Boda - Elegante', 'Invitación Digital Boda Elegante | Personalízala', 'Boda', 'premium', 'gris', '#6D6D6D', '#E5E5E5', SLUG_BODA, null, null);
+  db.prepare("UPDATE admin_config SET html_google_api_key = '' WHERE id = 1").run();
+
   console.log('\nListado en los dos idiomas');
   const es = await pedir('/catalogo/');
   const en = await pedir('/en/catalogo/');
   check(es.estado === 200 && en.estado === 200, `responden las dos direcciones (${es.estado} y ${en.estado})`);
-  check(/<html lang="es">/.test(es.html) && /<html lang="en">/.test(en.html), 'cada una declara su idioma');
+  check(/<html lang="es-MX" data-im-chrome-lang="es">/.test(es.html) && /<html lang="en-US" data-im-chrome-lang="en">/.test(en.html), 'cada una declara su idioma (es-MX y en-US)');
   check(/<title>Catálogo de invitaciones digitales \| Invitaciones Modernas<\/title>/.test(es.html), 'la española conserva su título');
   check(/<title>Digital Invitation Catalog \| Invitaciones Modernas<\/title>/.test(en.html), 'la inglesa tiene el suyo');
   check(/rel="canonical" href="[^"]*\/catalogo\/"/.test(es.html) && /rel="canonical" href="[^"]*\/en\/catalogo\/"/.test(en.html), 'cada una es canónica en su propia dirección');
   for (const [nombre, pagina] of [['española', es], ['inglesa', en]]) {
-    const alternos = [...pagina.html.matchAll(/<link rel="alternate" hreflang="([^"]*)" href="([^"]*)">/g)].map((m) => `${m[1]}=${m[2]}`).join(' ');
-    check(alternos === `es=${PUBLIC_URL}/catalogo/ en=${PUBLIC_URL}/en/catalogo/ x-default=${PUBLIC_URL}/catalogo/`, `la ${nombre} declara la otra versión (hreflang) y el español como base`);
+    const alternos = [...pagina.html.matchAll(/<link rel="alternate" hreflang="([^"]*)" href="([^"]*)">/g)].map((m) => `${m[1]}=${m[2].replace(/^https?:\/\/[^/]+/, '')}`).join(' ');
+    check(alternos === 'es-MX=/catalogo/ en-US=/en/catalogo/ x-default=/catalogo/', `la ${nombre} declara la otra versión (hreflang es-MX, en-US) y el español como base`);
   }
   check(/og:locale" content="es_MX"/.test(es.html) && /og:locale" content="en_US"/.test(en.html), 'y el idioma de cada una al compartirse');
-  for (const frase of ['Digital invitations for your celebration', 'Available designs', 'Pick a design', 'View design', 'How it works', 'Prices', 'One-time payment per event']) check(en.html.includes(frase), `inglés: "${frase}"`);
-  const restos = ['Diseños disponibles', 'Elegir un diseño', 'Ver diseño', 'Cómo funciona', 'Precios', 'Invitaciones digitales para tu celebración', 'Pago único por evento'].filter((f) => visible(sinFranja(en.html)).includes(f));
+  for (const frase of ['Digital invitations for your celebration', 'Available designs', 'Pick a design', 'View design', 'How it works', 'Pricing', 'One-time payment per event', 'Or create']) check(en.html.includes(frase), `inglés: "${frase}"`);
+  const restos = ['Diseños disponibles', 'Elegir un diseño', 'Ver diseño', 'Cómo funciona', 'Precios', 'Invitaciones digitales para tu celebración', 'Pago único por evento', 'O créalo con IA'].filter((f) => visible(en.html).includes(f));
   check(restos.length === 0, `el listado en inglés no deja textos en español${restos.length ? ` (${restos.join(' | ')})` : ''}`);
-  check(/Desde \$30 USD/.test(es.html) && /From \$30 USD/.test(en.html) && /desde \$55 USD/.test(es.html) && /from \$55 USD/.test(en.html), 'los precios son los mismos en los dos idiomas');
-  const tarjetasEs = [...es.html.matchAll(/class="card-link" href="([^"]+)"/g)].map((m) => m[1]);
-  const tarjetasEn = [...en.html.matchAll(/class="card-link" href="([^"]+)"/g)].map((m) => m[1]);
-  check(tarjetasEs.length > 0 && tarjetasEn.length === tarjetasEs.length && tarjetasEn.every((h, i) => h === tarjetasEs[i].replace(/^\/catalogo\//, '/en/catalogo/')), `los ${tarjetasEs.length} diseños son los mismos y cada tarjeta lleva a su página en inglés`);
-  check(!/href="\/catalogo\//.test(sinFranja(en.html)) && /href="\/en\/catalogo\/"/.test(sinFranja(en.html)), 'ningún enlace del listado en inglés lleva a la versión en español');
-  check(/https:\/\/digital\.invitacionesmodernas\.com\/en-us\//.test(sinFranja(en.html)) && !/digital\.invitacionesmodernas\.com\/es-us/.test(sinFranja(en.html)), 'el sitio de precios abre en su versión en inglés');
-  check(/https:\/\/digital\.invitacionesmodernas\.com\/es-us\//.test(sinFranja(es.html)) && !/digital\.invitacionesmodernas\.com\/en-us/.test(sinFranja(es.html)), 'y desde el listado en español, en español');
+  check(/Desde \$30 USD/.test(es.html) && /From \$30 USD/.test(en.html) && /desde \$55 USD/.test(es.html) && /from \$55 USD/.test(en.html), 'los precios son los mismos en los dos idiomas, escritos igual de claro');
+  const tarjetas = (html) => [...html.matchAll(/<h3><a href="([^"]+)" data-im-tarjeta="\d+">([^<]+)<\/a><\/h3>/g)].map((m) => ({ href: m[1], nombre: m[2] }));
+  const tarjetasEs = tarjetas(es.html);
+  const tarjetasEn = tarjetas(en.html);
+  check(tarjetasEs.length === 2 && tarjetasEs.some((t) => t.href === `/catalogo/${SLUG_XV}` && t.nombre === 'Vaquera'), `el listado español nombra cada diseño por su nombre (${tarjetasEs.map((t) => t.nombre).join(' | ')})`);
+  check(tarjetasEn.length === 2 && tarjetasEn.some((t) => t.href === `/en/catalogo/quinceanera/${NOMBRE_XV}`) && tarjetasEn.some((t) => t.href === `/en/catalogo/wedding/${SLUG_BODA.split('/')[1]}`), 'cada tarjeta del listado en inglés lleva a su página en inglés, con la carpeta en inglés');
+  check(enlacesAlEspanol(en.html).length === 0, 'ningún enlace del listado en inglés lleva a la versión en español (salvo el cambio de idioma)');
+  check(/https:\/\/digital\.invitacionesmodernas\.com\/en-us\//.test(en.html) && !/digital\.invitacionesmodernas\.com\/es-us/.test(en.html), 'el sitio de precios abre en su versión en inglés');
+  check(/https:\/\/digital\.invitacionesmodernas\.com\/es-us\//.test(es.html) && !/digital\.invitacionesmodernas\.com\/en-us/.test(es.html), 'y desde el listado en español, en español');
 
-  console.log('\nFranja de idioma');
-  check(franja(es.html)?.idioma === 'es' && franja(es.html)?.alterna === '/en/catalogo/', 'en el listado español marca "ES" y conoce su versión en inglés');
-  check(franja(en.html)?.idioma === 'en' && franja(en.html)?.alterna === null, 'en el inglés marca "EN"');
-  for (const [nombre, pagina] of [['español', es], ['inglés', en]]) {
-    const actual = new RegExp(`data-im-lang="${pagina === es ? 'es' : 'en'}"[^>]*aria-current="page"`).test(pagina.html);
-    check(actual && (pagina.html.match(/<div class="im-langbar"/g) || []).length === 1, `el listado ${nombre} trae una sola franja y marca el idioma actual`);
-  }
-  for (const [nombre, pagina] of [['español', es], ['inglés', en]]) {
+  console.log('\nCambio de idioma');
+  const esDeEs = conmutor(es.html, 'es'); const enDeEs = conmutor(es.html, 'en'); const enDeEn = conmutor(en.html, 'en'); const esDeEn = conmutor(en.html, 'es');
+  check(esDeEs?.actual === true && esDeEs.etiqueta === 'ES' && enDeEs?.href === '/en/catalogo/' && enDeEs.actual === false, 'en el listado español marca "ES" como actual y "EN" lleva al listado en inglés');
+  check(enDeEn?.actual === true && enDeEn.etiqueta === 'EN' && esDeEn?.href === '/catalogo/' && esDeEn.actual === false, 'en el inglés marca "EN" y "ES" vuelve al español');
+  check(/hreflang="es-MX"/.test(esDeEn.attrs) && /lang="es"/.test(esDeEn.attrs) && /hreflang="en-US"/.test(enDeEs.attrs), 'cada enlace declara el idioma al que lleva');
+  for (const [nombre, pagina] of [['español', es], ['inglesa', en]]) {
     check(!/href="\/(admin|admin-login|test)[/"]/.test(pagina.html), `el listado ${nombre} no enlaza al administrador`);
   }
 
-  console.log('\nDirecciones sin barra final');
-  for (const [ruta, destino] of [['/en/catalogo', '/en/catalogo/'], ['/catalogo', '/catalogo/'], ['/en/catalogo/xv-anos', '/en/catalogo/xv-anos/']]) {
+  console.log('\nDirecciones con otra carpeta o sin barra final');
+  for (const [ruta, destino] of [['/en/catalogo', '/en/catalogo/'], ['/catalogo', '/catalogo/'], ['/en/catalogo/xv-anos', '/en/catalogo/quinceanera/'], ['/en/catalogo/boda/', '/en/catalogo/wedding/'], [`/en/catalogo/xv-anos/${NOMBRE_XV}`, `/en/catalogo/quinceanera/${NOMBRE_XV}`]]) {
     const r = await pedir(ruta);
     check(r.estado === 301 && String(r.cabeceras.get('location')).endsWith(destino), `${ruta} redirige (301) a ${destino} (${r.estado} → ${r.cabeceras.get('location')})`);
   }
 
   console.log('\nCategorías en los dos idiomas');
-  const categoria = tarjetasEs[0]?.split('/')[2] || '';
-  if (!categoria) console.log('  (esta base no tiene diseños publicados: sin comprobar categorías ni páginas de producto)');
-  else {
-    const catEs = await pedir(`/catalogo/${categoria}/`);
-    const catEn = await pedir(`/en/catalogo/${categoria}/`);
-    check(catEs.estado === 200 && catEn.estado === 200, `responden las dos (${categoria})`);
-    check(/<html lang="es">/.test(catEs.html) && /<html lang="en">/.test(catEn.html) && /rel="canonical" href="[^"]*\/en\/catalogo\/[^"/]+\/"/.test(catEn.html), 'la categoría en inglés declara su idioma y su dirección');
-    check(/<h1 id="cat-h"[^>]*>[^<]*digital invitations<\/h1>/.test(catEn.html) && !/Invitaciones digitales de|Explora otros tipos/.test(visible(catEn.html)), 'la categoría en inglés está escrita en inglés');
-    const migas = [...catEn.html.matchAll(/<nav class="crumbs[^"]*"[\s\S]*?<\/nav>/g)][0]?.[0] || '';
-    check(/href="[^"]*\/en-us\/"[^>]*>Home<\/a>/.test(migas) && /href="\/en\/catalogo\/"[^>]*>Catalog<\/a>/.test(migas) && !/href="\/catalogo\//.test(migas), 'sus migas de pan ("Home", "Catalog") llevan a páginas en inglés');
-    check(!/href="\/catalogo\//.test(sinFranja(catEn.html)), 'y ningún enlace de la categoría en inglés lleva a la versión en español');
-    check(/<h1 id="cat-h"[^>]*>Invitaciones digitales de/.test(catEs.html) && /Diseños de/.test(visible(catEs.html)) && !/digital invitations|Available designs|How it works/.test(visible(catEs.html)), 'la categoría en español sigue en español');
-  }
+  const catEs = await pedir('/catalogo/xv-anos/');
+  const catEn = await pedir('/en/catalogo/quinceanera/');
+  check(catEs.estado === 200 && catEn.estado === 200, 'responden las dos');
+  check(/<html lang="es-MX" data-im-chrome-lang="es">/.test(catEs.html) && /<html lang="en-US" data-im-chrome-lang="en">/.test(catEn.html) && /rel="canonical" href="[^"]*\/en\/catalogo\/quinceanera\/"/.test(catEn.html), 'la categoría en inglés declara su idioma y su dirección');
+  check(/<h1 id="cat-h"[^>]*>[^<]*digital invitations<\/h1>/.test(catEn.html) && !/Invitaciones digitales de|Diseños de/.test(visible(catEn.html).replace(/<header[\s\S]*?<\/header>/, '')), 'la categoría en inglés está escrita en inglés');
+  const migas = (/nav class="crumbs[^"]*"[\s\S]*?<\/nav>/.exec(catEn.html)?.[0]) || '';
+  check(/href="[^"]*\/en-us\/"[^>]*>Home<\/a>/.test(migas) && /href="\/en\/catalogo\/"[^>]*>Catalog<\/a>/.test(migas) && !/href="\/catalogo\//.test(migas), 'sus migas de pan ("Home", "Catalog") llevan a páginas en inglés');
+  check(enlacesAlEspanol(catEn.html).length === 0, 'y ningún enlace de la categoría en inglés lleva a la versión en español (salvo el cambio de idioma)');
+  check(/<h1 id="cat-h"[^>]*>Invitaciones digitales de/.test(catEs.html) && !/digital invitations|Available designs|How it works/.test(visible(catEs.html)), 'la categoría en español sigue en español');
 
   console.log('\nLo que no existe');
-  const ausentes = [
-    ['/en/catalogo/no-existe/', 'en', 'This invitation doesn’t exist'],
-    ['/en/catalogo/xv-anos/no-existe', 'en', 'This invitation doesn’t exist'],
-    ['/en/catalogo/NO%20EXISTE/', 'en', 'This invitation doesn’t exist'],
-    ['/catalogo/no-existe/', 'es', 'Esta invitación no existe'],
-    ['/catalogo/no-existe/', 'es', 'Esta invitación no existe']
-  ];
-  for (const [ruta, idioma, frase] of ausentes) {
+  for (const [ruta, idioma, frase] of [['/en/catalogo/quinceanera/no-existe', 'en-US', 'This invitation does not exist'], ['/en/catalogo/no-existe/', 'en-US', 'This invitation does not exist'], ['/en/catalogo/NO%20EXISTE/', 'en-US', 'This invitation does not exist'], ['/catalogo/xv-anos/no-existe', 'es-MX', 'Esta invitación no existe'], ['/catalogo/no-existe/', 'es-MX', 'Esta invitación no existe']]) {
     const r = await pedir(ruta);
-    check(r.estado === 404 && r.cabeceras.get('x-robots-tag') === 'noindex' && r.html.includes(frase) && r.html.includes(`<html lang="${idioma}">`), `${ruta} responde 404, noindex y en el idioma pedido`);
+    check(r.estado === 404 && r.cabeceras.get('x-robots-tag') === 'noindex' && r.html.includes(frase) && r.html.includes(`<html lang="${idioma}"`), `${ruta} responde 404, noindex y en el idioma pedido (${r.estado})`);
   }
 
-  if (categoria) {
-    const slug = tarjetasEs[0].replace(/^\/catalogo\//, '');
+  console.log('\nPágina de producto: sin traducción disponible todavía');
+  // Sin llave de Google (como cuando se quedan sin créditos) la página en inglés no se puede generar.
+  // Las fotos del diseño se generan en segundo plano y, cuando aparecen, la
+  // página trae textos nuevos (lo que dice la foto del héroe). Se espera a que
+  // existan para que la traducción de prueba cubra todo lo que dice la página.
+  for (let i = 0; i < 90; i++) {
+    const p = await pedir(`/catalogo/${SLUG_XV}`);
+    if (/storage\/hero\//.test(p.html)) break;
+    await dormir(1000);
+  }
+  const pagEs = await pedir(`/catalogo/${SLUG_XV}`);
+  const rutaEn = `/en/catalogo/quinceanera/${NOMBRE_XV}`;
+  // Caché de traducciones de prueba: cada texto pasa con una marca delante
+  // (así el servidor genera y guarda la página sin llamar a Google). El
+  // servidor la lee una sola vez, así que se escribe antes de la primera
+  // visita a una página en inglés.
+  const traduccion = (fuente) => (/^</.test(fuente) ? fuente.replace(/^(<[^>]*>)/, '$1EN: ') : `EN: ${fuente}`);
+  const sinMarco = (html) => html.replace(/<!--im:chrome:[a-z]+-->[\s\S]*?<!--\/im:chrome:[a-z]+-->/g, '');
+  const { bloques, atributos } = extraerTextos(sinMarco(pagEs.html));
+  const textos = new Set([...bloques.map((b) => b.fuente), ...atributos.map((a) => a.fuente), ...bloques.flatMap((b) => b.atributos.map((a) => a.fuente))]);
+  const ld = JSON.parse(/<script type="application\/ld\+json">([^<]*)<\/script>/.exec(pagEs.html)[1])['@graph'];
+  const TRADUCIR = new Set(['name', 'description', 'caption', 'text', 'category', 'color']);
+  const visitar = (n) => { if (Array.isArray(n)) { n.forEach(visitar); return; } if (!n || typeof n !== 'object') return; for (const [k, v] of Object.entries(n)) { if (TRADUCIR.has(k) && typeof v === 'string') textos.add(v); else if (typeof v !== 'string') visitar(v); } };
+  visitar(ld);
+  const tituloEs = /<title[^>]*>([^<]*)<\/title>/.exec(pagEs.html)[1];
+  textos.add(tituloEs.replace(/ \| Invitaciones Modernas$/, ''));
+  mkdirSync(join(servidor.dataDir, 'storage', 'translation-cache'), { recursive: true });
+  writeFileSync(join(servidor.dataDir, 'storage', 'translation-cache', 'textos-es-en.json'), JSON.stringify(Object.fromEntries([...textos].map((f) => [f, traduccion(f)]))));
 
-    console.log('\nPágina de producto: sin traducción disponible todavía');
-    // Sin llave de Google (como cuando se quedan sin créditos) la página en inglés no se puede generar.
-    db.prepare("UPDATE admin_config SET html_google_api_key = '' WHERE id = 1").run();
-    db.prepare('UPDATE catalogo SET product_page_en = NULL, old_slug = NULL WHERE slug = ?').run(slug);
-    const pagEs = await pedir(`/catalogo/${slug}`);
-    const sinEn = await pedir(`/en/catalogo/${slug}`);
-    check(pagEs.estado === 200 && franja(pagEs.html)?.idioma === 'es' && franja(pagEs.html)?.alterna === `/en/catalogo/${slug}`, 'la página en español lleva la franja y conoce su versión en inglés');
-    check(/<link rel="alternate" hreflang="x-default"/.test(pagEs.html) && !/<link rel="alternate" hreflang="en"/.test(pagEs.html), 'mientras esa versión no existe, la española no la anuncia');
-    check(sinEn.estado === 200 && sinEn.cabeceras.get('x-robots-tag') === 'noindex, follow', `la dirección en inglés responde 200 y "noindex, follow" (${sinEn.estado})`);
-    check(/<html lang="es">/.test(sinEn.html) && /<meta name="robots" content="noindex, follow">/.test(sinEn.html), 'se declara en español (no es la versión en inglés) y pide no indexarse');
-    check(!/<link rel="canonical"/.test(sinEn.html) && !/<link rel="alternate" hreflang/.test(sinEn.html), 'y no declara canónica ni hreflang propios: eso lo declara la página en español');
-    check(franja(sinEn.html)?.idioma === 'en' && sinEn.html.includes('This page is not available in English yet, so it is shown in Spanish.'), 'la franja avisa, en inglés, que se muestra en español');
-    const sinCabecera = (h) => sinFranja(h).replace(/\n[ \t]*<link rel="(canonical|alternate)"[^>]*>/g, '').replace(/\n[ \t]*<meta name="robots"[^>]*>/, '');
-    check(sinCabecera(pagEs.html) === sinCabecera(sinEn.html), 'lo que se muestra en la dirección en inglés es la página en español (solo cambian la cabecera y la franja)');
-
-    {
-      // Con la preferencia en inglés guardada, esa página no se vuelve a cargar sin parar.
-      const page = await nueva({ idioma: 'en' });
-      let navegaciones = 0;
-      page.on('framenavigated', (f) => { if (f === page.mainFrame()) navegaciones++; });
-      await page.goto(`${base}/en/catalogo/${slug}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-      await dormir(1500);
-      check(navegaciones === 1 && rutaDe(page) === `/en/catalogo/${slug}`, `la página sin traducción no se recarga en bucle (${navegaciones} navegación)`);
-      const aviso = await page.evaluate(() => document.querySelector('.im-langbar__aviso')?.textContent || '');
-      check(/not available in English yet/.test(aviso), `y el aviso se ve (${aviso.trim().slice(0, 40)}…)`);
-      await cerrar(page);
-    }
-
-    console.log('\nPágina de producto: con su versión en inglés');
-    // Caché de traducciones de prueba: cada texto pasa con una marca delante
-    // (así el servidor genera y guarda la página sin llamar a Google).
-    const { bloques, atributos } = extraerTextos(pagEs.html);
-    const textos = new Set([...bloques.map((b) => b.fuente), ...atributos.map((a) => a.fuente), ...bloques.flatMap((b) => b.atributos.map((a) => a.fuente))]);
-    const traduccion = (fuente) => (/^</.test(fuente) ? fuente.replace(/^(<[^>]*>)/, '$1EN: ') : `EN: ${fuente}`);
-    mkdirSync(join(servidor.dataDir, 'storage', 'translation-cache'), { recursive: true });
-    writeFileSync(join(servidor.dataDir, 'storage', 'translation-cache', 'textos-es-en.json'), JSON.stringify(Object.fromEntries([...textos].map((f) => [f, traduccion(f)]))));
-    db.prepare("UPDATE admin_config SET html_google_api_key = 'llave-de-prueba' WHERE id = 1").run();
-    const generado = await pedir(`/en/catalogo/${slug}`);
-    check(generado.estado === 200 && generado.cabeceras.get('x-robots-tag') === null && /<html lang="en">/.test(generado.html), `la primera visita genera la página en inglés (${generado.estado})`);
-    const guardada = db.prepare('SELECT product_page_en FROM catalogo WHERE slug = ?').get(slug)?.product_page_en;
-    check(typeof guardada === 'string' && /<!-- im-en:[0-9a-f]{16} -->/.test(guardada) && generado.html.includes('EN: '), 'la guarda en el catálogo junto con la huella de la página en español');
-    const vigente = await pedir(`/en/catalogo/${slug}`);
-    check(vigente.html === generado.html, 'la siguiente visita sirve la página guardada, igual');
-    const cuerpo = sinFranja(vigente.html);
-    check(/href="\/en\/catalogo\/"/.test(cuerpo) && !/href="\/catalogo\//.test(cuerpo), 'los enlaces del cuerpo (migas, "ver todo el catálogo") llevan a páginas en inglés');
-    check(/https:\/\/digital\.invitacionesmodernas\.com\/en-us\//.test(cuerpo) && !/digital\.invitacionesmodernas\.com\/es-us/.test(cuerpo), 'y el sitio de precios abre en inglés');
-    check(/rel="canonical"[^>]*href="[^"]*\/en\/catalogo\//.test(vigente.html) && /hreflang="x-default" href="[^"]*\/catalogo\//.test(vigente.html), 'la cabecera declara canónica en inglés y el español como base');
-    check(franja(vigente.html)?.idioma === 'en' && !/<span class="im-langbar__aviso">/.test(vigente.html), 'lleva la franja y ningún aviso de respaldo');
-    const pagEs2 = await pedir(`/catalogo/${slug}`);
-    check(/<link rel="alternate" hreflang="en" href="[^"]*\/en\/catalogo\//.test(pagEs2.html) && sinFranja(pagEs2.html).replace(/\n[ \t]*<link rel="alternate" hreflang="en"[^>]*>/, '') === sinFranja(pagEs.html), 'ahora la página en español sí anuncia su versión en inglés (y no cambió en nada más)');
-
-    console.log('\nEl listado en inglés toma el nombre del diseño de su página en inglés');
-    const tituloEn = /<title[^>]*>([^<]*)<\/title>/.exec(generado.html)?.[1] || '';
-    const nombreEn = tituloEn.replace(/\s*\|\s*Invitaciones Modernas\s*$/i, '').trim();
-    const en2 = await pedir('/en/catalogo/');
-    check(/EN: /.test(nombreEn) && en2.html.includes(`class="card-link" href="/en/catalogo/${slug}" aria-label="${nombreEn}"`), 'la tarjeta dice lo que dice su página en inglés');
-
-    console.log('\nDirección anterior de un diseño');
-    db.prepare('UPDATE catalogo SET old_slug = ? WHERE slug = ?').run(`${categoria}/direccion-anterior`, slug);
-    for (const [ruta, destino] of [[`/en/catalogo/${categoria}/direccion-anterior`, `/en/catalogo/${slug}`], [`/catalogo/${categoria}/direccion-anterior`, `/catalogo/${slug}`]]) {
-      const r = await pedir(ruta);
-      check(r.estado === 301 && String(r.cabeceras.get('location')).endsWith(destino), `${ruta} lleva a la dirección actual (${r.estado} → ${r.cabeceras.get('location')})`);
-    }
-    db.prepare('UPDATE catalogo SET old_slug = NULL WHERE slug = ?').run(slug);
-
-    console.log('\nSitemap');
-    const sitemap = await pedir('/sitemap.xml');
-    const direcciones = [...sitemap.html.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
-    const bloque = (u) => { const i = sitemap.html.indexOf(`<loc>${u}</loc>`); return i < 0 ? '' : sitemap.html.slice(i, sitemap.html.indexOf('</url>', i)); };
-    check(direcciones.includes(`${PUBLIC_URL}/en/catalogo/`) && direcciones.includes(`${PUBLIC_URL}/en/catalogo/${categoria}/`), 'incluye el listado y las categorías en inglés');
-    check(/hreflang="en" href="[^"]*\/en\/catalogo\/"/.test(bloque(`${PUBLIC_URL}/catalogo/`)) && /hreflang="x-default" href="[^"]*\/catalogo\/"/.test(bloque(`${PUBLIC_URL}/en/catalogo/`)), 'y cada entrada declara la otra versión');
-    check(direcciones.includes(`${PUBLIC_URL}/en/catalogo/${slug}`) && /hreflang="en" href="[^"]*\/en\/catalogo\//.test(bloque(`${PUBLIC_URL}/catalogo/${slug}`)), 'el diseño con página en inglés entra con sus dos direcciones');
-    const sinPaginaEn = tarjetasEs.map((h) => h.replace(/^\/catalogo\//, '')).filter((s) => s !== slug);
-    check(sinPaginaEn.length === 0 || !sinPaginaEn.some((s) => direcciones.includes(`${PUBLIC_URL}/en/catalogo/${s}`)), 'los diseños que todavía no tienen página en inglés no entran al sitemap con esa dirección');
+  const sinEn = await pedir(rutaEn);
+  check(pagEs.estado === 200 && conmutor(pagEs.html, 'en')?.href === rutaEn && conmutor(pagEs.html, 'es')?.actual === true, 'la página en español marca su idioma y su cambio lleva a la versión en inglés');
+  check(/<link rel="alternate" hreflang="x-default"/.test(pagEs.html) && !/<link rel="alternate" hreflang="en-US"/.test(pagEs.html) && !/og:locale:alternate" content="en_US"/.test(pagEs.html), 'mientras esa versión no existe, la española no la anuncia');
+  check(sinEn.estado === 200 && sinEn.cabeceras.get('x-robots-tag') === 'noindex, follow', `la dirección en inglés responde 200 y "noindex, follow" (${sinEn.estado})`);
+  check(/<html lang="es-MX" data-im-chrome-lang="en">/.test(sinEn.html) && /<meta name="robots" content="noindex, follow">/.test(sinEn.html), 'se declara en español (no es la versión en inglés) y pide no indexarse');
+  check(!/<link rel="canonical"/.test(sinEn.html) && !/<link rel="alternate" hreflang/.test(sinEn.html), 'y no declara canónica ni hreflang propios: eso lo declara la página en español');
+  const aviso = /<p class="im-hd__aviso"[^>]*>([^<]*)<\/p>/.exec(sinEn.html)?.[1] || [...sinEn.html.matchAll(/class="im-hd__aviso"[^>]*>([^<]*)</g)].map((m) => m[1]).join(' ');
+  check(/not available in English yet, so it is shown in Spanish/.test(aviso), `el encabezado avisa, en inglés, que se muestra en español (${aviso.slice(0, 50)}…)`);
+  check(conmutor(sinEn.html, 'en')?.actual === true && texto(visible(sinMarco(sinEn.html))) === texto(visible(sinMarco(pagEs.html))), 'lo que se muestra en la dirección en inglés es la página en español (solo cambia el marco)');
+  {
+    // Con la preferencia en inglés guardada, esa página no se vuelve a cargar sin parar.
+    const page = await nueva({ idioma: 'en' });
+    let navegaciones = 0;
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) navegaciones++; });
+    await page.goto(`${base}${rutaEn}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await dormir(1500);
+    check(navegaciones === 1 && rutaDe(page) === rutaEn, `la página sin traducción no se recarga en bucle (${navegaciones} navegación)`);
+    const visto = await page.evaluate(() => { const a = document.querySelector('.im-hd__aviso'); return a ? { texto: a.textContent, visible: a.getBoundingClientRect().height > 0 } : null; });
+    check(visto?.visible && /not available in English yet/.test(visto.texto), 'y el aviso se ve en la pantalla');
+    await cerrar(page);
   }
 
-  if (!(await pedir('/catalogo/')).html.includes('class="card-link"')) {
-    console.log('\n(esta base no tiene diseños publicados: sin comprobar el navegador)');
-    return;
+  console.log('\nPágina de producto: con su versión en inglés');
+  db.prepare("UPDATE admin_config SET html_google_api_key = 'llave-de-prueba' WHERE id = 1").run();
+  const generado = await pedir(rutaEn);
+  check(generado.estado === 200 && generado.cabeceras.get('x-robots-tag') === null && /<html lang="en-US" data-im-chrome-lang="en">/.test(generado.html), `la primera visita genera la página en inglés (${generado.estado})`);
+  const guardada = db.prepare('SELECT product_page_en FROM catalogo WHERE slug = ?').get(SLUG_XV)?.product_page_en;
+  check(typeof guardada === 'string' && /<!-- im-en:[0-9a-f]{16} -->/.test(guardada) && generado.html.includes('EN: '), 'la guarda en el catálogo junto con la huella de la página en español');
+  const vigente = await pedir(rutaEn);
+  check(vigente.html === generado.html, 'la siguiente visita sirve la página guardada, igual');
+  check(enlacesAlEspanol(vigente.html).length === 0 && /href="\/en\/catalogo\/"/.test(vigente.html), 'los enlaces del cuerpo (migas) llevan a páginas en inglés; el único enlace al español es el cambio de idioma');
+  const aPreciosEn = [...vigente.html.matchAll(/.{0,90}digital\.invitacionesmodernas\.com\/es-us.{0,60}/g)].map((m) => m[0].replace(/\s+/g, ' ')).slice(0, 3);
+  check(/https:\/\/digital\.invitacionesmodernas\.com\/en-us\//.test(vigente.html) && aPreciosEn.length === 0, `y el sitio de precios abre en inglés${aPreciosEn.length ? ` (queda el español en: ${aPreciosEn.join(' ‖ ')})` : ''}`);
+  check(/rel="canonical"[^>]*href="[^"]*\/en\/catalogo\/quinceanera\//.test(vigente.html) && /hreflang="x-default" href="[^"]*\/catalogo\//.test(vigente.html), 'la cabecera declara canónica en inglés y el español como base');
+  check(conmutor(vigente.html, 'en')?.actual === true && !/class="im-hd__aviso"/.test(vigente.html), 'marca el idioma y ningún aviso de respaldo');
+  const pagEs2 = await pedir(`/catalogo/${SLUG_XV}`);
+  // (Se compara lo que se lee: las fotos del diseño pueden aparecer entre una visita y otra.)
+  const loQueSeLee = (h) => texto(visible(sinMarco(h)));
+  check(/<link rel="alternate" hreflang="en-US" href="[^"]*\/en\/catalogo\/quinceanera\//.test(pagEs2.html) && loQueSeLee(pagEs2.html) === loQueSeLee(pagEs.html), 'ahora la página en español sí anuncia su versión en inglés (y no cambió en nada más)');
+
+  console.log('\nEl listado en inglés toma el nombre del diseño de su página en inglés');
+  // El nombre de la tarjeta es el nombre del diseño tal como se tradujo en su página.
+  const nombreEn = traduccion('Vaquera');
+  const en2 = await pedir('/en/catalogo/');
+  check(/EN: /.test(nombreEn) && tarjetas(en2.html).some((t) => t.href === rutaEn && t.nombre === nombreEn), `la tarjeta dice el nombre del diseño tal como se tradujo en su página (${tarjetas(en2.html).find((t) => t.href === rutaEn)?.nombre})`);
+
+  console.log('\nDirección anterior de un diseño');
+  for (const [ruta, destino] of [[`/en/catalogo/quinceanera/${SLUG_XV_VIEJO.split('/')[1]}`, rutaEn], [`/en/catalogo/xv-anos/${SLUG_XV_VIEJO.split('/')[1]}`, rutaEn], [`/catalogo/${SLUG_XV_VIEJO}`, `/catalogo/${SLUG_XV}`]]) {
+    const r = await pedir(ruta);
+    check(r.estado === 301 && String(r.cabeceras.get('location')).endsWith(destino), `${ruta} lleva a la dirección actual (${r.estado} → ${r.cabeceras.get('location')})`);
   }
 
   console.log('\nEn el navegador: quien eligió inglés en el generador');
@@ -268,14 +283,13 @@ async function ejecutar() {
   check(rutaDe(page) === '/catalogo/' && await page.evaluate(() => localStorage.getItem('im_lang')) === 'es', 'tocar "ES" vuelve al español y guarda esa preferencia');
   await cerrar(page);
 
-  const slug = (await pedir('/catalogo/')).html.match(/class="card-link" href="\/catalogo\/([^"]+)"/)?.[1];
-  for (const ruta of ['/catalogo/', `/catalogo/${slug}`]) {
+  for (const [ruta, destino] of [['/catalogo/', '/en/catalogo/'], [`/catalogo/${SLUG_XV}`, rutaEn]]) {
     page = await nueva({ idioma: 'en' });
     let navegaciones = 0;
     page.on('framenavigated', (f) => { if (f === page.mainFrame()) navegaciones++; });
     await page.goto(`${base}${ruta}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await dormir(1500);
-    check(rutaDe(page) === ruta.replace('/catalogo/', '/en/catalogo/') && navegaciones === 2, `con inglés elegido, ${ruta} abre en su versión en inglés (una sola redirección)`);
+    check(rutaDe(page) === destino && navegaciones === 2, `con inglés elegido, ${ruta} abre en su versión en inglés (una sola redirección)`);
     await cerrar(page);
   }
 
@@ -283,7 +297,7 @@ async function ejecutar() {
   page = await nueva({ sesion: true });
   await page.goto(`${base}/en/catalogo/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => document.querySelector('[data-im-mis]') && !document.querySelector('[data-im-mis]').hidden, { timeout: 15000 });
-  check((await page.evaluate(() => document.querySelector('[data-im-mis]').textContent)) === 'My invitations', 'con sesión, la franja en inglés ofrece "My invitations"');
+  check((await page.evaluate(() => document.querySelector('[data-im-mis]').textContent)) === 'My invitations', 'con sesión, el encabezado en inglés ofrece "My invitations"');
   await Promise.all([page.waitForNavigation({ timeout: 60000 }), page.click('[data-im-mis]')]);
   await page.waitForFunction(() => /Mis Invitaciones|My Invitations/.test(document.body.innerText), { timeout: 60000 });
   check(rutaDe(page) === '/', 'y lleva al panel');
@@ -327,20 +341,20 @@ async function ejecutar() {
   check(!/Catálogo|diseño del catálogo/.test(await page.evaluate(() => document.body.innerText)), 'el panel en inglés no deja esos textos en español');
   await bajarAlFinal();
   await Promise.all([page.waitForNavigation({ timeout: 60000 }), page.evaluate(() => [...document.querySelectorAll('a')].find((a) => /\/en\/catalogo\/$/.test(a.getAttribute('href') || '') && getComputedStyle(a).position === 'fixed').click())]);
-  await page.waitForFunction(() => document.querySelector('[data-im-langbar]') && /Digital invitations for your celebration/.test(document.body.innerText), { timeout: 15000 });
+  await page.waitForFunction(() => document.documentElement.dataset.imChromeLang === 'en' && /Digital invitations for your celebration/.test(document.body.innerText), { timeout: 15000 });
   check(rutaDe(page) === '/en/catalogo/', 'el botón fijo abre el catálogo en inglés');
   await cerrar(page);
 
   console.log('\nEn el celular');
-  for (const ruta of ['/catalogo/', '/en/catalogo/', `/catalogo/${slug}`, `/en/catalogo/${slug}`]) {
+  for (const [ruta, idioma] of [['/catalogo/', 'es'], ['/en/catalogo/', 'en'], [`/catalogo/${SLUG_XV}`, 'es'], [rutaEn, 'en']]) {
     page = await nueva({ movil: true, sesion: true });
     await page.goto(`${base}${ruta}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await dormir(600);
     const medidas = await page.evaluate(() => {
-      const r = document.querySelector('.im-langbar').getBoundingClientRect();
-      return { ancho: document.documentElement.scrollWidth, pantalla: window.innerWidth, franja: Math.round(r.height), arriba: Math.round(r.top) };
+      const r = document.querySelector('.im-hd').getBoundingClientRect();
+      return { ancho: document.documentElement.scrollWidth, pantalla: window.innerWidth, alto: Math.round(r.height), arriba: Math.round(r.top), idioma: document.documentElement.dataset.imChromeLang, cambio: !!document.querySelector('.im-hd [data-im-lang]') };
     });
-    check(medidas.ancho <= medidas.pantalla && medidas.franja >= 40 && medidas.arriba === 0, `${ruta} no se desborda y la franja se ve arriba (${medidas.ancho}/${medidas.pantalla}px, franja ${medidas.franja}px)`);
+    check(medidas.ancho <= medidas.pantalla && medidas.alto >= 40 && medidas.arriba >= 0 && medidas.arriba < 80 && medidas.idioma === idioma && medidas.cambio, `${ruta} no se desborda y el encabezado con el cambio de idioma se ve arriba (${medidas.ancho}/${medidas.pantalla}px, encabezado ${medidas.alto}px)`);
     await cerrar(page);
   }
   page = await nueva({ movil: true, sesion: true });
@@ -388,11 +402,11 @@ async function ejecutar() {
     await page.goto(`${base}/admin`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForFunction(() => [...document.querySelectorAll('button, a')].some((b) => b.offsetParent !== null && b.textContent.trim() === 'Historial'), { timeout: 60000 });
     await page.evaluate(() => [...document.querySelectorAll('button, a')].find((b) => b.offsetParent !== null && b.textContent.trim() === 'Historial').click());
-    await page.waitForFunction(() => document.querySelector('a[title="Ver página SEO en inglés"]'), { timeout: 60000 });
-    const href = await page.evaluate(() => document.querySelector('a[title="Ver página SEO en inglés"]').getAttribute('href'));
-    check(href === `${base}/en/catalogo/${slug}`, `el botón lleva a la versión en inglés de la página (${href})`);
+    await page.waitForFunction((n) => !!document.querySelector(`a[title="Ver página SEO en inglés"][href$="/${n}"]`), { timeout: 60000 }, NOMBRE_XV);
+    const href = await page.evaluate((n) => document.querySelector(`a[title="Ver página SEO en inglés"][href$="/${n}"]`).getAttribute('href'), NOMBRE_XV);
+    check(href === `${base}${rutaEn}`, `el botón lleva a la versión en inglés de la página, con su carpeta en inglés (${href})`);
     const r = await fetch(href);
-    check(r.ok && /<html lang="en">/.test(await r.text()), `y esa dirección abre en inglés (${r.status})`);
+    check(r.ok && /<html lang="en-US" data-im-chrome-lang="en">/.test(await r.text()), `y esa dirección abre en inglés (${r.status})`);
     await cerrar(page);
   }
 }
@@ -401,7 +415,8 @@ try {
   await ejecutar();
 } catch (error) {
   fallos++;
-  console.error('\nLa prueba se interrumpió:', error?.message || error);
+  console.error('\nLa prueba se interrumpió:', error?.stack || error);
+  console.error(servidor.registro().split('\n').filter((l) => /Error|^\s+at /.test(l)).slice(0, 10).join('\n'));
 } finally {
   await browser.close();
   db.close();
