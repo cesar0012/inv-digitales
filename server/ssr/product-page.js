@@ -538,7 +538,10 @@ ${diferencia ? `            <p class="card-dif"><!--dz-->${esc(diferencia)}<!--/
 
   // Los botones y enlaces van siempre en el rosa de la marca (así lo decide la
   // hoja de estilos): un diseño en blanco haría invisibles sus propios botones.
-  const preloadHero = hero ? `  <link rel="preload" as="image" type="image/webp" href="${esc(hero.src)}"${hero.src800 ? ` imagesrcset="${esc(hero.src)} 1170w, ${esc(hero.src800)} 780w" imagesizes="(min-width: 880px) 330px, 74vw"` : ''} fetchpriority="high">\n` : '';
+  // La foto se pide con urgencia solo en escritorio, donde se ve al abrir la
+  // página. En el celular queda abajo de la primera pantalla: pedirla antes
+  // solo le quita conexión a lo que sí se ve primero (tipos de letra y logotipo).
+  const preloadHero = hero ? `  <link rel="preload" as="image" type="image/webp" media="(min-width: 880px)" href="${esc(hero.src)}"${hero.src800 ? ` imagesrcset="${esc(hero.src)} 1170w, ${esc(hero.src800)} 780w" imagesizes="(min-width: 880px) 330px, 74vw"` : ''} fetchpriority="high">\n` : '';
   const imagenHeroHtml = hero
     ? `<img src="${esc(hero.src)}"${hero.src800 ? ` srcset="${esc(hero.src)} 1170w, ${esc(hero.src800)} 780w" sizes="(min-width: 880px) 330px, 74vw"` : ''} width="${hero.ancho}" height="${hero.alto}" alt="${esc(heroAlt)}" fetchpriority="high" decoding="async">`
     : `<img src="${esc(gradientPlaceholder(c1, c2))}" width="390" height="760" alt="" decoding="async">`;

@@ -41,6 +41,20 @@ async function ejecutar() {
     const r = await fetch(`${base}/fonts/${f}`);
     check(r.ok, `la fuente de la marca se sirve desde el servidor (${f})`);
   }
+  // Los tipos de letra se piden desde el arranque, cada uno igual que en su @font-face.
+  const fuentesCss = [...css.matchAll(/@font-face\{[^}]*?url\("([^"]+)"\)/g)].map((m) => m[1]);
+  check(fuentesCss.length > 0 && fuentesCss.every((u) => css.includes(`<link rel="preload" href="${u}" as="font" type="font/woff2" crossorigin>`)), 'pide primero los tipos de letra (preload con crossorigin)', fuentesCss.join(', '));
+  // Letras sobre fondos claros: el rosa de los enlaces y el verde de WhatsApp se tienen
+  // que leer bien en todas las secciones (4.5:1 o más, como piden las reglas de accesibilidad).
+  const luminancia = (hex) => [0, 2, 4].map((i) => parseInt(hex.replace('#', '').slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((suma, v, i) => suma + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const contraste = (a, b) => { const [claro, oscuro] = [luminancia(a), luminancia(b)].sort((x, y) => y - x); return (claro + 0.05) / (oscuro + 0.05); };
+  const variable = (nombre) => (css.match(new RegExp(`${nombre}:\\s*(#[0-9A-Fa-f]{6})`)) || [])[1];
+  for (const fondo of ['--bg', '--bg-alt', '--card']) {
+    const c = contraste(variable('--accent-ink'), variable(fondo));
+    check(c >= 4.5, `el rosa de los enlaces se lee bien sobre ${fondo} (${c.toFixed(1)}:1)`);
+  }
+  const verde = (css.match(/\.im-hd__wa\{color:(#[0-9A-Fa-f]{6})/) || [])[1];
+  check(verde && contraste(verde, '#FFFFFF') >= 4.5, `el enlace de WhatsApp se lee bien sobre el encabezado (${verde ? contraste(verde, '#FFFFFF').toFixed(1) : '?'}:1)`);
 
   console.log('\nPágina de producto');
   const producto = /href="(\/catalogo\/[^"#]+)"/.exec(html.replace(/href="\/catalogo\/"/g, ''));

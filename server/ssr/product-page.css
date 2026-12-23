@@ -22,8 +22,12 @@
 
 :root{
   /* Los mismos tonos del sitio de la marca. --accent es el rosa de botones y
-     enlaces; --gold, el rosa profundo de etiquetas y filetes. */
-  --accent:#A1576A; --accent-2:#B76E79; --gold:#8E4A58;
+     filetes; --gold, el rosa profundo de etiquetas.
+     --accent-ink es ese mismo rosa un poco más profundo, y se usa siempre que
+     el rosa va como letra (enlaces, botones de contorno, signos). Sobre el
+     beige de las secciones alternas el rosa original queda en 4.1:1, debajo
+     del 4.5:1 que piden las reglas de accesibilidad; este llega a 4.7:1. */
+  --accent:#A1576A; --accent-ink:#984F62; --accent-2:#B76E79; --gold:#8E4A58;
   --ink:#2D2D2D; --ink-soft:#5E5E5E; --line:#E6D9CD;
   --bg:#FAF6F1; --bg-alt:#F0E5D9; --card:#FFFFFF;
   --display:"Playfair Display",Georgia,"Times New Roman",serif;
@@ -34,7 +38,7 @@
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth;scroll-padding-top:76px}
 body{margin:0;background:var(--bg);color:var(--ink-soft);font:400 1.0625rem/1.7 var(--text)}
 img{max-width:100%;height:auto;display:block}
-a{color:var(--accent)}
+a{color:var(--accent-ink)}
 a:focus-visible,summary:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
 .skip{position:absolute;left:-9999px}.skip:focus{left:16px;top:16px;background:#fff;padding:8px 14px;z-index:10}
 .wrap{max-width:var(--wrap);margin:0 auto;padding:0 20px}
@@ -56,8 +60,8 @@ section{padding:clamp(44px,6.5vw,80px) 0}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:12px 26px;border-radius:999px;font-weight:500;text-decoration:none;border:2px solid transparent;transition:transform .15s ease,box-shadow .15s ease,background-color .15s ease}
 .btn-primary{background:var(--accent);color:#fff}
 .btn-primary:hover{background:var(--gold);box-shadow:0 8px 24px rgba(142,74,88,.28);transform:translateY(-1px)}
-.btn-ghost{border-color:var(--accent);color:var(--accent);background:transparent}
-.btn-ghost:hover{background:var(--accent);color:#fff}
+.btn-ghost{border-color:var(--accent-ink);color:var(--accent-ink);background:transparent}
+.btn-ghost:hover{background:var(--accent-ink);color:#fff}
 .btn-link{color:var(--ink);text-decoration:underline;text-underline-offset:4px;min-height:44px;display:inline-flex;align-items:center}
 .cta-row{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:center;margin-top:24px}
 .reassure{font-size:.9rem;color:var(--ink-soft);margin-top:14px}
@@ -126,7 +130,7 @@ section{padding:clamp(44px,6.5vw,80px) 0}
 .sin-secciones summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px}
 .sin-secciones summary::-webkit-details-marker{display:none}
 .sin-secciones summary h3{margin:0;font-size:1.05rem}
-.sin-secciones summary::after{content:"＋";color:var(--accent);font-size:1.2rem;flex:none}
+.sin-secciones summary::after{content:"＋";color:var(--accent-ink);font-size:1.2rem;flex:none}
 .sin-secciones[open] summary::after{content:"－"}
 
 /* Steps */
@@ -137,7 +141,7 @@ section{padding:clamp(44px,6.5vw,80px) 0}
 .steps li small{display:block;color:var(--ink-soft);font-weight:400;font-size:.92rem}
 .ticks{list-style:none;padding:0;margin:0 0 1em}
 .ticks li{position:relative;padding-left:28px;margin-bottom:8px}
-.ticks li::before{content:"✓";position:absolute;left:0;color:var(--accent);font-weight:700}
+.ticks li::before{content:"✓";position:absolute;left:0;color:var(--accent-ink);font-weight:700}
 
 /* Example requests */
 .requests{display:grid;gap:10px;list-style:none;padding:0;margin:0 0 18px}
@@ -174,7 +178,7 @@ button{font:inherit;cursor:pointer}
 .plegable>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:64px;padding:14px 0}
 .plegable>summary::-webkit-details-marker{display:none}
 .plegable>summary h2{margin:0;font-size:clamp(1.3rem,2.6vw,1.75rem)}
-.plegable>summary::after{content:"＋";color:var(--accent);font-size:1.3rem;flex:none}
+.plegable>summary::after{content:"＋";color:var(--accent-ink);font-size:1.3rem;flex:none}
 .plegable[open]>summary::after{content:"－"}
 .plegable-cuerpo{padding:0 0 24px}
 .plegable-cuerpo .steps{margin-bottom:22px}
@@ -188,7 +192,7 @@ button{font:inherit;cursor:pointer}
 .acordeon-titulo{flex:1 1 auto;min-width:0}
 .acordeon-titulo .eyebrow{margin-bottom:2px}
 .acordeon-titulo h2{margin:0;font-size:clamp(1.2rem,2.4vw,1.55rem)}
-.acordeon>summary::after{content:"＋";color:var(--accent);font-size:1.3rem;flex:none}
+.acordeon>summary::after{content:"＋";color:var(--accent-ink);font-size:1.3rem;flex:none}
 .acordeon[open]>summary::after{content:"－"}
 .acordeon-cuerpo{padding:0 0 24px 56px}
 .acordeon-cuerpo .btn{margin-top:6px}
@@ -218,14 +222,14 @@ button{font:inherit;cursor:pointer}
 
 /* Header del listado del catálogo — marco viejo; el listado usa ahora el
    marco común de brand.js (.im-hd). */
-.cat-header{position:sticky;top:0;z-index:40;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.cat-header{position:sticky;top:0;z-index:40;background:#fff;border-bottom:1px solid var(--line)}
 .cat-header__row{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:56px}
 .cat-header__logo{display:flex;align-items:center;gap:8px;font-family:var(--display);font-size:1.02rem;color:var(--ink);text-decoration:none;white-space:nowrap}
 .cat-header__logo img{width:24px;height:24px;border-radius:6px;flex:none}
 .cat-header__nav{display:none;gap:22px}
 .cat-header__nav a{color:var(--ink-soft);text-decoration:none;font-size:.95rem}
-.cat-header__nav a:hover,.cat-header__nav a[aria-current="page"]{color:var(--accent)}
-.cat-header__wa{display:flex;align-items:center;gap:7px;color:#1faa53;text-decoration:none;font-size:.9rem;white-space:nowrap}
+.cat-header__nav a:hover,.cat-header__nav a[aria-current="page"]{color:var(--accent-ink)}
+.cat-header__wa{display:flex;align-items:center;gap:7px;color:#187a43;text-decoration:none;font-size:.9rem;white-space:nowrap}
 .cat-header__wa-num{display:none}
 @media(min-width:760px){.cat-header__nav{display:flex}.cat-header__wa-num{display:inline}}
 
@@ -237,7 +241,7 @@ button{font:inherit;cursor:pointer}
 /* Explore links */
 .pills{list-style:none;display:flex;flex-wrap:wrap;gap:10px;padding:0;margin:0}
 .pills a{display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);text-decoration:none}
-.pills a:hover{border-color:var(--accent);color:var(--accent)}
+.pills a:hover{border-color:var(--accent-ink);color:var(--accent-ink)}
 .group-label{font-weight:500;color:var(--ink-soft);margin:20px 0 10px}
 
 /* FAQ */
@@ -246,7 +250,7 @@ button{font:inherit;cursor:pointer}
 .faq summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;gap:16px;align-items:center;padding:18px 0;min-height:44px}
 .faq summary::-webkit-details-marker{display:none}
 .faq summary h3{font-family:var(--text);font-weight:500;font-size:1.05rem;margin:0;color:var(--ink)}
-.faq summary::after{content:"＋";color:var(--accent);flex:none}
+.faq summary::after{content:"＋";color:var(--accent-ink);flex:none}
 .faq details[open] summary::after{content:"－"}
 .faq details p{color:var(--ink-soft);margin:0 0 18px}
 

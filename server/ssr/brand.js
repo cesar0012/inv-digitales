@@ -181,9 +181,21 @@ export function fechaHumana(valor, lang = 'es') {
 // Estilos del marco. Usan las variables de product-page.css (la llevan todas
 // las páginas del catálogo).
 // ---------------------------------------------------------------------------
+// Los tipos de letra se piden desde el arranque, sin esperar a que el navegador
+// lea la hoja de estilos: así suelen llegar antes de la primera pintada y la
+// página no tiene que acomodarse otra vez cuando aparecen. Van con crossorigin
+// porque así las pide siempre la regla @font-face (pedidas de otra forma se
+// descargarían dos veces). Deben ser los mismos archivos de los @font-face de
+// product-page.css; la prueba _test-paginas-publicas lo comprueba.
+export const PRELOAD_FUENTES = ['/fonts/inter-latin-var.woff2', '/fonts/playfair-display-latin-var.woff2']
+  .map((ruta) => `<link rel="preload" href="${ruta}" as="font" type="font/woff2" crossorigin>`).join('\n');
+
 export const cssChrome = String.raw`
-/* Encabezado del sitio */
-.im-hd{position:sticky;top:0;z-index:40;background:rgba(255,255,255,.95);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+/* Encabezado del sitio. Fondo blanco sólido: antes era blanco casi transparente
+   con un desenfoque de lo que pasa por debajo, y ese desenfoque obliga al
+   navegador a repetir el cálculo en cada cuadro del scroll (se nota en los
+   teléfonos lentos). Sin él se ve igual. */
+.im-hd{position:sticky;top:0;z-index:40;background:#fff;border-bottom:1px solid var(--line)}
 .im-hd__row{display:flex;align-items:center;flex-wrap:wrap;gap:0 18px;min-height:58px;padding-top:4px;padding-bottom:4px}
 .im-hd__logo{display:inline-flex;align-items:center;flex:1 1 auto;min-width:0;min-height:44px}
 .im-hd__logo img{width:auto;height:32px;max-width:56vw}
@@ -198,7 +210,8 @@ export const cssChrome = String.raw`
 .im-hd__nav{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:0 8px;order:3;flex-basis:100%;margin:0 0 -4px}
 .im-hd__nav a,.im-hd__nav .im-hd__wa{display:inline-flex;align-items:center;min-height:44px;padding:0 4px;margin-left:-4px;color:var(--ink-soft);text-decoration:none;font-size:.95rem}
 .im-hd__nav a:hover,.im-hd__nav a[aria-current="page"]{color:var(--accent)}
-.im-hd__wa{color:#1f8a4c!important}
+/* Verde de WhatsApp lo bastante oscuro para leerse bien sobre blanco (5.4:1). */
+.im-hd__wa{color:#187a43!important}
 @media(max-width:359px){.im-hd__nav{gap:0 4px}.im-hd__nav a,.im-hd__nav .im-hd__wa{font-size:.86rem}}
 .im-hd__aviso{background:#fff4e0;color:#6b4600;font-size:.9rem;line-height:1.45;padding:8px 20px;border-top:1px solid #f1dcb4;text-align:center}
 @media(min-width:880px){
@@ -735,7 +748,7 @@ export function conChrome(html, o = {}) {
   // La dirección en inglés del diseño (para quien tiene el generador en inglés).
   const alt = lang === 'es' && op.rutaEn ? ` data-im-alt-en="${esc(op.rutaEn)}"` : '';
   const piezas = {
-    head: `<style>${cssChrome}</style>`,
+    head: `${PRELOAD_FUENTES}\n<style>${cssChrome}</style>`,
     encabezado: encabezado(op, t, lang).replace(/<a href="([^"]*)" lang="en"/, (m2, h) => `<a href="${h}"${alt} lang="en"`),
     pie: pie(op, t, lang),
     cuerpo: cuerpo(op, t, lang)
