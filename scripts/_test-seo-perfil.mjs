@@ -21,7 +21,7 @@ const { extraerPerfilDiseno, construirSeoDesdePerfil, construirZonaDeDiseno, suj
 const { renderProductPage, renderCatalogNotFound } = await import('../server/ssr/product-page.js');
 const { renderCatalogListing } = await import('../server/ssr/catalog-listing.js');
 const { generarPaginaEn, huellaDePaginaEs, huellaGuardadaEn } = await import('../server/ssr/productPageEn.js');
-const { conChrome } = await import('../server/ssr/brand.js');
+const { conChrome, scriptChrome } = await import('../server/ssr/brand.js');
 
 let fallos = 0;
 const check = (ok, nombre) => { if (!ok) fallos++; console.log(`  ${ok ? '✓' : '✗ FALLO'} ${nombre}`); };
@@ -64,7 +64,14 @@ check(seo.title === 'Invitación Digital para tus XV años con Cuento de hadas' 
 check(seo.h1 === 'Invitación de XV años con tema de cuento de hadas en negro y dorado' && new Set([seo.title, seo.h1, seo.meta]).size === 3, 'el H1 es distinto del título y de la descripción, y trae el tema y los colores');
 check(!/\bxv años/.test(seo.title + seo.meta + seo.h1) && (seo.title + seo.meta + seo.h1).includes('XV años'), '"XV" va con mayúscula en el título, la descripción y el H1');
 check(seo.meta.length <= 155 && /[.!?]$/.test(seo.meta), 'la descripción cabe en 155 caracteres y termina en punto');
-check(/con padres, cuenta regresiva e itinerario\. /.test(seo.meta), 'nombra las secciones (no los títulos sueltos de la muestra) y usa "e" antes de "itinerario"');
+check(/con padres, cuenta regresiva e itinerario\./.test(seo.meta), 'nombra las secciones (no los títulos sueltos de la muestra) y usa "e" antes de "itinerario"');
+{
+  // La descripción complementa al H1, no lo repite: cuando mucho la mitad de sus palabras.
+  const palabras = (t) => new Set(t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !['con', 'para', 'los', 'las', 'una', 'del', 'que', 'por'].includes(w)));
+  const pDesc = palabras(seo.meta), pTitulo = palabras(seo.h1);
+  const comunes = [...pDesc].filter((w) => pTitulo.has(w)).length;
+  check(comunes / pDesc.size <= 0.5, `la descripción no repite el H1 (${comunes}/${pDesc.size} palabras en común)`);
+}
 check(!/había una vez|antes de la medianoche|camino al palacio|el palacio/i.test(seo.meta), 'ningún título de la muestra dentro de la descripción');
 check(seo.primary_query === 'invitación digital XV años cuento de hadas', `intención de búsqueda: ${seo.primary_query}`);
 // Un tema largo no cabe en el título: entra entero o no entra (nunca a media
@@ -130,8 +137,10 @@ check(/portada/.test(sobre) && /cuenta regresiva/.test(sobre) && !/el palacio|ca
 // Medición: nada de terceros se carga antes del consentimiento.
 const terceros = [...hx.matchAll(/<(?:script|link)[^>]*(?:googletagmanager|clarity\.ms|google-analytics|facebook\.net)[^>]*>/g)].map((m) => m[0]);
 check(terceros.length === 0, terceros.length ? `hay etiquetas de terceros en el HTML: ${terceros.join(' ')}` : 'ninguna etiqueta de medición de terceros en el HTML (se cargan solo al aceptar)');
-const guion = /<script>\s*\(function \(\) \{\s*'use strict';\s*var doc = document[\s\S]*?<\/script>/.exec(hx)[0];
+const guion = scriptChrome();
 check((guion.match(/cargar\(\)/g) || []).length === 2 && /if \(estado === 'granted'\) cargar\(\);/.test(guion), 'la medición solo se carga cuando el visitante ya aceptó');
+check(/<script src="\/catalogo\.js\?v=[0-9a-f]+"><\/script>/.test(hx) && !/<script>\s*\(function/.test(hx), 'el guion del marco va en un archivo aparte (sin scripts inline)');
+check(/<link rel="stylesheet" href="\/catalogo\.css\?v=[0-9a-f]+">/.test(hx) && !/<style[\s>]/.test(hx), 'los estilos van en un archivo aparte (sin estilos inline)');
 check(/data-im-cookie[\s>]/.test(hx) && /data-im-consent="granted"/.test(hx) && /data-im-consent="denied"/.test(hx), 'está el aviso de cookies con sus dos opciones');
 check(!/href="\/editor/.test(hx) && !/href="\/admin/.test(hx), 'ningún enlace al editor ni al administrador');
 check(/<a class="btn btn-primary" href="#planes" data-im-cta="view_plans" data-im-loc="hero">Ver planes y precios<\/a>/.test(hx), 'el botón principal lleva a los planes');
@@ -147,10 +156,10 @@ check(/<details data-im-faq="[^"]*"><summary><h3>/.test(hx), 'cada pregunta va c
 check(nodos.WebPage?.inLanguage === 'es-MX' && nodos.WebPage?.dateModified === '2026-12-09' && nodos.WebPage?.workTranslation?.['@id'] === `${PUBLICO}${rutaEn}#webpage`, 'la página declara idioma, fecha de actualización y su traducción');
 check(new Set(ld(hx).map((n) => n['@id'])).size === ld(hx).length, 'ningún nodo repetido en los datos');
 const respuesta = (html, q) => texto(new RegExp(`<details data-im-faq="${q}">[\\s\\S]*?<p>([\\s\\S]*?)</p>`).exec(html)[1]);
-check(/Se activa con Plan Creativa y Plan Premium\.?$/.test(respuesta(hx, '¿Mis invitados pueden confirmar su asistencia\\?')), `la confirmación dice con qué planes se activa (el que trae todo lo anterior, también): "${respuesta(hx, '¿Mis invitados pueden confirmar su asistencia\\?')}"`);
+check(/Se activa con Plan Creativo y Plan Premium\.?$/.test(respuesta(hx, '¿Mis invitados pueden confirmar su asistencia\\?')), `la confirmación dice con qué planes se activa (el que trae todo lo anterior, también): "${respuesta(hx, '¿Mis invitados pueden confirmar su asistencia\\?')}"`);
 check(/Este diseño trae el botón de confirmar asistencia/.test(respuesta(hx, '¿Mis invitados pueden confirmar su asistencia\\?')) && !/formulario/i.test(visible(hx)), 'la confirmación se describe como botón, no como formulario');
 check(/no trae el botón de confirmar asistencia, pero puedes agregarlo/.test(respuesta(pagina(fila(), { invitationHtml: INVITACION_SIN_CONFIRMAR }), '¿Mis invitados pueden confirmar su asistencia\\?')), 'si el diseño no trae la confirmación, se dice que se puede agregar');
-check(/Desde \$30 USD, con pago único: Plan Catálogo a \$30 USD, Plan Creativa a \$55 USD y Plan Premium a \$100 USD\./.test(respuesta(hx, '¿Cuánto cuesta una invitación de tu fiesta de XV años con este diseño\\?')), 'la pregunta del precio nombra cada plan con el suyo');
+check(/Desde \$30 USD, con pago único: Plan Catálogo a \$30 USD, Plan Creativo a \$55 USD y Plan Premium a \$100 USD\./.test(respuesta(hx, '¿Cuánto cuesta una invitación de tu fiesta de XV años con este diseño\\?')), 'la pregunta del precio nombra cada plan con el suyo');
 
 // Las tarjetas de planes dicen lo que el administrador configuró.
 const tarjetas = (html) => [...html.matchAll(/<article class="plan( is-featured)?" aria-labelledby="plan-([a-z0-9-]+)">([\s\S]*?)<\/article>/g)].map((m) => {
@@ -159,17 +168,17 @@ const tarjetas = (html) => [...html.matchAll(/<article class="plan( is-featured)
   return { codigo: m[2], destacada: !!m[1], titulo: /<h3[^>]*>([^<]*)<\/h3>/.exec(m[3])[1], precio: /<p class="price">([^<]*)<small>/.exec(m[3])[1], incluye: li('ticks'), noIncluye: li('tachos'), botonAttrs: boton[1], boton: boton[2], texto: texto(m[3]) };
 });
 const tar = tarjetas(hx);
-check(tar.map((t) => t.titulo).join(' | ') === 'Plan Catálogo | Plan Creativa | Plan Premium', `orden de menor a mayor precio: ${tar.map((t) => t.titulo).join(' | ')}`);
+check(tar.map((t) => t.titulo).join(' | ') === 'Plan Catálogo | Plan Creativo | Plan Premium', `orden de menor a mayor precio: ${tar.map((t) => t.titulo).join(' | ')}`);
 check(tar.map((t) => t.precio).join(' | ') === '$30 USD | $55 USD | $100 USD', `precios del administrador: ${tar.map((t) => t.precio).join(' | ')}`);
 check(tar[2].destacada && tar.filter((t) => t.destacada).length === 1 && /Más completo/.test(tar[2].texto), 'el plan más completo es el destacado, y solo hay uno');
 check(tar[0].incluye.includes('100 invitaciones (una por familia o pareja)') && tar[0].incluye.includes('Mapa interactivo del lugar') && !/\bIA\b/.test(tar[0].incluye.join(' ')) && tar[0].noIncluye.join(', ') === 'Diseños nuevos con IA, Cambios de sección con IA, Envío por SMS o WhatsApp', `Catálogo: lo que no trae va aparte, con guion — "${tar[0].noIncluye.join(', ')}"`);
 check(tar[1].incluye.includes('2 diseños nuevos con IA') && tar[1].incluye.includes('10 cambios por diseño') && tar[1].incluye.includes('100 invitaciones (una por familia o pareja) (+$2 USD por cada 25 más)') && tar[1].incluye.includes('Lista de invitados y confirmación de asistencia'), 'Creativa: 2 diseños, 10 cambios, paquete extra y confirmación');
 check(tar[2].incluye.includes('5 diseños nuevos con IA') && tar[2].incluye.includes('20 cambios por diseño') && tar[2].incluye.includes('200 invitaciones (una por familia o pareja) (+$2 USD por cada 25 más)') && tar[2].incluye.includes('Sin la marca de la plataforma'), 'Premium: 5 diseños, 20 cambios y 200 invitaciones');
 check(tar.every((t) => /^Elegir /.test(t.boton)), `los botones dicen qué plan se elige: ${tar.map((t) => t.boton).join(' | ')}`);
-check(/href="https:\/\/app\.invitacionesmodernas\.com\/app\/pago\/catalog\?invites=100"/.test(tar[0].botonAttrs) && /data-im-checkout="catalog"/.test(tar[0].botonAttrs), `el botón de Catálogo lleva directo al pago del plan — ${tar[0].botonAttrs.match(/href="[^"]*"/)[0]}`);
+check(/href="https:\/\/app\.invitacionesmodernas\.com\/app\/pago\/catalog\?invites=100&amp;design=xv"/.test(tar[0].botonAttrs) && /data-im-checkout="catalog"/.test(tar[0].botonAttrs), `el botón de Catálogo lleva directo al pago del plan con el diseño — ${tar[0].botonAttrs.match(/href="[^"]*"/)[0]}`);
 check(tar[1].botonAttrs.includes('data-im-sms="creative"') && tar[2].botonAttrs.includes('data-im-sms="premium"'), `los planes con envío por mensaje piden el celular antes de pagar — ${tar[1].botonAttrs.slice(-40)}`);
 const datos = JSON.parse(/<script type="application\/json" id="im-datos">([\s\S]*?)<\/script>/.exec(hx)[1]);
-check(datos.planes.creative.precio === 55 && datos.planes.creative.invita === 100 && datos.planes.creative.bloque === 25 && datos.planes.creative.bloquePrecio === 2 && datos.planes.creative.sms === true, 'los datos para la ventana de mensajes de texto son los del administrador');
+check(datos.planes.creative.precio === 55 && datos.planes.creative.invita === 100 && datos.planes.creative.bloque === 25 && datos.planes.creative.bloquePrecio === 2 && datos.planes.creative.sms === true && datos.planes.creative.nombre === 'Plan Creativo' && datos.diseno === 'xv', 'los datos para la ventana de mensajes de texto son los del administrador y llevan el diseño');
 check(!/Precios en USD|USD \(dólares\)/.test(tar.map((t) => t.texto).join(' ')) && /dólares estadounidenses|USD/.test(visible(hx).slice(-1500)), 'se dice en qué moneda son los precios');
 
 // Lo que cambia el administrador cambia la página.
@@ -178,7 +187,7 @@ const cambiado = tarjetas(pagina(fila()));
 const ldCambiado = Object.fromEntries(ld(pagina(fila())).map((n) => [n['@type'], n]));
 check(cambiado.map((t) => t.titulo).join(' | ') === 'Plan Catálogo | Plan Premium' && /<p class="hero-precio">Desde <strong>\$25 USD<\/strong>/.test(pagina(fila())), `un precio cambiado y un plan apagado en el administrador: la página lo refleja — ${cambiado.map((t) => `${t.titulo} ${t.precio}`).join(' | ')}`);
 check(ldCambiado.Product.offers.lowPrice === 25 && ldCambiado.Product.offers.highPrice === 100 && ldCambiado.Product.offers.offerCount === 2, 'y también el precio para buscadores');
-check(!/Plan Creativa/.test(visible(pagina(fila()))), 'el plan apagado ya no se nombra en ninguna parte de la página');
+check(!/Plan Creativ[ao]/.test(visible(pagina(fila()))), 'el plan apagado ya no se nombra en ninguna parte de la página');
 db.exec("UPDATE plan_config SET precio_web = 30, is_active = 1 WHERE plan_slug IN ('catalog', 'creative');");
 
 // Mientras el diseño no tiene página en inglés, no se anuncia.

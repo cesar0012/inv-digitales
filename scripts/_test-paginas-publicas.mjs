@@ -35,15 +35,16 @@ async function ejecutar() {
   check(/Elegir un diseño/.test(html) && /id="disenos"/.test(html), 'el botón principal lleva a los diseños del catálogo');
   check(icono.test(html) && /class="im-hd__logo"[\s\S]{0,200}?<img src="[^"]*logo-invitaciones-modernas-rosa\.png[^"]*"[^>]*alt="Invitaciones Modernas"/.test(html), 'declara el icono y usa el logotipo de la marca');
   check(!/<linearGradient id="hg"/.test(html), 'ya no usa el corazón degradado genérico como logo');
-  const css = await (await fetch(`${base}/catalogo/`)).text();
-  check(/--accent:\s*#A1576A/i.test(css) && /--bg-alt:\s*#F0E5D9/i.test(css) && /"Playfair Display"/.test(css) && /"Inter"/.test(css), 'la hoja de estilos usa la paleta y las fuentes de la marca');
+  const enlaceCss = /<link rel="stylesheet" href="([^"]+)"/.exec(html)?.[1];
+  const css = enlaceCss ? await (await fetch(new URL(enlaceCss, base))).text() : '';
+  check(enlaceCss && /--accent:\s*#A1576A/i.test(css) && /--bg-alt:\s*#F0E5D9/i.test(css) && /"Playfair Display"/.test(css) && /"Inter"/.test(css), 'la hoja de estilos va aparte y usa la paleta y las fuentes de la marca');
   for (const f of ['inter-latin-var.woff2', 'playfair-display-latin-var.woff2']) {
     const r = await fetch(`${base}/fonts/${f}`);
     check(r.ok, `la fuente de la marca se sirve desde el servidor (${f})`);
   }
   // Los tipos de letra se piden desde el arranque, cada uno igual que en su @font-face.
   const fuentesCss = [...css.matchAll(/@font-face\{[^}]*?url\("([^"]+)"\)/g)].map((m) => m[1]);
-  check(fuentesCss.length > 0 && fuentesCss.every((u) => css.includes(`<link rel="preload" href="${u}" as="font" type="font/woff2" crossorigin>`)), 'pide primero los tipos de letra (preload con crossorigin)', fuentesCss.join(', '));
+  check(fuentesCss.length > 0 && fuentesCss.every((u) => html.includes(`<link rel="preload" href="${u}" as="font" type="font/woff2" crossorigin>`)), 'pide primero los tipos de letra (preload con crossorigin)', fuentesCss.join(', '));
   // Letras sobre fondos claros: el rosa de los enlaces y el verde de WhatsApp se tienen
   // que leer bien en todas las secciones (4.5:1 o más, como piden las reglas de accesibilidad).
   const luminancia = (hex) => [0, 2, 4].map((i) => parseInt(hex.replace('#', '').slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((suma, v, i) => suma + v * [0.2126, 0.7152, 0.0722][i], 0);

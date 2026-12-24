@@ -50,6 +50,7 @@ const DICCIONARIO = [
   ['boda', 'Wedding'], ['bodas', 'Weddings'], ['cumpleaños', 'Birthday'], ['cumpleanos', 'Birthday'],
   ['baby shower', 'Baby Shower'], ['bautizo', 'Baptism'], ['graduación', 'Graduation'],
   ['primera comunión', 'First Communion'], ['confirmación', 'Confirmation'],
+  ['vaquera', 'Cowgirl'], ['vaquero', 'Cowgirl'],
   ['rústica', 'Rustic'], ['rústico', 'Rustic'], ['elegante', 'Elegant'], ['elegancia', 'Elegance'],
   ['clásica', 'Classic'], ['clásico', 'Classic'], ['moderna', 'Modern'], ['romántica', 'Romantic'],
   ['romántico', 'Romantic'], ['minimalista', 'Minimalist'], ['delicada', 'Delicate'], ['vintage', 'Vintage'],

@@ -20,6 +20,7 @@
  * ============================================================================
  */
 import { statSync } from 'fs';
+import { createHash } from 'crypto';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -227,7 +228,7 @@ export const cssChrome = String.raw`
 .im-ft__grid{display:grid;gap:28px;grid-template-columns:1fr}
 .im-ft__marca img{width:150px;height:auto;margin-bottom:14px}
 .im-ft__marca p{margin:0 0 10px;max-width:34ch}
-.im-ft h2{font-family:var(--text);font-size:.78rem;letter-spacing:.1em;text-transform:uppercase;color:#fff;margin:0 0 12px;font-weight:600}
+.im-ft__titulo{font-family:var(--text);font-size:.78rem;letter-spacing:.1em;text-transform:uppercase;color:#fff;margin:0 0 12px;font-weight:600}
 .im-ft ul{list-style:none;margin:0;padding:0}
 .im-ft li{margin-bottom:6px}
 .im-ft li a,.im-ft li button{display:inline-flex;align-items:center;min-height:32px}
@@ -244,7 +245,7 @@ export const cssChrome = String.raw`
 .im-ck__botones{display:flex;gap:10px;margin-left:auto}
 .im-ck__botones .btn{min-height:44px;padding:8px 22px;font-size:.95rem}
 html.im-ck-si body{padding-bottom:70px}
-@media(max-width:700px){html.im-ck-si body{padding-bottom:170px}}
+@media(max-width:700px){.im-ck{padding:8px 12px}.im-ck__row{gap:6px 10px}.im-ck p{flex-basis:100%;font-size:.82rem;line-height:1.35}.im-ck__botones{width:100%;gap:8px;margin-left:0}.im-ck__botones .btn{flex:1;min-height:40px;padding:6px 12px;font-size:.88rem}html.im-ck-si body{padding-bottom:104px}}
 /* Ventana de mensajes de texto (antes de pagar un plan con SMS) */
 .im-sms{position:fixed;inset:0;z-index:70;display:grid;place-items:center;padding:20px;background:rgba(45,45,45,.55)}
 .im-sms[hidden]{display:none}
@@ -272,6 +273,7 @@ html.im-ck-si body{padding-bottom:70px}
   .im-sticky span{font-weight:600;color:var(--ink);font-size:.98rem}
   .im-sticky .btn{min-height:44px;padding:8px 18px;font-size:.95rem}
   html.im-con-barra body{padding-bottom:62px}
+  html.im-ck-si body{padding-bottom:104px}
   html.im-ck-si.im-con-barra .im-sticky{display:none}
 }`;
 
@@ -279,8 +281,7 @@ html.im-ck-si body{padding-bottom:70px}
 // Guion del marco: consentimiento, medición, SMS, demo, barra fija.
 // ES5 a propósito: corre aunque el navegador sea viejo.
 // ---------------------------------------------------------------------------
-const guion = () => String.raw`<script>
-(function () {
+const guionContenido = () => String.raw`(function () {
   'use strict';
   var doc = document, win = window;
   var T = ${JSON.stringify({ es: TEXTO.es, en: TEXTO.en })};
@@ -305,7 +306,7 @@ const guion = () => String.raw`<script>
     win.dataLayer = win.dataLayer || [];
     win.gtag = gtag;
     gtag('js', new Date());
-    gtag('consent', 'default', { analytics_storage: 'denied' });
+    gtag('consent', 'default', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' });
     gtag('consent', 'update', { analytics_storage: 'granted' });
     gtag('config', GA4, { send_page_view: false });
     var s = doc.createElement('script');
@@ -541,7 +542,7 @@ const guion = () => String.raw`<script>
       }
       checkout(pendiente.codigo, pendiente.n);
       im('event', 'sms_consent', { plan: pendiente.codigo });
-      var url = (datos && datos.pago || '') + encodeURIComponent(pendiente.codigo) + '?invites=' + pendiente.n + '&sms_opt_in=true&sms_phone=' + encodeURIComponent(digitos);
+      var url = (datos && datos.pago || '') + encodeURIComponent(pendiente.codigo) + '?invites=' + pendiente.n + '&sms_opt_in=true&sms_phone=' + encodeURIComponent(digitos) + (datos && datos.diseno ? '&design=' + encodeURIComponent(datos.diseno) : '');
       win.location.href = url;
     });
     dlg.addEventListener('change', function (ev) { if (ev.target === fldNum) pintarSms(); });
@@ -570,8 +571,11 @@ const guion = () => String.raw`<script>
       .then(function (d) { if (d && d.authenticated) mis.hidden = false; })
       .catch(function () { /* sin sesión o sin red: no se muestra */ });
   }
-})();
-</script>`;
+})();`;
+
+/** El guion del marco como archivo (para Content-Security-Policy sin scripts inline). */
+export const scriptChrome = () => guionContenido();
+export const JS_CHROME_URL = `/catalogo.js?v=${createHash('sha1').update(guionContenido()).digest('hex').slice(0, 10)}`;
 
 // ---------------------------------------------------------------------------
 // Piezas del marco, por idioma
@@ -609,7 +613,7 @@ function pie(o, t, lang) {
   const s = sitio(lang);
   const legal = MARCA.legal[lang === 'en' ? 'en' : 'es'];
   const grupo = (id, titulo, enlaces) => `<nav aria-labelledby="im-ft-${id}">
-        <h2 id="im-ft-${id}">${esc(titulo)}</h2>
+        <p class="im-ft__titulo" id="im-ft-${id}">${esc(titulo)}</p>
         <ul>${enlaces.map((e) => `<li>${e}</li>`).join('')}</ul>
       </nav>`;
   const enlace = (href, texto, extra = '') => `<a href="${esc(href)}"${extra}>${esc(texto)}</a>`;
@@ -678,7 +682,8 @@ function cuerpo(o, t, lang) {
   <div class="im-sticky" data-im-sticky>
     <span data-im-sticky-precio></span>
     <a class="btn btn-primary" href="#planes" data-im-cta="view_plans" data-im-loc="sticky_bar">${esc(t.barra.verPlanes)}</a>
-  </div>${guion()}`;
+  </div>
+  <script src="${JS_CHROME_URL}"></script>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -748,7 +753,7 @@ export function conChrome(html, o = {}) {
   // La dirección en inglés del diseño (para quien tiene el generador en inglés).
   const alt = lang === 'es' && op.rutaEn ? ` data-im-alt-en="${esc(op.rutaEn)}"` : '';
   const piezas = {
-    head: `${PRELOAD_FUENTES}\n<style>${cssChrome}</style>`,
+    head: PRELOAD_FUENTES,
     encabezado: encabezado(op, t, lang).replace(/<a href="([^"]*)" lang="en"/, (m2, h) => `<a href="${h}"${alt} lang="en"`),
     pie: pie(op, t, lang),
     cuerpo: cuerpo(op, t, lang)

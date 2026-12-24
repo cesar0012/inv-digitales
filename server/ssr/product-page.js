@@ -29,23 +29,14 @@ import { fileURLToPath } from 'url';
 import { imagenHero, imagenCompartir, textoDeImagen, limpiarVersiones, imagenesDelDiseno } from './imagenesDiseno.js';
 import { asegurarImagenesDeDiseno } from '../screenshotService.js';
 import { perfilVigente, construirSeoDesdePerfil, construirZonaDeDiseno, notaDeSeccion, eventoEnFrase, esXv, nombreDelDiseno, frasesParaCitar, nombreDeQuienCelebra, listaColores } from './designProfile.js';
-import { planesPublicos, tituloDePlan, lineasDe, precioDesde, planDeIA, dinero, enlaceCalculadora, enlaceDePago, NOTA_MONEDA, PAGO_BASE, COTIZACION_BASE } from './sitePlans.js';
+import { planesPublicos, tituloDePlan, lineasDe, precioDesde, planDeIA, dinero, enlaceCalculadora, enlaceDePago, NOTA_MONEDA, PAGO_BASE, COTIZACION_BASE, planesConConfirmacion, planesConNota } from './sitePlans.js';
 import { eventoEnIngles, alIngles } from './catalogLang.js';
 import { RAIZ_DATOS } from './raizDatos.js';
 import { conChrome, datosDeChrome, MARCA, NOMBRE_PLAN_EN, CARPETA_EN, LOGO_URL } from './brand.js';
+import { CSS_PUBLICO_URL } from './assets.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_PUBLIC_URL = 'https://generador.invitacionesmodernas.com';
-
-// CSS compartido (una sola lectura, cacheado)
-let _css = null;
-const css = () => {
-  if (_css === null) {
-    try { _css = readFileSync(join(__dirname, 'product-page.css'), 'utf8'); }
-    catch { _css = ''; }
-  }
-  return _css;
-};
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -86,13 +77,22 @@ const fechaMexico = (ms) => {
  * dateModified) y el mapa del sitio (lastmod).
  */
 export function ultimaModificacion(item) {
-  const creada = item?.created_at ? Date.parse(String(item.created_at).replace(' ', 'T') + 'Z') : Date.now();
+  const aMs = (v) => {
+    if (!v) return NaN;
+    const s = String(v).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return Date.parse(`${s}T00:00:00Z`);
+    return Date.parse(s.includes('T') ? s : `${s.replace(' ', 'T')}Z`);
+  };
+  const creada = item?.created_at ? aMs(item.created_at) : Date.now();
   let fecha = fechaMexico(Number.isFinite(creada) ? creada : Date.now());
+  for (const ms of [aMs(item?.updated_at)]) {
+    if (Number.isFinite(ms)) { const d = fechaMexico(ms); if (d > fecha) fecha = d; }
+  }
   if (item?.filename) {
     try {
       const d = fechaMexico(statSync(join(RAIZ_DATOS, 'storage', 'historico', item.filename)).mtimeMs);
       if (d > fecha) fecha = d;
-    } catch { /* sin archivo: queda la fecha del alta */ }
+    } catch { /* sin archivo: queda la fecha del alta o de actualización */ }
   }
   return fecha;
 }
@@ -172,18 +172,20 @@ function getRelated(db, item, limit = 4) {
     if (sharesColor) score += 1;
     if (sharesTag) score += 1;
     let label;
-    if (sameEvent) label = sharesTheme ? 'Mismo evento y tema' : sharesColor ? 'Mismo evento, mismos colores' : 'Mismo evento, otro tema';
+    if (sameEvent) label = sharesTheme ? 'Mismo evento y tema' : 'Mismo evento, otro tema';
     else label = sharesTheme ? 'Mismo tema, otro evento' : sharesColor ? 'Mismos colores, otro evento' : 'Otro tipo de evento';
     return { row: r, sameEvent, score, label };
   });
 
   const orden = (lista) => lista.sort((a, b) => b.score - a.score || String(a.row.created_at || a.row.slug).localeCompare(String(b.row.created_at || b.row.slug)));
   const mismos = orden(candidatos.filter((c) => c.sameEvent));
-  const otros = orden(candidatos.filter((c) => !c.sameEvent && c.score > 0));
+  const otros = orden(candidatos.filter((c) => !c.sameEvent));
   const escogidos = [];
-  // Hasta limit-1 del mismo evento y, si lo hay, uno de otro evento.
+  // Todos los demás diseños publicados entran (primero los del mismo evento y,
+  // si falta, los de otros eventos con más afinidad): ninguna página queda
+  // aislada de las otras.
   for (const c of mismos) { if (escogidos.length >= limit - 1) break; escogidos.push(c); }
-  if (otros.length && escogidos.length < limit) escogidos.push(otros[0]);
+  for (const c of otros) { if (escogidos.length >= limit) break; escogidos.push(c); }
   for (const c of mismos) { if (escogidos.length >= limit) break; if (!escogidos.includes(c)) escogidos.push(c); }
   return escogidos;
 }
@@ -279,7 +281,7 @@ function jsonSeguro(obj) { return JSON.stringify(obj).replace(/</g, '\\u003c'); 
 
 const ORG_ID = 'https://invitacionesmodernas.com/#organization';
 const SITIO_ID = 'https://digital.invitacionesmodernas.com/#website';
-const ENLACES_SOCIALES = ['https://www.facebook.com/invitacionesmodernasusa/', 'https://www.instagram.com/invitacionesmodernasusa/', 'https://www.tiktok.com/@invitacionesmodernasusa', 'https://www.youtube.com/@invitacionesmodernasusa'];
+const ENLACES_SOCIALES = ['https://www.facebook.com/invitacionesmodernasusa/', 'https://www.instagram.com/invitacionesmodernasusa/', 'https://www.tiktok.com/@invitacionesmodernasusa', 'https://www.youtube.com/@invitacionesmodernas'];
 /** La organización y el sitio web: los mismos datos en todas las páginas del catálogo. */
 export function organizacionYSitio(publicUrl) {
   return [
@@ -390,6 +392,9 @@ export function renderProductPage(item, ctx = {}) {
   const c2 = colorValido(perfil?.colors?.main?.[1]?.hex) || colorValido(item.secondary_color);
 
   const secciones = clasificarSecciones(html, perfil);
+  const planesRsvp = planesConConfirmacion(planes);
+  const notaRsvp = secciones.tiene('confirmacion') && planesRsvp.length ? ` (${planesConNota(planesRsvp)})` : '';
+  const disenoId = String(item.filename || perfil.design_id || '').replace(/\.html?$/i, '');
   const propias = (perfil.sections_actual || []).filter((s) => SECCIONES[s.key]);
   const titulosPropios = propias.map((s) => s.own_title);
   // La frase real de la portada del diseño (no un nombre suelto): es texto
@@ -436,12 +441,12 @@ export function renderProductPage(item, ctx = {}) {
     colores ? ['Colores', esc(colores)] : null,
     titulosPropios.length ? ['Secciones', esc(titulosPropios.slice(0, 6).join(', ') + (titulosPropios.length > 6 ? ` y ${titulosPropios.length - 6} más` : ''))] : null,
     (perfil.itinerary_sample || []).length ? ['Programa de la muestra', esc(perfil.itinerary_sample.slice(0, 6).join(', '))] : null,
-    ['Confirmación de asistencia', secciones.tiene('confirmacion') ? 'Incluida en este diseño' : 'Se puede agregar'],
+    ['Confirmación de asistencia', secciones.tiene('confirmacion') ? `Incluida en este diseño${notaRsvp}` : `Se puede agregar${notaRsvp}`],
     desde ? ['Precio', `Desde ${esc(desde)} · pago único`] : null
   ].filter(Boolean).map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join('\n        ');
 
   const incluidasHtml = propias.length
-    ? propias.map((s) => `<li class="is-included"><span class="ico" aria-hidden="true">✓</span><span>${esc(s.own_title)}<small>${esc(notaDeSeccion(s.key, eventoKey, perfil))}</small></span></li>`).join('\n          ')
+    ? propias.map((s) => `<li class="is-included"><span class="ico" aria-hidden="true">✓</span><span>${esc(s.own_title)}<small>${esc(notaDeSeccion(s.key, eventoKey, perfil))}${s.key === 'confirmacion' && notaRsvp ? ` ${esc(notaRsvp.trim())}` : ''}</small></span></li>`).join('\n          ')
     : secciones.todas.map((k) => `<li class="is-included"><span class="ico" aria-hidden="true">✓</span><span>${esc(SECCIONES[k])}</span></li>`).join('\n          ');
   const agregablesHtml = secciones.agregables.map((k) => `<li class="is-available"><span class="ico" aria-hidden="true">＋</span><span>${esc(SECCIONES[k])}<small>${esc(notaDeSeccion(k, eventoKey, perfil))}</small></span></li>`).join('\n          ');
   const sinHtml = secciones.sin.map((k) => `<li class="is-not-included"><span class="ico" aria-hidden="true">—</span><span>${esc(SECCIONES[k])}</span></li>`).join('\n          ');
@@ -452,7 +457,7 @@ export function renderProductPage(item, ctx = {}) {
     const attrs = `data-slot="plans.${p.codigo}.url" data-im-cta="plan_${p.codigo}" data-im-loc="plans"`;
     const boton = p.sms
       ? `<a class="btn ${p.destacado ? 'btn-primary' : 'btn-ghost'}" href="${esc(enlaceCalculadora('es'))}" ${attrs} data-im-sms="${esc(p.codigo)}">Elegir ${esc(titulo)}</a>`
-      : `<a class="btn ${p.destacado ? 'btn-primary' : 'btn-ghost'}" href="${esc(enlaceDePago(p))}" ${attrs} data-im-checkout="${esc(p.codigo)}">Elegir ${esc(titulo)}</a>`;
+      : `<a class="btn ${p.destacado ? 'btn-primary' : 'btn-ghost'}" href="${esc(enlaceDePago(p, p.invites, '', 'es', disenoId))}" ${attrs} data-im-checkout="${esc(p.codigo)}">Elegir ${esc(titulo)}</a>`;
     return `
         <article class="plan${p.destacado ? ' is-featured' : ''}" aria-labelledby="plan-${esc(p.codigo)}">
           ${p.badge ? `<span class="badge">${esc(p.badge)}</span>` : ''}
@@ -472,7 +477,7 @@ export function renderProductPage(item, ctx = {}) {
 
   const ejemplo = zona.ejemplos[0] || '';
   const cambiosTxt = conCambios.map((p) => `${p.changes} cambios con ${tituloDePlan(p)}`).join(' y ');
-  const nombresIa = planesIa.map((p) => tituloDePlan(p)).join(' y ');
+  const planesIaTxt = planesIa.map((p) => `${tituloDePlan(p)} (${p.aiDesigns} ${p.aiDesigns === 1 ? 'diseño nuevo' : 'diseños nuevos'} con IA)`).join(' o ');
 
   // Cada tarjeta dice en qué se diferencia ese diseño del de esta página,
   // con datos reales de los dos (colores y secciones que uno trae y el otro no).
@@ -481,25 +486,28 @@ export function renderProductPage(item, ctx = {}) {
     const r = c.row;
     const pr = parseJson(r.design_profile, null) || {};
     const h = imagenHero(r.filename, publicUrl);
-    const img = h ? h.src : (imagenCompartir(r.slug, publicUrl) || gradientPlaceholder(r.primary_color, r.secondary_color));
+    const img = h ? (h.src800 || h.src) : (imagenCompartir(r.slug, publicUrl) || gradientPlaceholder(r.primary_color, r.secondary_color));
     // Si a un diseño parecido todavía no le hicieron su foto, se pide aquí:
     // la tarjeta sale ahora con lo que hay y con la foto en la siguiente visita.
     if (!h) imagenesDelDiseno(r, { perfil: pr });
     const nombre = nombreDeTarjeta(r);
     const coloresR = listaColores(pr);
     const clavesR = new Set((pr.sections_actual || []).map((s) => s.key));
-    const trae = [...clavesR].filter((k) => !clavesPropias.has(k) && SECCIONES[k]).map((k) => SECCIONES[k].toLowerCase()).slice(0, 2);
-    const sinR = [...clavesPropias].filter((k) => !clavesR.has(k) && SECCIONES[k]).map((k) => SECCIONES[k].toLowerCase()).slice(0, 2);
+    const trae = [...clavesR].filter((k) => k !== 'confirmacion' && !clavesPropias.has(k) && SECCIONES[k]).map((k) => SECCIONES[k].toLowerCase()).slice(0, 2);
+    const sinR = [...clavesPropias].filter((k) => k !== 'confirmacion' && !clavesR.has(k) && SECCIONES[k]).map((k) => SECCIONES[k].toLowerCase()).slice(0, 2);
     // Si el nombre de la tarjeta ya dice sus colores ("Gris y dorado"), no se repiten.
     const diferencia = [coloresR && !nombre.toLowerCase().includes(coloresR.toLowerCase()) ? `En ${coloresR}` : '', trae.length ? `trae ${trae.join(' y ')}` : '', sinR.length ? `sin ${sinR.join(' ni ')}` : ''].filter(Boolean).join(' · ');
+    const href = `/catalogo/${r.slug}`;
     return `
         <article class="card">
-          <img src="${esc(img)}" alt="${esc(nombre)}: ${esc(eventoEnFrase(r.event_type))}" width="${h ? h.ancho : 390}" height="${h ? h.alto : 760}" loading="lazy" decoding="async">
-          <div class="card-body">
-            <p class="rel">${esc(c.label)}</p>
-            <h3><a href="/catalogo/${esc(r.slug)}" data-im-tarjeta>${esc(nombre)}</a></h3>
-${diferencia ? `            <p class="card-dif"><!--dz-->${esc(diferencia)}<!--/dz--></p>` : ''}
-          </div>
+          <a class="card-link" href="${esc(href)}" data-im-tarjeta>
+            <img src="${esc(img)}"${h && h.src800 ? ` srcset="${esc(h.src800)} 780w, ${esc(h.src)} 1170w" sizes="(max-width: 879px) 31vw, 220px"` : ''} alt="${esc(nombre)}: ${esc(eventoEnFrase(r.event_type))}" width="${h ? h.ancho : 390}" height="${h ? h.alto : 760}" loading="lazy" decoding="async">
+            <div class="card-body">
+              <p class="rel">${esc(c.label)}</p>
+              <h3>${esc(nombre)}</h3>
+${diferencia ? `              <p class="card-dif"><!--dz-->${esc(diferencia)}<!--/dz--></p>` : ''}
+            </div>
+          </a>
         </article>`;
   }).join('\n');
 
@@ -529,7 +537,7 @@ ${diferencia ? `            <p class="card-dif"><!--dz-->${esc(diferencia)}<!--/
   const datos = {
     pagina: 'producto', id: item.slug, nombre: nombreDiseno, evento: eventoLabel,
     precio: planes.length ? planes[0].price : null, desde,
-    pago: PAGO_BASE, cotizacion: COTIZACION_BASE,
+    pago: PAGO_BASE, cotizacion: COTIZACION_BASE, diseno: disenoId,
     planes: Object.fromEntries(planes.map((p) => [p.codigo, {
       nombre: tituloDePlan(p), nombreEn: NOMBRE_PLAN_EN[p.codigo] || p.name, precio: p.price,
       invita: p.invites, bloque: p.blockSize, bloquePrecio: p.blockPrice, sms: p.sms
@@ -541,7 +549,7 @@ ${diferencia ? `            <p class="card-dif"><!--dz-->${esc(diferencia)}<!--/
   // La foto se pide con urgencia solo en escritorio, donde se ve al abrir la
   // página. En el celular queda abajo de la primera pantalla: pedirla antes
   // solo le quita conexión a lo que sí se ve primero (tipos de letra y logotipo).
-  const preloadHero = hero ? `  <link rel="preload" as="image" type="image/webp" media="(min-width: 880px)" href="${esc(hero.src)}"${hero.src800 ? ` imagesrcset="${esc(hero.src)} 1170w, ${esc(hero.src800)} 780w" imagesizes="(min-width: 880px) 330px, 74vw"` : ''} fetchpriority="high">\n` : '';
+  const preloadHero = hero ? `  <link rel="preload" as="image" type="image/webp" href="${esc(hero.src)}"${hero.src800 ? ` imagesrcset="${esc(hero.src)} 1170w, ${esc(hero.src800)} 780w" imagesizes="(min-width: 880px) 330px, 74vw"` : ''} fetchpriority="high">\n` : '';
   const imagenHeroHtml = hero
     ? `<img src="${esc(hero.src)}"${hero.src800 ? ` srcset="${esc(hero.src)} 1170w, ${esc(hero.src800)} 780w" sizes="(min-width: 880px) 330px, 74vw"` : ''} width="${hero.ancho}" height="${hero.alto}" alt="${esc(heroAlt)}" fetchpriority="high" decoding="async">`
     : `<img src="${esc(gradientPlaceholder(c1, c2))}" width="390" height="760" alt="" decoding="async">`;
@@ -582,7 +590,7 @@ ${ogImage ? `  <meta property="og:image" content="${esc(ogImage)}">
   <meta name="twitter:description" content="${esc(metaDesc)}">
 ${ogImage ? `  <meta name="twitter:image" content="${esc(ogImage)}">
   <meta name="twitter:image:alt" content="${esc(heroAlt)}">
-` : ''}${preloadHero}  <style>${css()}</style>
+` : ''}${preloadHero}  <link rel="stylesheet" href="${CSS_PUBLICO_URL}">
   <script type="application/ld+json">${jsonLd}</script>
   <!--im:chrome:head--><!--/im:chrome:head-->
 </head>
@@ -614,7 +622,7 @@ ${ogImage ? `  <meta name="twitter:image" content="${esc(ogImage)}">
         <div class="hero-media">
           <div class="hero-phone">
             <div class="hero-pantalla" data-im-demo-marco>
-              <a href="${esc(demoUrl)}" target="_blank" rel="noopener" data-im-demo data-im-src="${esc(demoUrl)}" data-im-cta="open_demo" data-im-loc="hero" data-im-titulo="${esc(demoTitulo)}" aria-label="${esc(demoTitulo)}"${c1 ? ` style="background:${c1}"` : ''}>${imagenHeroHtml}</a>
+              <a href="${esc(demoUrl)}" target="_blank" rel="noopener" data-im-demo data-im-src="${esc(demoUrl)}" data-im-cta="open_demo" data-im-loc="hero" data-im-titulo="${esc(demoTitulo)}" aria-label="${esc(demoTitulo)}">${imagenHeroHtml}</a>
             </div>
           </div>
           <p class="hero-pie">La invitación de ejemplo: tócala para verla moverse</p>
@@ -646,12 +654,12 @@ ${frasesPortada.length ? `          <blockquote class="frase-diseno"><!--dz-->${
 
     <section class="alt" id="secciones" aria-labelledby="s-secciones">
       <div class="wrap">
-        <h2 id="s-secciones">Lo que trae esta invitación</h2>
+        <h2 id="s-secciones">Secciones que ya trae la invitación ${esc(nombreDiseno)}</h2>
         <div class="rule"></div>
         <ul class="status" data-slot="modules.included[]">
           ${incluidasHtml}
         </ul>
-        ${agregablesHtml ? `<h3 class="sub-secciones" data-slot="modules.available[]">Lo que le puedes agregar</h3>
+        ${agregablesHtml ? `<h3 class="sub-secciones" data-slot="modules.available[]">Secciones que puedes agregar a este diseño</h3>
         <ul class="status">
           ${agregablesHtml}
         </ul>` : ''}
@@ -665,7 +673,7 @@ ${frasesPortada.length ? `          <blockquote class="frase-diseno"><!--dz-->${
     <section id="planes" class="sec-planes" aria-labelledby="s-planes">
       <div class="wrap">
         <p class="eyebrow" data-slot="plans[]">Planes para tu invitación de ${esc(eventoLow)}</p>
-        <h2 id="s-planes">Elige tu plan</h2>
+        <h2 id="s-planes">Planes y precios de esta invitación de ${esc(eventoLow)}</h2>
         <p class="lead">Todos usan este diseño${colores ? ` en ${esc(colores)}` : ''}. Pagas una sola vez y la invitación es tuya.</p>
         <div class="plans">
 ${planesHtml}
@@ -694,7 +702,7 @@ ${planesHtml}
     <section class="alt sec-cambios" aria-labelledby="s-cambios">
       <div class="wrap dos">
         <details class="acordeon" data-im-plegable>
-          <summary><span class="num" aria-hidden="true">1</span><span class="acordeon-titulo"><span class="eyebrow">Cambia una sola sección</span><h2 id="s-cambios">Deja el resto igual</h2></span></summary>
+          <summary><span class="num" aria-hidden="true">1</span><span class="acordeon-titulo"><span class="eyebrow">Cambios con IA</span><h2 id="s-cambios">Cambia una sola sección con IA y deja el resto igual</h2></span></summary>
           <div class="acordeon-cuerpo">
             <p>${conCambios.length ? `Pides ${esc(cambiosTxt)}: escribes lo que quieres y la IA rediseña solo esa sección de tu invitación de ${esc(eventoLow)}, sin tocar las demás.` : 'Elige un plan con cambios de sección para pedirle a la IA que rediseñe solo una parte de tu invitación.'}</p>
             <p class="group-label">Pídele por ejemplo</p>
@@ -703,10 +711,10 @@ ${planesHtml}
           </div>
         </details>
 ${planIa ? `        <details class="acordeon" data-im-plegable>
-          <summary><span class="num" aria-hidden="true">2</span><span class="acordeon-titulo"><span class="eyebrow">Crea con IA</span><h2>O empieza un diseño nuevo</h2></span></summary>
+          <summary><span class="num" aria-hidden="true">2</span><span class="acordeon-titulo"><span class="eyebrow">Crea con IA</span><h2>Crea una invitación nueva con IA</h2></span></summary>
           <div class="acordeon-cuerpo">
-            <p>Con ${esc(nombresIa)} tienes ${planIa.aiDesigns} ${planIa.aiDesigns === 1 ? 'diseño nuevo' : 'diseños nuevos'} con IA: describes ${esc(tuEvento)} y la IA crea una invitación desde cero${zona.temaTipo ? `, con ${zona.temaTipo === 'estilo' ? `el estilo ${esc(zona.temaFrases.m)}` : `el tema ${esc(zona.tema.toLowerCase())}`} que le pidas` : ', con el estilo que le pidas'}.</p>
-            <a class="btn btn-ghost" href="${esc(planIa.sms ? enlaceCalculadora('es') : enlaceDePago(planIa))}" data-slot="urls.ai_generator" data-im-cta="generate_ai" data-im-loc="create_with_ai"${planIa.sms ? ` data-im-sms="${esc(planIa.codigo)}"` : ` data-im-checkout="${esc(planIa.codigo)}"`}>Crear con IA · ${esc(dinero(planIa.price))}</a>
+            <p>Con ${esc(planesIaTxt)} describes ${esc(tuEvento)} y la IA crea una invitación desde cero${zona.temaTipo ? `, con ${zona.temaTipo === 'estilo' ? `el estilo ${esc(zona.temaFrases.m)}` : `el tema ${esc(zona.tema.toLowerCase())}`} que le pidas` : ', con el estilo que le pidas'}.</p>
+            <a class="btn btn-ghost" href="${esc(planIa.sms ? enlaceCalculadora('es') : enlaceDePago(planIa, planIa.invites, '', 'es', disenoId))}" data-slot="urls.ai_generator" data-im-cta="generate_ai" data-im-loc="create_with_ai"${planIa.sms ? ` data-im-sms="${esc(planIa.codigo)}"` : ` data-im-checkout="${esc(planIa.codigo)}"`}>Crear con IA · ${esc(dinero(planIa.price))}</a>
           </div>
         </details>` : ''}
       </div>
@@ -778,7 +786,7 @@ export function renderCatalogNotFound(ctx = {}) {
   <title>${esc(t.titulo)} | ${esc(MARCA.nombre)}</title>
   <meta name="robots" content="noindex, follow">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
-  <style>${css()}</style>
+  <link rel="stylesheet" href="${CSS_PUBLICO_URL}">
   <!--im:chrome:head--><!--/im:chrome:head-->
 </head>
 <body>

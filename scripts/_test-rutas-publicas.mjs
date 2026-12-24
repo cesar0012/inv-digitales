@@ -92,7 +92,8 @@ async function ejecutar() {
   const alternos = [...es.html.matchAll(/<link rel="alternate" hreflang="([^"]*)" href="([^"]*)">/g)].map((m) => `${m[1]}=${m[2]}`).join(' ');
   check(alternos === `es-MX=${publicUrl(es.html)}/catalogo/ en-US=${publicUrl(es.html)}/en/catalogo/ x-default=${publicUrl(es.html)}/catalogo/`, 'declara su versión en inglés (hreflang es-MX, en-US y x-default)');
   check(es.cabeceras.get('cache-control') === 'public, max-age=0, must-revalidate', 'con caché que se vuelve a validar');
-  check(es.cabeceras.get('strict-transport-security') === 'max-age=15552000', 'con la cabecera de conexión segura');
+  check(es.cabeceras.get('strict-transport-security') === 'max-age=31536000; includeSubDomains', 'con la cabecera de conexión segura');
+  check(/default-src 'self'/.test(es.cabeceras.get('content-security-policy') || '') && !/<style>/.test(es.html) && !/<script>/.test(es.html), 'con política de contenido y sin estilos ni guiones incrustados');
   const tarjetas = [...es.html.matchAll(/<h3><a href="([^"]+)" data-im-tarjeta="\d+">([^<]+)<\/a><\/h3>/g)].map((m) => ({ href: m[1], nombre: m[2] }));
   check(tarjetas.length === 2, `muestra los 2 diseños publicados (${tarjetas.map((t) => t.nombre).join(' | ')})`);
   check(tarjetas.some((t) => t.nombre === 'Vaquera' && t.href === `/catalogo/${SLUG_XV}`), 'la tarjeta lleva el nombre del diseño (el confirmado en el administrador), no el título largo');

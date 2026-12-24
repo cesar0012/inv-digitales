@@ -171,9 +171,14 @@ export function planDesdeFila(fila) {
   const codigo = codigoDeCuenta(fila.plan_slug);
   const car = CARACTERISTICAS[codigo] || CARACTERISTICAS.otro;
   const origen = valoresDeOrigen(fila.plan_slug) || {};
+  const nombreCrudo = String(fila.plan_name || fila.plan_slug).trim();
+  // "Creativa" era un error de nombre en la base: el plan se muestra como "Creativo".
+  const nombre = codigo === 'creative' && /^(?:plan\s+)?creativ[ao]$/i.test(nombreCrudo)
+    ? nombreCrudo.replace(/creativ[ao]$/i, 'Creativo')
+    : nombreCrudo;
   const plan = {
     slug: String(fila.plan_slug),
-    name: String(fila.plan_name || fila.plan_slug).trim(),
+    name: nombre,
     codigo,
     price: precio,
     currency: 'USD',
@@ -248,6 +253,17 @@ export const precioDesde = (planes) => {
 };
 /** El primer plan (el más barato) con el que se puede crear un diseño nuevo con IA. */
 export const planDeIA = (planes) => planes.find((p) => p.aiDesigns > 0) || null;
+/** Los planes que activan la confirmación de asistencia (también por herencia de "Todo lo del plan anterior"). */
+export const planesConConfirmacion = (planes = []) => {
+  const trae = (p) => (p.incluye || []).some((l) => /confirmaci[oó]n de asistencia/i.test(l));
+  return planes.filter((p, i) => trae(p) || ((p.incluye || []).some((l) => /^todo lo del plan anterior/i.test(l)) && planes.slice(0, i).some(trae)));
+};
+/** "Plan Creativo o Premium": los planes que activan una función, para una nota breve. */
+export const planesConNota = (planes = []) => {
+  const t = planes.map((p) => (p && p.name ? tituloDePlan(p) : '')).filter(Boolean);
+  if (t.length === 2) return `${t[0]} o ${t[1].replace(/^Plan\s+/i, '')}`;
+  return t.join(' o ');
+};
 export const planDeClave = (planes, clave) => planes.find((p) => p.codigo === clave) || null;
 /** Lo que cuesta un plan con n invitaciones: los paquetes extra se cobran por paquete completo. */
 export const totalDe = (plan, invites) => {
@@ -261,10 +277,11 @@ export const invitacionesDe = (plan, n) => (plan.blockSize > 0
 
 export const enlaceCalculadora = (idioma = 'es') => `${SITIO_PRECIOS}/${idioma === 'en' ? 'en-us/#calculator' : 'es-us/#calculadora'}`;
 /** A dónde lleva el botón de comprar: al pago del plan con su número de invitaciones. Sin código de pago, a la calculadora del sitio de precios. */
-export function enlaceDePago(plan, invites = plan.invites, telefono = '', idioma = 'es') {
+export function enlaceDePago(plan, invites = plan.invites, telefono = '', idioma = 'es', designId = '') {
   if (!plan.codigo) return enlaceCalculadora(idioma);
   const url = new URL(`${CHECKOUT}${encodeURIComponent(plan.codigo)}`);
   url.searchParams.set('invites', String(invites));
+  if (designId) url.searchParams.set('design', designId);
   if (plan.sms && telefono) {
     url.searchParams.set('sms_opt_in', 'true');
     url.searchParams.set('sms_phone', telefono);

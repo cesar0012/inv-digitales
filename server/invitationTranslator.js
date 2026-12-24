@@ -256,7 +256,7 @@ function desenmascarar(texto, etiquetas) {
 // ---------------------------------------------------------------------------
 // Modelo
 // ---------------------------------------------------------------------------
-const GLOSARIO = 'Section names and common terms: Mis padres → My Parents, Mis padrinos → My Godparents, Cuenta regresiva → Countdown, Itinerario → Program, Ubicación → Location, Código de vestimenta → Dress code, Confirmación de asistencia → RSVP, Mesa de regalos → Gift registry, Galería → Gallery, Corte de honor / Damas y chambelanes → Court of honor, Saltar al contenido → Skip to content, Elegir un plan → Choose a plan. XV años: this is the quinceañera (the 15th birthday celebration in Latin America); "XV años" → "quinceañera", "mis XV años" → "my quinceañera", "fiesta de XV años" → "quinceañera party"; never translate it as "Sweet Fifteen". "quinceañera" also stays as "quinceañera" when it is a noun.';
+const GLOSARIO = 'Section names and common terms: Mis padres → My Parents, Mis padrinos → My Godparents, Cuenta regresiva → Countdown, Itinerario → Program, Ubicación → Location, Código de vestimenta → Dress code, Confirmación de asistencia → RSVP, Mesa de regalos → Gift registry, Galería → Gallery, Corte de honor / Damas y chambelanes → Court of honor, Saltar al contenido → Skip to content, Elegir un plan → Choose a plan, vaquera/vaquero → cowgirl (NOT Western, NOT Western-style; "estilo vaquero" → "cowgirl style", "invitación vaquera" → "cowgirl invitation"). XV años: this is the quinceañera (the 15th birthday celebration in Latin America); "XV años" → "quinceañera", "mis XV años" → "my quinceañera", "fiesta de XV años" → "quinceañera party"; never translate it as "Sweet Fifteen". "quinceañera" also stays as "quinceañera" when it is a noun.';
 const REGLAS = 'STRICT RULES:\n'
   + '1. NEVER translate or alter personal names, place names, addresses, phone numbers or emails — copy them unchanged.\n'
   + '2. Dates and times: keep the SAME date and time, written the natural English way (Sábado 12 de junio de 2027 → Saturday, June 12, 2027; 4:30 p.m. stays 4:30 p.m.). Never change a number.\n'
@@ -318,7 +318,7 @@ function cargarCache() {
         for (const [k, v] of Object.entries(guardado)) {
           // "Sweet Fifteen" era como se traducían los XV años; ahora se dice
           // "quinceañera". Esas traducciones viejas se vuelven a pedir.
-          if (typeof v === 'string' && !/sweet fifteen/i.test(v)) cache.set(k, v);
+          if (typeof v === 'string' && !/sweet fifteen/i.test(v) && !/\bwestern\b/i.test(v)) cache.set(k, v);
         }
       }
     } catch { /* caché dañada: se empieza de cero */ }

@@ -19,7 +19,8 @@ import { createHash } from 'crypto';
 import { detectarFamiliaTematica } from '../agentOrchestrator.js';
 import { adaptarVocabularioEvento, eventoKeyDe } from '../eventDataSchema.js';
 import { parseHTML } from 'linkedom';
-import { precioDesde, planesPublicos } from './sitePlans.js';
+import { precioDesde, planesPublicos, planesConConfirmacion, planesConNota } from './sitePlans.js';
+import { CARPETA_EN } from './brand.js';
 
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const sinTags = (h) => String(h || '')
@@ -454,12 +455,22 @@ export function construirSeoDesdePerfil(p, planes = null) {
       ? `Invitación de ${evLow} ${t.con}${colores ? ` en ${colores}` : ''}`
       : `Invitación digital de ${evLow}${colores ? ` en ${colores}` : ' para tu celebración'}`;
 
-  const descripcion = t.tipo === 'estilo'
-    ? `Invitación digital estilo ${t.m}${quien ? ` para ${quien}` : ` de ${evLow}`}`
+  const metaCustom = String(p.meta_descripcion || '').replace(/\s+/g, ' ').trim();
+  // La descripción no repite la frase del H1 (Google pide que se complementen):
+  // propone el diseño con otras palabras y nombra las secciones y la demo.
+  const propuesta = t.tipo === 'estilo'
+    ? `Propuesta con aire ${t.m}`
     : t.tipo === 'tema'
-      ? `Invitación digital de ${evLow} ${t.con}`
-      : `Invitación digital de ${evLow}`;
-  const meta = armarDescripcion([descripcion, colores ? `en ${colores}` : '', `con ${secciones}`, 'con los textos y las fotos que tú elijas'], 155, 'Mira la demo en vivo.');
+      ? `Propuesta con ${t.label.toLowerCase()}`
+      : 'Propuesta';
+  const cierre = 'Mira la demo en vivo.';
+  let meta = metaCustom ? metaCustom.slice(0, 160) : '';
+  if (!meta) {
+    const conColores = colores ? ` en ${colores}` : '';
+    meta = `¿Buscas un diseño distinto? ${propuesta}${conColores}, con ${secciones}. ${cierre}`;
+    if (meta.length > 155) meta = `¿Buscas un diseño distinto? ${propuesta}, con ${secciones}. ${cierre}`;
+    if (meta.length > 155) meta = `¿Buscas un diseño distinto? ${propuesta}. ${cierre}`;
+  }
 
   // Lo que busca la gente: el evento y el tema ("invitación digital XV años cuento de hadas").
   const primary_query = `invitación digital ${ev} ${t.tipo === 'estilo' ? t.f : t.tipo === 'tema' ? t.low : ''}`.replace(/\s+/g, ' ').trim();
@@ -527,6 +538,8 @@ export function construirZonaDeDiseno(p, planes = null) {
   const seccionesTodas = claves.map((k) => nombreDeSeccion(k, true));
   const incluye = listaDeSecciones(claves.filter((k) => k !== 'portada'), 4) || 'los momentos de la celebración';
   const tiene = (k) => claves.includes(k);
+  const planesRsvp = planesConConfirmacion(Array.isArray(planes) ? planes : []);
+  const notaRsvp = tiene('confirmacion') && planesRsvp.length ? ` (${planesConNota(planesRsvp)})` : '';
   const itin = (p.itinerary_sample || []).slice(0, 3).join(', ');
   const itinFull = (p.itinerary_sample || []).slice(0, 6).join(', ');
   // "tu fiesta de XV años" se lee mejor que "tu XV años".
@@ -549,18 +562,19 @@ export function construirZonaDeDiseno(p, planes = null) {
       : `invitación digital de ${evLow}`;
   // Lo que encuentra quien la abre (segunda frase del resumen).
   const loQueEncuentra = elegir([
-    `Quien la abre encuentra ${listaDeSecciones(claves.filter((k) => k !== 'portada').slice(0, 3), 3, true) || 'cada dato del evento'} en su celular, sin descargar nada.`,
-    `Tus invitados la abren en su celular, ven la fecha y el lugar${itin ? ', siguen el programa' : ''}${tiene('confirmacion') ? ' y tienen a la mano el botón para confirmar' : ''}.`,
-    `Se lee completa en el celular, sin descargar nada${tiene('confirmacion') ? ', y cada invitado puede confirmar con un toque' : ''}.`,
-    `En un enlace que se abre al instante${itin ? `, con el programa (${itin})` : ''}${tiene('confirmacion') ? ' y el botón de confirmación de asistencia' : ''}.`
+    `Quien la abre encuentra ${listaDeSecciones(claves.filter((k) => k !== 'portada').slice(0, 3), 3, true) || 'cada dato del evento'} en su celular, sin descargar nada${tiene('confirmacion') ? `, y cada invitado puede confirmar con un toque${notaRsvp}` : ''}.`,
+    `Tus invitados la abren en su celular, ven la fecha y el lugar${itin ? ', siguen el programa' : ''}${tiene('confirmacion') ? ` y tienen a la mano el botón para confirmar${notaRsvp}` : ''}.`,
+    `Se lee completa en el celular, sin descargar nada${tiene('confirmacion') ? `, y cada invitado puede confirmar con un toque${notaRsvp}` : ''}.`,
+    `En un enlace que se abre al instante${itin ? `, con el programa (${itin})` : ''}${tiene('confirmacion') ? ` y el botón de confirmación de asistencia${notaRsvp}` : ''}.`
   ]);
 
   // Dos frases: qué es y qué encuentran los invitados. El precio no va aquí:
   // la página lo pone aparte, justo debajo del título.
+  const presentacionConEsta = `Esta ${presentacion}`;
   const hero = elegir([
-    `${cap(presentacion)}${fraseColores(p)} reúne ${incluye} en un solo enlace. ${loQueEncuentra}`,
-    `${cap(presentacion)}${fraseColores(p)}. ${loQueEncuentra}${tagline ? ` En la portada te recibe “${tagline}”` : ''}.`,
-    `${cap(presentacion)}${fraseColores(p)} reúne ${incluye}. ${loQueEncuentra}`
+    `${cap(presentacionConEsta)}${fraseColores(p)} reúne ${incluye} en un solo enlace. ${loQueEncuentra}`,
+    `${cap(presentacionConEsta)}${fraseColores(p)}. ${loQueEncuentra}${tagline ? ` En la portada te recibe “${tagline}”.` : ''}`,
+    `${cap(presentacionConEsta)}${fraseColores(p)} reúne ${incluye}. ${loQueEncuentra}`
   ]);
 
   const about1 = t.tipo
@@ -669,6 +683,35 @@ export function slugDesdePerfil(p) {
   return `${ev}/${partes.join('-')}`;
 }
 
+const TEMA_EN = {
+  vaquera: 'cowgirl', charra: 'charra', rustico: 'rustic', metamorfosis: 'butterflies', paris: 'paris-lights',
+  bosque: 'enchanted-forest', estrellada: 'starry-night', invierno: 'winter', carnaval: 'carnival',
+  tropical: 'tropical', vinedo: 'vineyard', prisma: 'prism', acuarela: 'watercolor', boho: 'boho',
+  galaxia: 'galaxy', gatsby: 'gatsby', gotico: 'gothic', cenicienta: 'fairytale', cerezos: 'cherry-blossom',
+  'bajo-el-mar': 'under-the-sea', aurum: 'aurum', neon: 'neon', orbita: 'orbit'
+};
+const COLOR_EN = {
+  negro: 'black', dorado: 'gold', blanco: 'white', rosa: 'pink', purpura: 'purple', púrpura: 'purple',
+  gris: 'gray', azul: 'blue', rojo: 'red', verde: 'green', beige: 'beige', plateado: 'silver',
+  champagne: 'champagne', coral: 'coral', amarillo: 'yellow', naranja: 'orange', lavanda: 'lavender',
+  celeste: 'sky-blue', turquesa: 'turquoise', fucsia: 'fuchsia', vino: 'wine', marfil: 'ivory',
+  marino: 'navy', terracota: 'terracotta', bronce: 'bronze', cobre: 'copper'
+};
+/** La dirección en inglés del diseño: /<evento-en>/<tema-en>-<evento>-invitation-<colores-en>. */
+export function slugEnDesdePerfil(p) {
+  const ev = CARPETA_EN[p.event?.key] || 'invitation';
+  const t = temaEnFrases(p);
+  const tema = t.tipo === 'estilo'
+    ? (TEMA_EN[p.theme?.key] || slugify(t.m))
+    : t.tipo === 'tema'
+      ? (TEMA_EN[p.theme?.key] || slugify(t.label))
+      : '';
+  const colores = (p.colors?.main || []).map((c) => COLOR_EN[String(c.name || '').toLowerCase()] || slugify(c.name)).filter(Boolean).slice(0, 2);
+  const nombreEvento = ev === 'invitation' ? '' : ev;
+  const partes = [tema, nombreEvento, 'invitation', ...colores].filter(Boolean);
+  return `${ev}/${partes.join('-')}`;
+}
+
 // ---------------------------------------------------------------------------
 // El perfil vigente de un diseño al mostrar la página. Si el guardado es del
 // mismo archivo de demo, se usa tal cual (no se vuelve a extraer). Si la demo
@@ -709,6 +752,9 @@ export function perfilVigente(item = {}, html = '') {
       perfil.design_name_confirmed = true;
     } else {
       perfil.design_name = nombreDelDiseno(perfil, item.title);
+    }
+    if (typeof guardado.meta_descripcion === 'string' && guardado.meta_descripcion.trim()) {
+      perfil.meta_descripcion = guardado.meta_descripcion.trim();
     }
   }
   perfil.demo_huella = huella;

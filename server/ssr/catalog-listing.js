@@ -21,17 +21,13 @@
  * mismos; solo cambia el texto.
  * ============================================================================
  */
-import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
 import { getExploreEvents, nombreDeTarjeta, rutaEnDe, ultimaModificacion, organizacionYSitio, DEFAULT_PUBLIC_URL } from './product-page.js';
 import { imagenHero, imagenCompartir, imagenesDelDiseno } from './imagenesDiseno.js';
 import { EVENTO_LABELS, eventoEnFrase, listaColores } from './designProfile.js';
 import { planesPublicos, planDeIA } from './sitePlans.js';
 import { SITIO_PRECIOS, alIngles, eventoEnIngles, fichaEnIngles, parseLista, perfilDe, claveDeEvento } from './catalogLang.js';
 import { datosDeChrome, conChrome, CARPETA_EN, MARCA } from './brand.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
+import { CSS_PUBLICO_URL } from './assets.js';
 
 // Textos del listado en cada idioma. `f` es el tipo de evento dentro de la
 // frase ("de boda", "de XV años" / "Wedding", "Quinceañera") y `n`, un precio.
@@ -101,15 +97,6 @@ const TEXTO = {
     migas: 'Breadcrumb',
     idioma: 'en-US', locale: 'en_US'
   }
-};
-
-let _css = null;
-const css = () => {
-  if (!_css) {
-    try { _css = readFileSync(join(__dirname, 'product-page.css'), 'utf8'); }
-    catch { _css = ''; }
-  }
-  return _css;
 };
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -302,8 +289,7 @@ ${exploreOtros.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)}
   <meta property="og:url" content="${esc(canonical)}">
   <meta name="twitter:card" content="summary">
   <script type="application/ld+json">${jsonSeguro(schema)}</script>
-  <style>${css()}</style>
-  <style>.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}.cards--catalog{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.cards--catalog .card img{aspect-ratio:390/760;object-fit:contain;object-position:center top}.cards--catalog .card img.card-img-ancha{object-fit:cover;object-position:100% 50%}.cards--catalog .card-body{padding:12px 14px 16px}.cards--catalog .card-dif{font-size:.82rem}.cards--catalog .card-cta{margin-top:10px;font-size:.86rem;min-height:40px}@media(min-width:880px){.cards--catalog{grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:20px}.cards--catalog .card-body{padding:16px 18px 20px}.cards--catalog .card-dif{font-size:.85rem}.cards--catalog .card-cta{font-size:.9rem;min-height:44px}}</style>
+  <link rel="stylesheet" href="${CSS_PUBLICO_URL}">
   <!--im:chrome:head--><!--/im:chrome:head-->
 </head>
 <body data-im-pagina="listado">
@@ -311,24 +297,24 @@ ${exploreOtros.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)}
   <!--im:chrome:encabezado--><!--/im:chrome:encabezado-->
   ${crumbsHtml}
   <main id="contenido">
-    <section class="hero" style="text-align:center;padding-top:${isCategory ? '24px' : 'clamp(40px,6vw,72px)'}" aria-labelledby="cat-h">
+    <section class="hero cat-hero${isCategory ? ' cat-hero--categoria' : ''}" aria-labelledby="cat-h">
       <div class="wrap">
         <span class="eyebrow">${isCategory ? `${T.catalogo} · ${esc(eventoFrase)}` : T.catalogo}</span>
-        <h1 id="cat-h" style="font-size:clamp(2rem,5vw,3.4rem)">${esc(h1)}</h1>
-        <div class="lead" style="max-width:640px;margin:0 auto 20px">
+        <h1 id="cat-h">${esc(h1)}</h1>
+        <div class="lead">
           <p>${esc(isCategory ? T.leadCategoria(eventoFrase) : T.leadListado(tiposDeEvento))}</p>
         </div>
-        ${precio ? `<p class="cat-precio" style="margin:0 0 24px"><strong>${esc(precio.txt)}</strong> · ${esc(precio.nota)}</p>` : ''}
+        ${precio ? `<p class="cat-precio"><strong>${esc(precio.txt)}</strong> · ${esc(precio.nota)}</p>` : ''}
         <!-- Dos caminos, cada uno con su precio claro: elegir un diseño de este
              catálogo (el "desde" de arriba) o crearlo con IA (plan aparte). -->
-        <div class="cta-row" style="justify-content:center">
+        <div class="cta-row">
           <a class="btn btn-primary" href="#disenos" data-im-cta="pick_design" data-im-loc="catalog_hero">${esc(isCategory ? T.ctaElegirCategoria(eventoFrase) : T.ctaElegir())}</a>
           ${precioIA != null ? `<a class="btn btn-ghost" href="${esc(sitio.precios)}" data-im-cta="generate_ai" data-im-loc="catalog_hero">${T.ctaIA(precioIA)}</a>` : ''}
         </div>
       </div>
     </section>
 
-    <section class="alt" aria-labelledby="como-h" style="padding:clamp(28px,4vw,44px) 0">
+    <section class="alt cat-pasos" aria-labelledby="como-h">
       <div class="wrap">
         <h2 id="como-h" class="sr-only">${T.pasosTitulo}</h2>
         <ol class="steps steps--3">
@@ -337,13 +323,13 @@ ${exploreOtros.map((e) => `          <li><a href="${esc(e.url)}">${esc(e.label)}
       </div>
     </section>
 
-    <section class="alt" id="disenos" aria-labelledby="grid-h" style="padding-top:0">
+    <section class="alt cat-disenos" id="disenos" aria-labelledby="grid-h">
       <div class="wrap">
-        <h2 id="grid-h" style="text-align:center">${esc(isCategory ? T.disenosCategoria(eventoFrase) : T.disenos())}</h2>
-        <div class="rule" style="margin:0 auto 20px"></div>
-        <p style="text-align:center;color:var(--ink-soft);max-width:520px;margin:0 auto 32px">${esc(T.tocar(precio ? (lang === 'en' ? precio.txt : precio.txt.replace(/^Desde/, 'desde')) : ''))}</p>
+        <h2 id="grid-h">${esc(isCategory ? T.disenosCategoria(eventoFrase) : T.disenos())}</h2>
+        <div class="rule cat-regla"></div>
+        <p class="cat-tocar">${esc(T.tocar(precio ? (lang === 'en' ? precio.txt : precio.txt.replace(/^Desde/, 'desde')) : ''))}</p>
         <div class="cards cards--catalog">
-          ${cards || `<p style="text-align:center;color:var(--ink-soft);grid-column:1/-1">${T.vacio}</p>`}
+          ${cards || `<p class="cat-vacio">${T.vacio}</p>`}
         </div>
       </div>
     </section>
@@ -352,7 +338,7 @@ ${exploreHtml}
       <div class="wrap">
         <h2 id="final-h">${T.finalTitulo}</h2>
         <p>${T.finalTexto}</p>
-        <div class="cta-row" style="justify-content:center">
+        <div class="cta-row cat-final-cta">
           <a class="btn btn-primary" href="${esc(sitio.precios)}" data-im-cta="generate_ai" data-im-loc="catalog_final">${T.finalCta(precioIA)}</a>
         </div>
       </div>

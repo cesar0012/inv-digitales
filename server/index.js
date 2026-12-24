@@ -228,7 +228,12 @@ app.use(cors({
 // Gzip para TODO (JSON del admin, HTML de invitaciones de varios MB, SSR del
 // catálogo): sin esto, respuestas de MB viajan sin comprimir y la carga se
 // siente eterna en conexiones normales.
-app.use(compression({ level: 6, threshold: 1024 }));
+app.use(compression({
+  level: 6,
+  threshold: 1024,
+  // Las fotos (JPEG/WebP/PNG…) ya están comprimidas: no se vuelven a comprimir.
+  filter: (req, res) => (/\.(?:jpe?g|webp|png|gif|avif|ico|woff2?)$/i.test(req.path) ? false : compression.filter(req, res))
+}));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(cookieParser());
@@ -1913,7 +1918,7 @@ app.get('/api/catalogo', async (req, res) => {
     // (seo_content_json ~35KB, structured_data ~20KB, seo_card) las sirven
     // los endpoints de detalle; mandarlas aquí hacía respuestas de varios MB
     // y la pestaña de historial tardaba una eternidad en cargar.
-    const cols = 'id, filename, title, event_type, theme, colors, tags, primary_color, secondary_color, event_date, event_time, starred, slug, created_at, event_domain'
+    const cols = 'id, filename, title, event_type, theme, colors, tags, primary_color, secondary_color, event_date, event_time, starred, slug, slug_en, created_at, event_domain'
       + (admin ? ', user_data' : '');
     let query = `SELECT ${cols} FROM catalogo`;
     if (starred === 'true') {
@@ -2027,7 +2032,11 @@ app.get('/api/plans', (req, res) => {
         FROM plan_config ORDER BY rowid
       `).all();
     }
-    res.json({ plans });
+    // "Creativa" era un error de nombre: se muestra siempre como "Creativo".
+    const visibles = plans.map((p) => (/^(?:plan\s+)?creativ[ao]$/i.test(String(p.plan_name || '').trim())
+      ? { ...p, plan_name: String(p.plan_name).replace(/creativ[ao]$/i, 'Creativo') }
+      : p));
+    res.json({ plans: visibles });
   } catch (e) {
     console.error('Error en /api/plans:', e);
     res.status(500).json({ error: 'Error al obtener planes' });
@@ -2493,7 +2502,7 @@ app.post('/api/admin/catalogo/:id/diseno', adminMiddleware, async (req, res) => 
     const id = parseInt(req.params.id, 10);
     const cuerpo = req.body || {};
     const cambios = {};
-    for (const campo of ['event', 'theme', 'design_name', 'demo']) if (cuerpo[campo] !== undefined) cambios[campo] = cuerpo[campo];
+    for (const campo of ['event', 'theme', 'design_name', 'demo', 'descripcion']) if (cuerpo[campo] !== undefined) cambios[campo] = cuerpo[campo];
     const { confirmarDiseno } = await import('./ssr/adminCatalogo.js');
     const resultado = confirmarDiseno(db, id, cambios);
     console.log(`[PERFIL] id=${id} → evento:${resultado.perfil.event.key} tema:${resultado.perfil.theme.key || '-'} nombre:${resultado.perfil.design_name} slug:${resultado.slug}${resultado.respaldo ? ` (demo respaldada: ${resultado.respaldo})` : ''}`);
@@ -4427,11 +4436,34 @@ app.get(['/test', '/test/*'], (req, res) => {
 });
 
 if (process.env.NODE_ENV === 'production') {
-  // El sitio se usa por HTTPS: se le dice al navegador que lo guarde (6 meses)
-  // para este dominio. No incluye subdominios: los demás no son de este servidor.
+  // El sitio se usa por HTTPS: se le pide al navegador recordarlo un año,
+  // también para los subdominios (todos los públicos redirigen a HTTPS).
   app.use((req, res, next) => {
-    res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     next();
+  });
+  // Recursos externos de las páginas del catálogo (CSS y JS, sin inline).
+  app.get('/catalogo.css', async (req, res) => {
+    try {
+      const { CSS_PUBLICO } = await import('./ssr/assets.js');
+      res.setHeader('Content-Type', 'text/css; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(CSS_PUBLICO);
+    } catch (error) {
+      console.error('Error sirviendo catalogo.css:', error);
+      res.status(500).send('');
+    }
+  });
+  app.get('/catalogo.js', async (req, res) => {
+    try {
+      const { scriptChrome } = await import('./ssr/brand.js');
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(scriptChrome());
+    } catch (error) {
+      console.error('Error sirviendo catalogo.js:', error);
+      res.status(500).send('');
+    }
   });
   // La inicio ("/") es la herramienta, no una página para Google: se marca para
   // que no se indexe. Sin esta ruta la servía express.static, sin la marca.
@@ -4514,11 +4546,30 @@ if (process.env.NODE_ENV === 'production') {
     res.send(`User-agent: *\nAllow: /\n\nSitemap: ${publicUrl}/sitemap.xml\n`);
   });
 
+  // Content-Security-Policy de las páginas del catálogo: sin scripts ni
+  // estilos inline; solo el propio sitio y la medición (GA4/Clarity) que se
+  // carga después de aceptar las cookies.
+  const CSP_CATALOGO = [
+    "default-src 'self'",
+    "script-src 'self' https://www.googletagmanager.com https://www.clarity.ms https://*.clarity.ms",
+    "style-src 'self'",
+    "img-src 'self' data: https://www.clarity.ms https://*.clarity.ms https://*.google-analytics.com",
+    "font-src 'self'",
+    "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://www.clarity.ms https://*.clarity.ms https://api.invitacionesmodernas.com",
+    "frame-src 'self' https://www.googletagmanager.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https://app.invitacionesmodernas.com https://digital.invitacionesmodernas.com",
+    "upgrade-insecure-requests"
+  ].join('; ');
+  const cabecerasCatalogo = (res) => res.setHeader('Content-Security-Policy', CSP_CATALOGO);
+
   // 404 real del catálogo: página propia con noindex (guía §3), no el shell SPA.
   // `lang` es el idioma de la dirección que se pidió (inglés en /en/catalogo/…).
   // `pagina` true: una dirección cualquiera del sitio (no de una invitación).
   const notFoundCatalogo = async (res, lang = 'es', pagina = false) => {
     const { renderCatalogNotFound } = await import('./ssr/product-page.js');
+    cabecerasCatalogo(res);
     res.status(404).setHeader('X-Robots-Tag', 'noindex').setHeader('Content-Type', 'text/html; charset=utf-8').send(renderCatalogNotFound({ publicUrl: getPublicUrl(), lang, pagina }));
   };
 
@@ -4542,7 +4593,7 @@ if (process.env.NODE_ENV === 'production') {
   // mismos diseños y precios; solo cambia el texto. En inglés, el nombre de
   // cada tarjeta sale de la página en inglés del diseño.
   // El listado nombra cada diseño por su perfil y muestra su foto: necesita esas columnas.
-  const COLUMNAS_LISTADO = 'slug, seo_title, title, event_type, theme, colors, primary_color, secondary_color, filename, design_profile, created_at';
+  const COLUMNAS_LISTADO = 'slug, slug_en, seo_title, title, event_type, theme, colors, primary_color, secondary_color, filename, design_profile, created_at, updated_at';
   const servirCatalogo = async (req, res, lang, eventType) => {
     const pedida = eventType;
     // La carpeta solo puede tener letras, números y guiones (nada raro llega a
@@ -4574,6 +4625,7 @@ if (process.env.NODE_ENV === 'production') {
       console.log(`[CATALOGO] ${esCategoria ? `Categoría SSR /${claveEs}/` : 'Listing SSR'} (${lang}): ${items.length} productos destacados`);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      cabecerasCatalogo(res);
       res.send(html);
     } catch (error) {
       console.error('[CATALOGO] Error listado/categoría:', error);
@@ -4629,6 +4681,7 @@ if (process.env.NODE_ENV === 'production') {
       const rutaEn = rutaEnDe(item, rutaEs);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      cabecerasCatalogo(res);
       res.send(conChrome(html, {
         lang: 'es',
         rutaEs,
@@ -4657,7 +4710,8 @@ if (process.env.NODE_ENV === 'production') {
       const { CARPETA_ES } = await import('./ssr/brand.js');
       const carpeta = String(req.params.eventType || '').toLowerCase();
       const fullSlug = `${(carpeta && CARPETA_ES[carpeta]) || carpeta}/${req.params.slug}`;
-      const item = db.prepare('SELECT * FROM catalogo WHERE (slug = ? OR old_slug = ?) AND starred = 1').get(fullSlug, fullSlug);
+      const rutaPedida = `${carpeta}/${req.params.slug}`;
+      const item = db.prepare('SELECT * FROM catalogo WHERE (slug = ? OR old_slug = ? OR slug_en = ?) AND starred = 1').get(fullSlug, fullSlug, rutaPedida);
       if (!item || !item.slug) return await notFoundCatalogo(res, 'en');
       const { renderProductPage, rutaEnDe } = await import('./ssr/product-page.js');
       const rutaEs = `/catalogo/${item.slug}`;
@@ -4682,6 +4736,7 @@ if (process.env.NODE_ENV === 'production') {
         console.log(`[CATALOGO-EN] Producto EN (vigente): ${slugFinal}`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+        cabecerasCatalogo(res);
         return res.send(paginaEn(item.product_page_en));
       }
 
@@ -4697,11 +4752,13 @@ if (process.env.NODE_ENV === 'production') {
       if (traducidos === 0) {
         console.log(`[CATALOGO-EN] Producto EN sin traducción disponible, se muestra en español: ${slugFinal}`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        cabecerasCatalogo(res);
         return res.status(200).setHeader('X-Robots-Tag', 'noindex, follow').send(conChrome(htmlEs, { lang: 'en', rutaEs, rutaEn, sinTraduccion: true }));
       }
       console.log(`[CATALOGO-EN] Producto EN ${item.product_page_en ? 'actualizado' : 'generado'} al vuelo: ${slugFinal} (${traducidos} textos${completa ? '' : ' — traducción incompleta, no se guarda'})`);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      cabecerasCatalogo(res);
       res.send(paginaEn(html || htmlEs));
     } catch (error) {
       console.error('Error en SSR de catálogo EN:', error);

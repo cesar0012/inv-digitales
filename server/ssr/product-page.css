@@ -198,6 +198,19 @@ button{font:inherit;cursor:pointer}
 .acordeon-cuerpo .btn{margin-top:6px}
 @media(max-width:879px){.acordeon-cuerpo{padding-left:0}}
 
+/* Hero en el celular: la foto de la invitación va antes del resumen. */
+@media(max-width:879px){
+  .hero-grid{display:flex;flex-direction:column;gap:0}
+  .hero-texto{display:contents}
+  .hero-texto .eyebrow{order:1}
+  .hero-texto h1{order:2}
+  .hero-texto .hero-precio{order:3}
+  .hero-media{order:4;margin:12px 0 4px;padding:14px 0 6px}
+  .hero-texto .lead{order:5;margin-top:14px}
+  .hero-texto .cta-row{order:6}
+  .hero-texto .chips{order:7}
+}
+
 /* Similar cards */
 .cards{display:grid;gap:20px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
 /* Grid del listado del catálogo ("Diseños disponibles"): 3 por línea —
@@ -207,7 +220,9 @@ button{font:inherit;cursor:pointer}
 .card img{aspect-ratio:4/5;object-fit:cover;width:100%;background:var(--bg-alt)}
 .cards--disenos{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
 .cards--disenos .card img{aspect-ratio:390/760;object-fit:contain;object-position:center top}
-.card-link{display:block;color:inherit}
+.card-link{display:flex;flex-direction:column;height:100%;color:inherit;text-decoration:none}
+.card-link .card-body{flex:1}
+.card-link:hover h3{text-decoration:underline}
 .card-body{padding:16px 18px 20px}
 .card .rel{font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--gold);margin:0 0 6px}
 .card h3{font-size:1.05rem;margin:0 0 6px}
@@ -261,4 +276,28 @@ button{font:inherit;cursor:pointer}
 .no-encontrada{padding:clamp(48px,8vw,110px) 0;text-align:center}
 .no-encontrada p{max-width:52ch;margin:0 auto 1em}
 
+@media(max-width:879px){
+  /* Planes y precios más compactos en el celular. */
+  #planes{padding-top:30px;padding-bottom:30px}
+  .plans{gap:12px;margin-top:16px}
+  .plan{padding:16px 16px 14px}
+  .plan.is-featured{padding-top:18px}
+  .plan h3{font-size:1.08rem;margin-bottom:2px}
+  .plan-lema{font-size:.88rem;min-height:0;margin-bottom:6px}
+  .price{font-size:1.55rem;margin-bottom:8px}
+  .plan .ticks li{font-size:.9rem;line-height:1.42;margin-bottom:4px;padding-left:22px}
+  .plan .ticks li::before{left:0}
+  .tachos{margin-top:6px}
+  .tachos li{font-size:.86rem;line-height:1.4;margin-bottom:3px;padding-left:22px}
+  .plan-nota{font-size:.82rem;margin-top:6px}
+  .plan .btn{margin-top:10px;min-height:44px}
+  /* Diseños parecidos: tarjetas pequeñas, lado a lado. */
+  .cards--disenos{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .cards--disenos .card{border-radius:10px}
+  .cards--disenos .card img{width:100%}
+  .cards--disenos .card-body{padding:8px 8px 10px}
+  .cards--disenos .card .rel{font-size:.62rem;letter-spacing:.02em;line-height:1.25;margin:0 0 2px}
+  .cards--disenos .card h3{font-size:.8rem;line-height:1.25;margin:0 0 3px}
+  .cards--disenos .card-dif{font-size:.68rem;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}

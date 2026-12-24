@@ -149,6 +149,15 @@ export async function generarPaginaEn(htmlEs, ctx, creds) {
           <p class="hero-pie" lang="en">This invitation was designed in Spanish — we're showing it to you in English here. When you create yours, you can write it in English or Spanish.</p>`;
   html = html.replace(/(<p class="hero-pie"[^>]*>[\s\S]*?<\/p>)/, `$1${aviso}`);
 
+  // En inglés se dice "Cowgirl" en todos lados (el título ya lo decía y el
+  // cuerpo salía como "Western-style"): un solo término para el diseño vaquero.
+  html = html
+    .replace(/\bWestern[\s-]style\b/gi, 'Cowgirl')
+    .replace(/\bWestern\b/g, 'Cowgirl')
+    .replace(/\bwestern\b/g, 'cowgirl');
+  // La calculadora del sitio de precios en inglés usa el ancla #calculator.
+  html = html.replace(/#calculadora\b/g, '#calculator');
+
   // La huella de la página ES, en un comentario junto al DOCTYPE.
   html = html.replace(/^<!DOCTYPE[^>]*>/i, (d) => `${d}\n<!-- im-en:${huellaDePaginaEs(htmlEs)} -->`);
 

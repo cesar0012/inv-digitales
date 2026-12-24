@@ -103,9 +103,11 @@ async function ejecutar() {
   console.log('\nEnlaces del administrador');
   const lista = await pedir('/api/catalogo');
   const mio = lista.cuerpo.invitaciones.find((i) => i.id === ID);
-  check(mio.slug_en === `/en/catalogo/quinceanera/invitacion-digital-vaquera-negro-dorado`, `el listado trae la dirección en inglés con su carpeta (${mio.slug_en})`);
+  check(mio.slug_en === `/en/catalogo/quinceanera/cowgirl-quinceanera-invitation-black-gold`, `el listado trae la dirección en inglés con su carpeta (${mio.slug_en})`);
   const en = await pedir(mio.slug_en);
   check(en.estado === 200 && /<html lang="es-MX" data-im-chrome-lang="en">/.test(en.html), 'y esa dirección abre (en español con aviso, porque no hay llave de traducción)');
+  const enVieja = await pedir(`/en/catalogo/quinceanera/invitacion-digital-vaquera-negro-dorado`);
+  check(enVieja.estado === 301 && enVieja.c.get('location') === mio.slug_en, `la dirección en inglés de antes redirige a la nueva (${enVieja.estado} → ${enVieja.c.get('location')})`);
   const inexistente = await pedir('/api/admin/catalogo/999999/diseno');
   check(inexistente.estado === 404, 'un diseño que no existe responde 404');
 
@@ -155,7 +157,7 @@ async function ejecutar() {
     const tr = [...document.querySelectorAll('table tbody tr')].find((tr) => tr.textContent.includes(titulo));
     return { es: tr.querySelector('a[title="Ver página SEO"]').getAttribute('href'), en: tr.querySelector('a[title="Ver página SEO en inglés"]').getAttribute('href') };
   }`), TITULO);
-  check(enlaces.es === `${base}/catalogo/xv-anos/invitacion-digital-vaquera-negro-dorado` && enlaces.en === `${base}/en/catalogo/quinceanera/invitacion-digital-vaquera-negro-dorado`, `los enlaces llevan a la página y a su versión en inglés (${enlaces.en})`);
+  check(enlaces.es === `${base}/catalogo/xv-anos/invitacion-digital-vaquera-negro-dorado` && enlaces.en === `${base}/en/catalogo/quinceanera/cowgirl-quinceanera-invitation-black-gold`, `los enlaces llevan a la página y a su versión en inglés (${enlaces.en})`);
   // El aviso lleva a corregir la demo: se elige el archivo corregido y se guarda.
   const archivoCorregido = join(servidor.dataDir, 'corregida.html');
   writeFileSync(archivoCorregido, demoCorregida);

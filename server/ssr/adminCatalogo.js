@@ -13,7 +13,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { rutaDeDatos } from './raizDatos.js';
-import { perfilVigente, construirSeoDesdePerfil, slugDesdePerfil, avisosDeDemo, EVENTO_LABELS, LABELS_DE_TEMA, TEMAS_SIN_NOMBRE, temaDe } from './designProfile.js';
+import { perfilVigente, construirSeoDesdePerfil, slugDesdePerfil, slugEnDesdePerfil, avisosDeDemo, EVENTO_LABELS, LABELS_DE_TEMA, TEMAS_SIN_NOMBRE, temaDe } from './designProfile.js';
 import { planesPublicos } from './sitePlans.js';
 
 const parsear = (texto) => { try { const v = texto ? JSON.parse(texto) : null; return v && typeof v === 'object' ? v : null; } catch { return null; } };
@@ -54,6 +54,13 @@ function perfilConEleccion(item, html, cambios = {}) {
   } else if (guardado.design_name_confirmed && guardado.design_name) {
     Object.assign(eleccion, { design_name: guardado.design_name, design_name_confirmed: true });
   }
+  if (cambios.descripcion !== undefined) {
+    const desc = String(cambios.descripcion || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (cambios.descripcion && desc.length < 60) throw fallo(400, 'La descripción es demasiado corta (mínimo 60 caracteres)');
+    if (desc) eleccion.meta_descripcion = desc;
+  } else if (typeof guardado.meta_descripcion === 'string' && guardado.meta_descripcion.trim()) {
+    eleccion.meta_descripcion = guardado.meta_descripcion.trim();
+  }
   return perfilVigente({ ...item, event_type: eleccion.event ? eleccion.event.label : item.event_type, design_profile: JSON.stringify(eleccion) }, html);
 }
 
@@ -70,19 +77,21 @@ function guardarPerfil(db, item, html, perfil, { publicar = false } = {}) {
   let slug = slugDesdePerfil(perfil);
   if (db.prepare('SELECT 1 FROM catalogo WHERE slug = ? AND id != ?').get(slug, item.id)) slug = `${slug}-${item.id}`;
   const slugAnterior = item.slug && item.slug !== slug ? item.slug : '';
+  let slugEn = slugEnDesdePerfil(perfil);
+  if (db.prepare('SELECT 1 FROM catalogo WHERE slug_en = ? AND id != ?').get(slugEn, item.id)) slugEn = `${slugEn}-${item.id}`;
   db.prepare(`UPDATE catalogo SET
       design_profile = ?, event_type = ?, theme = ?, colors = ?,
       primary_color = COALESCE(?, primary_color), secondary_color = COALESCE(?, secondary_color),
       seo_title = ?, meta_description = ?, h1 = ?,
-      slug = ?, old_slug = ?, product_page_en = NULL${publicar ? ', starred = 1' : ''}
+      slug = ?, old_slug = ?, slug_en = ?, updated_at = datetime('now'), product_page_en = NULL${publicar ? ', starred = 1' : ''}
     WHERE id = ?`).run(
     JSON.stringify(perfil), perfil.event.label || '', perfil.theme.label || '',
     JSON.stringify((perfil.colors.main || []).map((c) => c.name).filter(Boolean)),
     perfil.colors.main?.[0]?.hex || null, perfil.colors.main?.[1]?.hex || null,
     seo.title, seo.meta, seo.h1,
-    slug, slugAnterior || item.old_slug || null, item.id
+    slug, slugAnterior || item.old_slug || null, slugEn, item.id
   );
-  return { slug, slugAnterior: slugAnterior || null, perfil, seo, avisos: avisosDeDemo(html, perfil) };
+  return { slug, slugAnterior: slugAnterior || null, slugEn, perfil, seo, avisos: avisosDeDemo(html, perfil) };
 }
 
 /** Lo que el administrador ve antes de confirmar: lo detectado, lo que saldría y los avisos de la demo. */
