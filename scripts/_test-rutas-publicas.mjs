@@ -139,7 +139,7 @@ async function ejecutar() {
   const pagEs = await pedir(`/catalogo/${SLUG_XV}`);
   check(pagEs.estado === 200 && /<h1 id="titulo"[^>]*>[^<]*vaquer/.test(pagEs.html) && !/<link rel="alternate" hreflang="en-US"/.test(pagEs.html), 'responde 200 y, mientras no tiene versión en inglés, no la anuncia');
   check(/href="https:\/\/generador\.invitacionesmodernas\.com\/en\/catalogo\/quinceanera\//.test(pagEs.html) || /data-im-alt-en="\/en\/catalogo\/quinceanera\//.test(pagEs.html), 'el selector de idioma conoce su dirección en inglés (con la carpeta en inglés)');
-  for (const [ruta, destino] of [[`/catalogo/${SLUG_XV_VIEJO}`, `/catalogo/${SLUG_XV}`], [`/catalogo/${SLUG_XV}/`, `/catalogo/${SLUG_XV}`]]) {
+  for (const [ruta, destino] of [[`/catalogo/${SLUG_XV_VIEJO}`, `/catalogo/${SLUG_XV}`], [`/catalogo/${SLUG_XV_VIEJO}/`, `/catalogo/${SLUG_XV}`], [`/catalogo/${SLUG_XV}/`, `/catalogo/${SLUG_XV}`]]) {
     const r = await pedir(ruta);
     check(r.estado === 301 && r.locacion.endsWith(destino), `${ruta} redirige (301) a la dirección actual`);
   }
@@ -236,7 +236,7 @@ async function ejecutar() {
   check(!!listadoEnBoda && !/EN: /.test(listadoEnBoda[2]) && /[A-Za-z]/.test(listadoEnBoda[2]), `un diseño sin página en inglés sale con su nombre de respaldo ("${listadoEnBoda?.[2]}")`);
 
   console.log('\nRedirecciones a la dirección en inglés');
-  for (const [ruta, destino] of [[`/en/catalogo/xv-anos/${SLUG_XV.split('/')[1]}`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`], [`/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}/`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`], [`/en/catalogo/quinceanera/${SLUG_XV_VIEJO.split('/')[1]}`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`], [`/en/catalogo/xv-anos/${SLUG_XV_VIEJO.split('/')[1]}`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`]]) {
+  for (const [ruta, destino] of [[`/en/catalogo/xv-anos/${SLUG_XV.split('/')[1]}`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`], [`/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}/`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`], [`/en/catalogo/quinceanera/${SLUG_XV_VIEJO.split('/')[1]}`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`], [`/en/catalogo/quinceanera/${SLUG_XV_VIEJO.split('/')[1]}/`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`], [`/en/catalogo/xv-anos/${SLUG_XV_VIEJO.split('/')[1]}`, `/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`]]) {
     const r = await pedir(ruta);
     check(r.estado === 301 && r.locacion.endsWith(destino), `${ruta} lleva a ${destino} (${r.estado})`);
   }

@@ -4639,7 +4639,18 @@ if (process.env.NODE_ENV === 'production') {
 
   // /catalogo/:eventType/:slug — página de producto (canonical SIN slash)
   app.get('/catalogo/:eventType/:slug', async (req, res) => {
-    if (req.path.endsWith('/')) return res.redirect(301, req.path.replace(/\/+$/, ''));
+    if (req.path.endsWith('/')) {
+      const limpia = req.path.replace(/\/+$/, '');
+      const fullSlug = `${req.params.eventType}/${req.params.slug}`;
+      let destino = limpia;
+      try {
+        const actual = db.prepare('SELECT slug FROM catalogo WHERE slug = ? AND starred = 1').get(fullSlug);
+        const movido = actual?.slug ? null : db.prepare('SELECT slug FROM catalogo WHERE old_slug = ? AND starred = 1').get(fullSlug);
+        if (actual?.slug) destino = `/catalogo/${actual.slug}`;
+        else if (movido?.slug && movido.slug !== fullSlug) destino = `/catalogo/${movido.slug}`;
+      } catch { /* sin catálogo: solo se quita la barra */ }
+      return res.redirect(301, destino);
+    }
     try {
       const fullSlug = `${req.params.eventType}/${req.params.slug}`;
       const { asegurarPerfiles } = await import('./ssr/perfilesCatalogo.js');
