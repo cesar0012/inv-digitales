@@ -107,6 +107,9 @@ async function ejecutar() {
   const ld = JSON.parse(/<script type="application\/ld\+json">([^<]*)<\/script>/.exec(es.html)[1]);
   const lista = ld['@graph'].find((n) => n['@type'] === 'ItemList');
   check(!!lista && lista.numberOfItems === 2 && lista.itemListElement[0].name === 'Vaquera' && lista.itemListElement[0].url === `${publicUrl(es.html)}/catalogo/${SLUG_XV}`, 'los datos para Google traen la lista de diseños con sus direcciones');
+  const planesApi = Object.fromEntries(JSON.parse((await pedir('/api/plans')).html).plans.map((p) => [p.plan_slug, p]));
+  const planCreativo = planesApi.creative || planesApi.creativa;
+  check(planCreativo?.plan_name === 'Plan Creativo' && planCreativo?.disenos_ia === 2 && planesApi.premium?.disenos_ia === 5, 'la API pública de planes da el nombre Creativo y los diseños con IA de cada plan (2 y 5)');
 
   console.log('\nListado en inglés');
   const en = await pedir('/en/catalogo/');
