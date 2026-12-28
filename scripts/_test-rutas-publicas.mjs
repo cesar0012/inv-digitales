@@ -204,6 +204,15 @@ async function ejecutar() {
     }
   };
   visitar(schemaXv);
+  // La página de boda también se va a traducir al publicar/cambiar sus datos,
+  // así que sus textos (con las fotos ya hechas, como quedarán al guardar)
+  // quedan en la caché de prueba desde el principio.
+  await fetch(`${servidor.baseUrl}/api/admin/catalogo/9002/screenshot`, { method: 'POST', headers: { Authorization: `Bearer ${servidor.tokenAdmin}` } });
+  const bodaConFotos = await pedir(`/catalogo/${SLUG_BODA}`);
+  const trBoda = extraerTextos(sinMarco(bodaConFotos.html));
+  [...trBoda.bloques.map((b) => b.fuente), ...trBoda.atributos.map((a) => a.fuente), ...trBoda.bloques.flatMap((b) => b.atributos.map((a) => a.fuente))].forEach((t) => textos.add(t));
+  const ldBoda = /<script type="application\/ld\+json">([^<]*)<\/script>/.exec(bodaConFotos.html);
+  if (ldBoda) visitar(JSON.parse(ldBoda[1])['@graph']);
   escribirCache(textos);
   // Sin llave de traducción (por ejemplo, se quedó sin créditos): la dirección
   // en inglés muestra la española con un aviso y sin dejarse indexar.
@@ -264,6 +273,22 @@ async function ejecutar() {
   check(conLastmod(`${base}/catalogo/xv-anos/`) && conLastmod(`${base}/en/catalogo/quinceanera/`), 'las categorías traen su última actualización');
   check(conLastmod(`${base}/catalogo/${SLUG_XV}`) && conLastmod(`${base}/en/catalogo/quinceanera/${SLUG_XV.split('/')[1]}`), 'y los diseños también');
   check(!/hreflang="(es|en)"/.test(sitemap.html), 'no quedan códigos de idioma sin región');
+
+  console.log('\nCambiar los datos de un diseño publicado prepara su página en inglés');
+  const auth = { Authorization: `Bearer ${servidor.tokenAdmin}`, 'Content-Type': 'application/json' };
+  const edit = await fetch(`${servidor.baseUrl}/api/admin/catalogo/9002/diseno`, { method: 'POST', headers: auth, body: JSON.stringify({ design_name: 'Elegante en gris y blanco' }) });
+  check(edit.status === 200, `el administrador guarda los datos del diseño de boda (${edit.status})`);
+  let enBoda = '';
+  for (let i = 0; i < 60 && !enBoda; i++) {
+    enBoda = db.prepare('SELECT product_page_en FROM catalogo WHERE id = 9002').get()?.product_page_en || '';
+    if (!enBoda) await dormir(250);
+  }
+  check(enBoda.includes('EN: '), 'la página en inglés se genera sola al guardar, sin abrir la dirección en inglés');
+  const sitemap2 = await pedir('/sitemap.xml');
+  const direcciones2 = locs(sitemap2.html);
+  const bodaRow = db.prepare('SELECT slug, slug_en FROM catalogo WHERE id = 9002').get();
+  const enBodaUrl = `${base}/en/catalogo/wedding/${String(bodaRow.slug_en || bodaRow.slug).split('/').filter(Boolean).pop()}`;
+  check(direcciones2.includes(`${base}/catalogo/${bodaRow.slug}`) && direcciones2.includes(enBodaUrl), 'y el sitemap ya incluye las dos versiones del diseño de boda');
   // Para revisar un fallo a mano: DUMP=<carpeta> deja aquí las páginas tal como salieron.
   if (process.env.DUMP) {
     mkdirSync(process.env.DUMP, { recursive: true });

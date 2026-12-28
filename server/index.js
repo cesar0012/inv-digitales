@@ -2340,6 +2340,21 @@ app.delete('/api/admin/catalogo/:id', adminMiddleware, (req, res) => {
   res.json({ success: true });
 });
 
+// La página en inglés se prepara sola en segundo plano al publicar o al
+// cambiar los datos de un diseño publicado. Así entra al sitemap en los dos
+// idiomas sin esperar a que alguien abra por primera vez la dirección en
+// inglés; si falla (por ejemplo, sin llave de Google), se genera igual que
+// antes en la primera visita a esa dirección.
+const prepararPaginaEn = (id) => {
+  import('./ssr/paginaEnCatalogo.js')
+    .then(({ asegurarPaginaEnDeCatalogo }) => asegurarPaginaEnDeCatalogo(db, id, { publicUrl: getPublicUrl() }))
+    .then((r) => {
+      if (r?.actualizada) console.log(`[CATALOGO-EN] Página EN lista al publicar: ${r.slug} (${r.traducidos} textos)`);
+      else if (r?.completo === false) console.log(`[CATALOGO-EN] Página EN pendiente para ${r.slug}: sin traducción disponible`);
+    })
+    .catch((error) => console.warn(`[CATALOGO-EN] No se pudo preparar la página EN del diseño ${id}:`, error.message));
+};
+
 // POST /api/admin/catalogo/:id/generate-seo — publica la página de producto
 // del diseño. Todo sale de su perfil, leído de la demo: el evento, el tema,
 // los colores, la dirección, el título, el encabezado y la descripción. Ya no
@@ -2426,6 +2441,7 @@ app.post('/api/admin/catalogo/:id/generate-seo', adminMiddleware, async (req, re
     // Avisos de la demo (textos de otro evento, en inglés, de otro diseño): la
     // página ya está publicada; el administrador los ve para corregir la demo.
     res.json({ success: true, slug: finalSlug, avisos: publicado.avisos });
+    prepararPaginaEn(id);
   } catch (error) {
     console.error('❌ Error generando SEO:', error);
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Error al generar landing page SEO', details: error.message });
@@ -2525,6 +2541,9 @@ app.post('/api/admin/catalogo/:id/diseno', adminMiddleware, async (req, res) => 
       theme: resultado.perfil.theme.key,
       design_name: resultado.perfil.design_name
     });
+    // Si el diseño ya estaba publicado, su página en inglés cambió de huella:
+    // se vuelve a preparar en segundo plano para que no salga del sitemap.
+    prepararPaginaEn(id);
   } catch (error) {
     console.error('[PERFIL] Error confirmando el diseño:', error);
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Error confirmando los datos del diseño' });
@@ -2584,6 +2603,7 @@ app.post('/api/admin/catalogo/:id/build-profile', adminMiddleware, async (req, r
     const fallos = uniquenessGate(candidata, publicadas);
 
     res.json({ success: true, perfil, slug: slugFinal, oldSlugs, uniqueness: { fallos, pasa: fallos.length === 0 } });
+    prepararPaginaEn(id);
   } catch (error) {
     console.error('[PERFIL] Error:', error);
     res.status(500).json({ error: 'Error construyendo el perfil', details: error.message });
