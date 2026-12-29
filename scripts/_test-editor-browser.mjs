@@ -238,6 +238,13 @@ async function ejecutar() {
   check(await capturarPanel('shots-review/editor-apariencia-celular.png', 390), 'captura del panel en celular');
   await page.setViewport({ width: 1366, height: 900 });
 
+  // Las ediciones de las pruebas anteriores ya quedaron como borrador pendiente:
+  // se descarta para empezar el caso de sesión vencida sin cambios guardados.
+  await fetch(`${BASE}/api/invitations/${servidor.usuarioId}/editor_test.html/draft`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+
   console.log('\nLa sesión vence mientras la persona trabaja en el editor:');
   {
     // La página de planes es de otro sitio: se intercepta para saber con certeza

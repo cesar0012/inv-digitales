@@ -18,7 +18,7 @@ import {
 } from './editor/elementEdit';
 import { analizarFuentes, cssDeFuentes, conFuentes, leerFuentes, ponerFuentesEnDocumento, type FuentesElegidas } from './editor/fuentes';
 import { coloresDeDisenoEnCodigo } from './editor/paleta';
-import { consumeCredit, saveInvitation, updateInvitationContent, getInvitationContent, getInvitationLink, getDefaultFonts, getUser, getPublicUrl, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
+import { consumeCredit, saveInvitation, saveInvitationDraft, updateInvitationContent, getInvitationContentDetailed, getInvitationLink, getDefaultFonts, getUser, getPublicUrl, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
 import { festejadosDe } from '../services/publicUrl';
 import { InvitationReady } from './InvitationReady';
 import { ReplaceInvitationNotice } from './ReplaceInvitationNotice';
@@ -125,12 +125,21 @@ export const EditorView: React.FC = () => {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showUnsavedModal, setShowUnsavedModal] = useState(false);
+  // Categoría real de la invitación abierta: borrador (aún sin guardar),
+  // guardada (privada) o destacada (is_active = 1, la única pública).
+  const [estadoInvitacion, setEstadoInvitacion] = useState<'draft' | 'saved' | 'featured'>('draft');
   // Invitación creada durante esta visita (todavía sin nombre de archivo en la
   // dirección), su enlace público y la pantalla "Invitación lista".
   const [archivoCreado, setArchivoCreado] = useState<string | null>(null);
   const [enlacePublico, setEnlacePublico] = useState<string | null>(null);
   const [invitacionLista, setInvitacionLista] = useState(false);
   const [mostrarCompartir, setMostrarCompartir] = useState(false);
+  // Archivo actual aunque la dirección aún no cambie (replaceState no refresca
+  // los parámetros de React Router). Se usa para el autoguardado de borrador.
+  const archivoActualRef = useRef<string | null>(null);
+  // Último HTML que el servidor ya tiene como borrador (o versión guardada).
+  const ultimoEnviadoBorradorRef = useRef('');
+  const borradorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Cuando el asistente entrega el diseño, se guarda solo en cuanto cargue.
   const guardarAlCargarRef = useRef(false);
   // Nombres de los festejados tal como los trae el asistente: con ellos se
@@ -245,7 +254,10 @@ export const EditorView: React.FC = () => {
 
   useEffect(() => {
     if (filename) {
+      archivoActualRef.current = decodeURIComponent(filename);
       loadExistingInvitation(filename);
+    } else {
+      archivoActualRef.current = null;
     }
     
     // Verificar si viene del catálogo
@@ -319,13 +331,30 @@ export const EditorView: React.FC = () => {
     };
     cargarPagina(newPage);
     setHasStarted(true);
+    archivoActualRef.current = null;
+    ultimoEnviadoBorradorRef.current = '';
+    setEstadoInvitacion('draft');
+    setHasUnsavedChanges(false);
+    // Personalizar una plantilla del catálogo también se guarda como borrador
+    // en cuanto carga: si se cierra el editor, no se pierde lo que se iba a editar.
+    guardarAlCargarRef.current = true;
   };
 
   const loadExistingInvitation = async (filename: string) => {
     setIsLoadingFile(true);
     try {
       const decodedFilename = decodeURIComponent(filename);
-      const htmlContent = await getInvitationContent(decodedFilename, userId, token);
+      const detalle = await getInvitationContentDetailed(decodedFilename, userId, token);
+      const htmlContent = detalle.html;
+      // La invitación abre con su borrador más reciente si existe, pero su
+      // categoría sigue siendo la guardada/destacada (el borrador queda
+      // pendiente hasta pulsar "Guardar").
+      const codigoNormalizado = normalizeEditableIds(htmlContent);
+      setEstadoInvitacion(detalle.isTemplate ? 'draft' : detalle.isActive ? 'featured' : detalle.status === 'draft' ? 'draft' : 'saved');
+      setHasUnsavedChanges(detalle.hasDraft);
+      // El editor trabaja con el HTML normalizado: si se compara con el texto
+      // crudo, el autoguardado cree que hay cambios sin que la persona edite.
+      ultimoEnviadoBorradorRef.current = codigoNormalizado;
       
       // recuperar paleta previa si el archivo trae el bloque de overrides
       try {
@@ -361,7 +390,7 @@ export const EditorView: React.FC = () => {
         id: 'home-' + Date.now(),
         name: 'Inicio',
         path: 'index.html',
-        code: normalizeEditableIds(htmlContent),
+        code: codigoNormalizado,
         isCreated: true
       };
       cargarPagina(newPage);
@@ -467,7 +496,13 @@ export const EditorView: React.FC = () => {
     };
     cargarPagina(newPage);
     setExistingMetadata(null);
+    archivoActualRef.current = null;
+    ultimoEnviadoBorradorRef.current = '';
+    setEstadoInvitacion('draft');
     setHasUnsavedChanges(true);
+    // Cualquier diseño recién generado (asistente o modo clásico) se guarda
+    // como borrador en cuanto carga: si se cierra el editor, no se pierde.
+    guardarAlCargarRef.current = true;
     setEditorConfig(prev => ({
       ...prev,
       fontBase: prev.fontBase || globalFontsRef.current.fontBase,
@@ -836,6 +871,34 @@ export const EditorView: React.FC = () => {
   // palabras del editor calculan sus opciones a partir del diseño real.
   const measureElement = useCallback((geminiId: string): MetricasElemento | null => previewRef.current?.measureElement(geminiId) ?? null, []);
 
+  // Elegir un elemento desde el panel: se resalta y la vista previa se mueve
+  // hasta él (aunque ya estuviera elegido, para volver a mostrarlo).
+  const handleSelectElementFromPanel = useCallback((elemento: EditableElement) => {
+    setSelectedElement(prev => prev?.geminiId === elemento.geminiId ? prev : {
+      tagName: elemento.tagName,
+      geminiId: elemento.geminiId,
+      content: elemento.content,
+      fullHtml: '',
+      src: elemento.src,
+      href: elemento.href,
+      texto: elemento.textContent
+    });
+    previewRef.current?.revealElement(elemento.geminiId);
+  }, []);
+
+  // Tocar el encabezado de una sección del panel lleva la vista previa a esa
+  // sección (y la resalta).
+  const handleSelectSectionFromPanel = useCallback((moduleId: string) => {
+    if (!moduleId) return;
+    setSelectedElement(prev => prev?.geminiId === moduleId ? prev : {
+      tagName: 'SECTION',
+      geminiId: moduleId,
+      content: '',
+      fullHtml: ''
+    });
+    previewRef.current?.revealElement(moduleId);
+  }, []);
+
   // Un cambio hecho en el panel. Se aplica en dos documentos: el que se guarda
   // (el código de la invitación) y el que la persona está viendo. En los dos se
   // cambia solo ese elemento: reinterpretar la invitación completa en cada
@@ -990,39 +1053,95 @@ export const EditorView: React.FC = () => {
     };
   }, [hasStarted]);
 
+  const archivoDeTrabajo = (): string | null =>
+    archivoActualRef.current || archivoCreado || (filename ? decodeURIComponent(filename) : null);
+
+  /** Guarda el estado actual como borrador, sin tocar lo guardado ni lo público. */
+  const guardarBorradorActual = async (
+    html?: string,
+    archivoForzado?: string | null,
+    { forzar = false }: { forzar?: boolean } = {}
+  ): Promise<boolean> => {
+    const htmlAGuardar = html ?? codigoRef.current;
+    const archivoAGuardar = archivoForzado ?? archivoDeTrabajo();
+    if (!htmlAGuardar || !archivoAGuardar) return false;
+    if (!forzar && htmlAGuardar === ultimoEnviadoBorradorRef.current) return true;
+    try {
+      await saveInvitationDraft(userId, archivoAGuardar, htmlAGuardar, token, editorConfig.eventType);
+      ultimoEnviadoBorradorRef.current = htmlAGuardar;
+      return true;
+    } catch (error: any) {
+      // Una plantilla del catálogo aún no tiene fila propia; al guardarla se
+      // crea como nueva. Los demás errores se registran sin interrumpir la edición.
+      const mensaje = String(error?.message || '');
+      if (!/no encontrada|no existe|bid|plan/i.test(mensaje)) {
+        console.warn('No se pudo guardar el borrador automático:', mensaje);
+      }
+      return false;
+    }
+  };
+
   /**
-   * Guarda la invitación. Si ya existe (se abrió desde el panel o se creó en
-   * esta visita) se actualiza; si es nueva, se crea: ahí recibe su enlace
-   * público y se muestra la pantalla "Invitación lista". Con `automatico` no se
-   * avisa con un aviso bloqueante: es el guardado que se hace solo cuando el
-   * asistente entrega el diseño.
+   * Guarda la invitación.
    *
-   * Crear una invitación publica su enlace y retira el que el plan tenía
-   * publicado. Por eso, si ya hay uno, primero se pregunta (avisoReemplazo) y
-   * se guarda de verdad con `reemplazoConfirmado`.
+   * - `automatico`: el diseño recién generado se crea como BORRADOR (nunca se
+   *   pierde, aunque la persona cierre sin tocar Guardar).
+   * - Guardar normal: confirma lo guardado (si aún era borrador pasa a
+   *   guardada). No reemplaza el enlace público de otra invitación.
+   * - `publicar` / `reemplazoConfirmado`: además la vuelve la DESTACADA del
+   *   plan, reemplazando el enlace público anterior.
    */
-  const guardarInvitacion = async ({ automatico = false, reemplazoConfirmado = false } = {}) => {
-    if (code.length === 0) return;
-    const archivo = filename || archivoCreado;
+  const guardarInvitacion = async ({
+    automatico = false,
+    reemplazoConfirmado = false,
+    publicar = false,
+    mensajeExito
+  }: { automatico?: boolean; reemplazoConfirmado?: boolean; publicar?: boolean; mensajeExito?: string } = {}): Promise<boolean> => {
+    const htmlActual = codigoRef.current || code;
+    if (htmlActual.length === 0) return false;
+    const archivo = archivoDeTrabajo();
     // Same plan the wizard charged (effectivePurchaseId), so a paid creation can always be saved.
     if (!effectivePurchaseId && !archivo) {
       if (!automatico) alert('Para guardar esta invitación necesitas un plan activo.');
-      return;
+      return false;
     }
-  
+
+    if (borradorTimerRef.current) {
+      clearTimeout(borradorTimerRef.current);
+      borradorTimerRef.current = null;
+    }
+
     setIsGenerating(true);
-    setGeneratingMessage(automatico ? 'Guardando tu invitación...' : 'Guardando Invitación...');
-    
+    setGeneratingMessage(automatico ? 'Guardando tu borrador...' : 'Guardando Invitación...');
+
     try {
-      const metadata = buildMetadataFromHTML(code, existingMetadata, editorConfig);
-      const htmlWithMetadata = injectMetadata(code, metadata);
-      
+      const metadata = buildMetadataFromHTML(htmlActual, existingMetadata, editorConfig);
+      const htmlWithMetadata = injectMetadata(htmlActual, metadata);
+
+      if (automatico) {
+        const creada = await saveInvitation(
+          htmlWithMetadata,
+          editorConfig.eventType,
+          effectivePurchaseId,
+          token,
+          festejadosParaElEnlace(),
+          { draft: true }
+        );
+        adoptarInvitacionCreada(creada, { estado: 'draft', mostrarLista: false });
+        ultimoEnviadoBorradorRef.current = htmlActual;
+        setHasUnsavedChanges(false);
+        return true;
+      }
+
       // Una plantilla abierta desde el catálogo ("Personalizar esta invitación")
       // todavía no es del usuario: no se actualiza, se guarda como nueva.
       let seActualiza = false;
+      let resultado: { id?: number; status?: 'draft' | 'saved'; is_active?: number; slug?: string; publicUrl?: string } | null = null;
       if (archivo) {
         try {
-          await updateInvitationContent(userId, archivo, htmlWithMetadata, token);
+          resultado = await updateInvitationContent(userId, archivo, htmlWithMetadata, token, {
+            publish: publicar || reemplazoConfirmado
+          });
           seActualiza = true;
         } catch (error: any) {
           if (error?.code !== CODIGO_PLANTILLA_CATALOGO) throw error;
@@ -1030,47 +1149,94 @@ export const EditorView: React.FC = () => {
       }
 
       if (seActualiza) {
-        setSuccessMessage('Invitación actualizada correctamente');
-        setTimeout(() => setSuccessMessage(null), 5000);
-      } else {
-        const enlaceAnterior = reemplazoConfirmado ? null : await enlacePublicadoDelPlan();
-        if (enlaceAnterior) {
-          // Queda sin guardar hasta que la persona decida.
-          setAvisoReemplazo({ enlaceAnterior });
-          return;
+        ultimoEnviadoBorradorRef.current = htmlActual;
+        setHasUnsavedChanges(false);
+        const activa = !!resultado?.is_active;
+        if (activa) {
+          setEstadoInvitacion('featured');
+          if (resultado?.publicUrl) setEnlacePublico(resultado.publicUrl);
+          if (publicar || reemplazoConfirmado) {
+            setInvitacionLista(true);
+          } else {
+            setSuccessMessage('Invitación actualizada correctamente');
+            setTimeout(() => setSuccessMessage(null), 5000);
+          }
+        } else {
+          setEstadoInvitacion('saved');
+          setSuccessMessage(mensajeExito || 'Invitación guardada correctamente');
+          setTimeout(() => setSuccessMessage(null), 5000);
         }
-        // Con los nombres de los festejados el enlace dice "boda-de-ana-y-luis-7k2q".
-        const creada = await saveInvitation(htmlWithMetadata, editorConfig.eventType, effectivePurchaseId, token, festejadosParaElEnlace());
-        adoptarInvitacionCreada(creada);
+      } else {
+        // Invitación nueva (p. ej. plantilla del catálogo). Sin publicar queda
+        // guardada en privado; con publicar reemplaza a la destacada.
+        const activar = publicar || reemplazoConfirmado;
+        const creada = await saveInvitation(
+          htmlWithMetadata,
+          editorConfig.eventType,
+          effectivePurchaseId,
+          token,
+          festejadosParaElEnlace(),
+          { activate: activar }
+        );
+        adoptarInvitacionCreada(creada, { estado: activar ? 'featured' : 'saved', mostrarLista: activar });
+        ultimoEnviadoBorradorRef.current = htmlActual;
+        setHasUnsavedChanges(false);
+        if (!activar) {
+          setSuccessMessage(mensajeExito || 'Invitación guardada correctamente');
+          setTimeout(() => setSuccessMessage(null), 5000);
+        }
       }
-      setHasUnsavedChanges(false);
+      return true;
     } catch (error: any) {
       console.error('Error al guardar invitación:', error?.message || error);
       const motivo = error?.message || 'Error al guardar la invitación';
-      alert(automatico ? `No se pudo guardar sola tu invitación: ${motivo}\n\nToca "Guardar" para no perderla.` : motivo);
+      alert(automatico ? `No se pudo guardar solo tu borrador: ${motivo}\n\nToca "Guardar" para no perderlo.` : motivo);
+      return false;
     } finally {
       setIsGenerating(false);
     }
   };
-  const handleSaveInvitation = () => guardarInvitacion();
 
   /**
-   * Enlace que este plan ya tiene publicado, o `null` si no hay ninguno. Se
-   * pregunta al servidor: los datos de la sesión no cambian al crear
-   * invitaciones, y en una misma visita se puede crear más de una.
+   * Botón "Guardar": si es un borrador y el plan ya tiene otra invitación
+   * destacada, se ofrecen las dos salidas claras: Guardar (privada, sin tocar
+   * el enlace público) o Guardar y reemplazar (destacar la nueva).
    */
-  const enlacePublicadoDelPlan = async (): Promise<string | null> => {
+  const handleSaveInvitation = async () => {
+    if (estadoInvitacion === 'draft' && effectivePurchaseId) {
+      const activa = await destacadaDelPlan();
+      const archivo = archivoDeTrabajo();
+      if (activa && activa.filename !== archivo) {
+        setAvisoReemplazo({ enlaceAnterior: activa.publicUrl });
+        return;
+      }
+    }
+    await guardarInvitacion();
+  };
+
+  /**
+   * Invitación destacada actual del plan (o `null` si no hay ninguna). Se
+   * pregunta al servidor: los datos de la sesión no cambian mientras se edita.
+   */
+  const destacadaDelPlan = async (): Promise<{ filename: string; publicUrl: string } | null> => {
     try {
       const datos = await getUser(userId, token || '');
       const plan = datos.plans?.find((p) => String(p.purchase_id) === String(effectivePurchaseId));
       const publicada = plan?.plan_invitations?.find((inv) => inv.is_active);
-      return publicada ? publicada.publicUrl || getPublicUrl(publicada.slug) : null;
+      return publicada ? {
+        filename: publicada.filename,
+        publicUrl: publicada.publicUrl || getPublicUrl(publicada.slug)
+      } : null;
     } catch {
       // Sin respuesta del servidor se mira el enlace que trae la sesión.
       const anterior = activePlan?.active_invitation;
-      return anterior ? anterior.public_url || getPublicUrl(anterior.slug) : null;
+      return anterior ? {
+        filename: anterior.filename,
+        publicUrl: anterior.public_url || getPublicUrl(anterior.slug)
+      } : null;
     }
   };
+  const enlacePublicadoDelPlan = async (): Promise<string | null> => (await destacadaDelPlan())?.publicUrl || null;
 
   /** Nombres para el enlace: los del asistente si los hay; si no, los de los datos del evento. */
   const festejadosParaElEnlace = (): string[] => {
@@ -1080,25 +1246,82 @@ export const EditorView: React.FC = () => {
 
   /**
    * La invitación recién creada pasa a ser la del editor: los siguientes
-   * guardados la actualizan (no crean otra), la dirección del navegador es la
-   * de siempre (para recargar o volver más tarde) y se muestra su enlace.
+   * guardados la actualizan (no crean otra) y la dirección del navegador es la
+   * de siempre (para recargar o volver más tarde). Solo si queda destacada se
+   * muestra su enlace público.
    */
-  const adoptarInvitacionCreada = (creada: { filename: string; publicUrl: string }) => {
+  const adoptarInvitacionCreada = (
+    creada: { filename: string; publicUrl: string },
+    { estado = 'draft', mostrarLista = false }: { estado?: 'draft' | 'saved' | 'featured'; mostrarLista?: boolean } = {}
+  ) => {
     festejadosDelAsistenteRef.current = [];
     setAvisoReemplazo(null);
     setArchivoCreado(creada.filename);
-    setEnlacePublico(creada.publicUrl);
+    archivoActualRef.current = creada.filename;
+    ultimoEnviadoBorradorRef.current = codigoRef.current;
+    setEstadoInvitacion(estado);
+    setEnlacePublico(estado === 'featured' ? creada.publicUrl : null);
     const params = purchaseId ? `?purchaseId=${encodeURIComponent(purchaseId)}` : '';
     try {
       window.history.replaceState(window.history.state, '', `/editor/${encodeURIComponent(creada.filename)}${params}`);
     } catch { /* el navegador no lo permite: se sigue guardando igual */ }
-    setInvitacionLista(true);
+    if (mostrarLista) setInvitacionLista(true);
   };
 
-  // Guardado automático: el diseño del asistente ya se pagó con una generación;
-  // en cuanto está en el editor se guarda, para que no se pierda si la persona
-  // cierra sin tocar "Guardar". (Si el plan ya tiene una invitación publicada,
-  // en vez de guardar sola se pregunta: ver guardarInvitacion.)
+  // Guardado automático del borrador: tras cada cambio se envía una copia al
+  // servidor (y al salir/ocultar la pestaña se intenta de inmediato). Así una
+  // invitación generada nunca se pierde, aunque no se haya tocado "Guardar".
+  useEffect(() => {
+    if (!hasStarted || !userId || !code) return;
+    const archivo = archivoDeTrabajo();
+    if (!archivo) return;
+    if (code === ultimoEnviadoBorradorRef.current) return;
+    if (!hasUnsavedChanges && estadoInvitacion !== 'draft') return;
+    if (borradorTimerRef.current) clearTimeout(borradorTimerRef.current);
+    borradorTimerRef.current = setTimeout(() => {
+      borradorTimerRef.current = null;
+      guardarBorradorActual(codigoRef.current, archivoDeTrabajo());
+    }, 1200);
+    return () => {
+      if (borradorTimerRef.current) {
+        clearTimeout(borradorTimerRef.current);
+        borradorTimerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, hasStarted, hasUnsavedChanges, estadoInvitacion, userId, token, filename, archivoCreado]);
+
+  // Al cerrar la pestaña, cambiar de aplicación o apagar el equipo: se manda el
+  // borrador pendiente con sendBeacon (sobrevive a la navegación). El guardado
+  // periódico anterior cubre el resto.
+  useEffect(() => {
+    const enviarPendiente = () => {
+      const archivo = archivoDeTrabajo();
+      const html = codigoRef.current;
+      if (!archivo || !html || html === ultimoEnviadoBorradorRef.current) return;
+      try {
+        const body = new Blob([JSON.stringify({ htmlContent: html, eventType: editorConfig.eventType })], { type: 'application/json' });
+        navigator.sendBeacon?.(
+          `/api/invitations/${encodeURIComponent(userId)}/${encodeURIComponent(archivo)}/draft`,
+          body
+        );
+        ultimoEnviadoBorradorRef.current = html;
+      } catch { /* sin sendBeacon: queda el guardado periódico */ }
+    };
+    const alOcultar = () => { if (document.visibilityState === 'hidden') enviarPendiente(); };
+    window.addEventListener('pagehide', enviarPendiente);
+    document.addEventListener('visibilitychange', alOcultar);
+    return () => {
+      enviarPendiente();
+      window.removeEventListener('pagehide', enviarPendiente);
+      document.removeEventListener('visibilitychange', alOcultar);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, token, filename, archivoCreado, editorConfig.eventType]);
+
+  // Guardado automático inicial: el diseño del asistente (o la plantilla del
+  // catálogo) ya se pagó; se crea como borrador en cuanto carga para que no se
+  // pierda si la persona cierra sin tocar "Guardar".
   useEffect(() => {
     if (!guardarAlCargarRef.current || !hasStarted || code.length === 0) return;
     guardarAlCargarRef.current = false;
@@ -1106,6 +1329,41 @@ export const EditorView: React.FC = () => {
     guardarInvitacion({ automatico: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasStarted, code]);
+
+  /** Salir del editor sin perder nada: el estado actual queda como borrador. */
+  const salirComoBorrador = async () => {
+    if (borradorTimerRef.current) {
+      clearTimeout(borradorTimerRef.current);
+      borradorTimerRef.current = null;
+    }
+    const archivo = archivoDeTrabajo();
+    // Si ya estaba guardada/destacada y no hay cambios pendientes, salir no
+    // necesita crear una copia como borrador: la invitación ya está a salvo.
+    const yaGuardadaSinCambios = estadoInvitacion !== 'draft'
+      && !hasUnsavedChanges
+      && codigoRef.current === ultimoEnviadoBorradorRef.current;
+    let ok = yaGuardadaSinCambios;
+    if (!ok && archivo) ok = await guardarBorradorActual(codigoRef.current, archivo, { forzar: true });
+    if (!ok && estadoInvitacion === 'draft' && effectivePurchaseId) {
+      // Plantilla del catálogo aún sin fila propia: se crea como borrador nuevo.
+      ok = await guardarInvitacion({ automatico: true });
+    }
+    if (ok) {
+      setShowUnsavedModal(false);
+      navigate('/');
+    } else {
+      alert('No se pudo guardar tu borrador. Revisa tu conexión e inténtalo de nuevo.');
+    }
+  };
+
+  /** Guardar (privada) o guardar y reemplazar (destacada) antes de salir. */
+  const salirGuardando = async (publicar: boolean) => {
+    const ok = await guardarInvitacion({ publicar, reemplazoConfirmado: publicar });
+    if (ok) {
+      setShowUnsavedModal(false);
+      navigate('/');
+    }
+  };
 
   if (isLoadingFile) {
     return (
@@ -1303,6 +1561,8 @@ export const EditorView: React.FC = () => {
           onCompartir={enlacePublico ? () => setMostrarCompartir(true) : undefined}
           selectedElementId={selectedElement?.geminiId || null}
           onUpdateElement={handleUpdateElement}
+          onSelectElement={handleSelectElementFromPanel}
+          onSelectSection={handleSelectSectionFromPanel}
           onClearSelection={() => setSelectedElement(null)}
           isSelectionMode={isSelectionMode}
           onToggleSelectionMode={() => setIsSelectionMode(!isSelectionMode)}
@@ -1315,6 +1575,7 @@ export const EditorView: React.FC = () => {
           onUpdateCountdown={handleUpdateCountdown}
           hasCode={code.length > 0}
           hasUnsavedChanges={hasUnsavedChanges}
+          estadoInvitacion={estadoInvitacion}
           onNavigateHome={() => setShowUnsavedModal(true)}
           iterationAvailable={iterationAvailable}
           isModuleSelectionMode={isModuleSelectionMode}
@@ -1457,52 +1718,65 @@ export const EditorView: React.FC = () => {
       {mostrarCompartir && enlacePublico && (
         <ShareModal publicUrl={enlacePublico} eventType={editorConfig.eventType} onClose={() => setMostrarCompartir(false)} />
       )}
-      {/* Un diseño nuevo va a reemplazar el enlace publicado: se decide aquí. */}
+      {/* Un borrador con el plan ya destacado: Guardar (sin reemplazar) o Guardar y reemplazar. */}
       {avisoReemplazo && (
         <ReplaceInvitationNotice
           enlaceAnterior={avisoReemplazo.enlaceAnterior}
-          onReemplazar={() => { setAvisoReemplazo(null); guardarInvitacion({ reemplazoConfirmado: true }); }}
+          onGuardar={() => { setAvisoReemplazo(null); guardarInvitacion({ publicar: false }); }}
+          onReemplazar={() => { setAvisoReemplazo(null); guardarInvitacion({ publicar: true, reemplazoConfirmado: true }); }}
           onSeguirSinGuardar={() => setAvisoReemplazo(null)}
         />
       )}
 
       {showUnsavedModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-md mx-4 bg-white rounded-2xl shadow-2xl overflow-hidden">
-            <div className="px-6 py-5 border-b border-gray-100 bg-gradient-to-r from-red-50 to-pink-50">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-gradient-to-br from-red-400 to-pink-500 rounded-xl flex items-center justify-center">
-                  <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-                  </svg>
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold text-gray-800">¿Salir sin guardar?</h2>
-                  <p className="text-sm text-gray-500">Tienes cambios sin guardar</p>
-                </div>
-              </div>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="salir-editor-titulo">
+          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden border border-pink-100">
+            <div className="px-6 py-5 border-b border-pink-100 bg-pink-50 text-center">
+              <h2 id="salir-editor-titulo" className="font-display text-2xl font-semibold text-gray-800">¿Salir del editor?</h2>
+              <p className="text-sm text-gray-500 mt-1">Tu invitación se guarda como borrador automáticamente. No se pierde nada.</p>
             </div>
-            <div className="px-6 py-4">
-              <p className="text-sm text-gray-600">
-                Si sales ahora perderás la invitación generada y el crédito consumido. ¿Estás seguro de que quieres salir?
-              </p>
+            <div className="px-6 py-5 space-y-2 text-sm text-gray-600">
+              <p><span className="font-semibold text-gray-800">Guardar</span> la deja en tus invitaciones guardadas (solo tú la ves).</p>
+              <p><span className="font-semibold text-gray-800">Guardar y reemplazar</span> la destaca y reemplaza el enlace público actual.</p>
+              <p><span className="font-semibold text-gray-800">Guardar como borrador</span> conserva el estado actual para continuar después desde Borradores.</p>
             </div>
-            <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
+            <div className="px-6 py-4 border-t border-pink-100 bg-pink-50 flex flex-col-reverse gap-2">
               <button
+                type="button"
                 onClick={() => setShowUnsavedModal(false)}
-                className="px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white rounded-xl font-medium transition-colors text-sm shadow-sm"
+                disabled={isGenerating}
+                className="w-full px-4 py-2.5 bg-white border border-pink-200 text-gray-600 hover:bg-pink-50 rounded-xl font-medium transition-colors text-sm disabled:opacity-50"
               >
-                Quedarse
+                Seguir editando
               </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => salirGuardando(false)}
+                  disabled={isGenerating}
+                  className="w-full px-4 py-2.5 bg-white border border-pink-300 text-pink-700 hover:bg-pink-50 rounded-xl font-semibold transition-colors text-sm disabled:opacity-50"
+                >
+                  Guardar
+                </button>
+                {estadoInvitacion !== 'featured' && (
+                  <button
+                    type="button"
+                    onClick={() => salirGuardando(true)}
+                    disabled={isGenerating}
+                    className="w-full px-4 py-2.5 bg-pink-600 hover:bg-pink-700 text-white rounded-xl font-semibold transition-colors text-sm shadow-sm disabled:opacity-50"
+                  >
+                    Guardar y reemplazar
+                  </button>
+                )}
+              </div>
               <button
-                onClick={() => {
-                  setShowUnsavedModal(false);
-                  setHasUnsavedChanges(false);
-                  navigate('/');
-                }}
-                className="px-4 py-2 bg-gray-100 text-gray-600 hover:bg-gray-200 rounded-xl font-medium transition-colors text-sm"
+                type="button"
+                onClick={salirComoBorrador}
+                disabled={isGenerating}
+                autoFocus
+                className={`w-full px-4 py-2.5 rounded-xl font-semibold transition-colors text-sm disabled:opacity-50 ${estadoInvitacion === 'featured' ? 'bg-pink-600 hover:bg-pink-700 text-white shadow-sm' : 'bg-white border border-pink-200 text-gray-700 hover:bg-pink-50'}`}
               >
-                Salir sin guardar
+                Guardar como borrador y salir
               </button>
             </div>
           </div>

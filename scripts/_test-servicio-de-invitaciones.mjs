@@ -486,7 +486,7 @@ try {
     const planPanel = panel.cuerpo?.plans?.find((p) => p.purchase_id === COMPRAS.SIN_PUBLICAR);
     const enlace = await pedir('GET', '/sin-publicar-9005', { crudo: true });
     check(plan.active_invitation === null && plan.has_invitation === false && plan.plan_invitations.length === 1 && plan.plan_invitations[0].is_active === 0 && plan.plan_invitations[0].location_name === LUGAR && enlace.estado === 404, 'una compra con un diseño pero ninguno publicado devuelve la activa en null (su enlace no abre) y el diseño con is_active 0', JSON.stringify(plan));
-    check(planPanel?.active_invitation?.slug === 'sin-publicar-9005', 'el panel conserva su respaldo para esa compra, como hasta ahora', JSON.stringify(planPanel?.active_invitation?.slug));
+    check(planPanel?.active_invitation === null && planPanel?.plan_invitations?.some((inv) => inv.slug === 'sin-publicar-9005' && inv.is_active === 0), 'el panel tampoco presenta una guardada como destacada: la lista en su sección privada', JSON.stringify(planPanel?.active_invitation?.slug ?? null));
   }
 
   // d) Cambiar la activa: las tres rutas cambian juntas y la otra compra no se toca.

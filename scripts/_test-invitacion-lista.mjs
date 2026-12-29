@@ -14,6 +14,8 @@
 //   node scripts/_test-invitacion-lista.mjs
 import puppeteer from 'puppeteer';
 import Database from 'better-sqlite3';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { iniciarServidorDePrueba } from './_test-helpers/servidor-de-prueba.mjs';
 
 const servidor = await iniciarServidorDePrueba();
@@ -59,7 +61,7 @@ async function ejecutar() {
       return q.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ html: DISENO }) });
     }
     if (q.url().includes('/api/invitations') && q.method() === 'POST') peticiones.push('crear');
-    if (q.url().includes('/api/invitations/') && q.method() === 'PUT') peticiones.push('actualizar');
+    if (q.url().includes('/api/invitations/') && q.method() === 'PUT') peticiones.push(q.url().includes('/draft') ? 'borrador' : 'actualizar');
     q.continue();
   });
   await page.setCookie({ name: 'auth_token', value: servidor.token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' });
@@ -113,29 +115,62 @@ async function ejecutar() {
   // El botón final se activa cuando el diseño ya está listo (aquí: al instante).
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.includes('Abrir en el editor') && !b.disabled), { timeout: 60000 });
   await dormir(1200);
+  const abrirSalida = async () => {
+    await page.evaluate(() => document.querySelector('.w-80 button[title="Ir al Dashboard"]')?.click());
+    await page.waitForFunction(() => !!document.querySelector('#salir-editor-titulo'), { timeout: 15000 });
+    await dormir(200);
+  };
+  const botonSalida = (texto) => page.evaluate((t) => {
+    const modal = document.querySelector('[role="dialog"][aria-labelledby="salir-editor-titulo"]');
+    const b = modal && [...modal.querySelectorAll('button')].find((x) => x.innerText.trim() === t);
+    if (!b) return false;
+    b.click(); return true;
+  }, texto);
   const generacionesAntes = peticiones.filter((p) => p === 'generate-html').length;
   await tocar('Abrir en el editor', false);
-  await page.waitForFunction(() => !!document.querySelector('#invitacion-lista-titulo'), { timeout: 60000 });
-  await dormir(500);
+  await esperarTexto('Módulos');
+  await page.waitForFunction(() => /\/editor\/invitation_\d+\.html/.test(location.pathname), { timeout: 30000 });
+  await dormir(600);
 
-  console.log('\nGuardado automático y pantalla "Invitación lista"');
-  check(peticiones.includes('crear') && peticiones.filter((p) => p === 'crear').length === 1, 'al terminar el asistente la invitación se crea sola (una sola vez)');
+  console.log('\nGuardado automático como BORRADOR');
+  check(peticiones.includes('crear') && peticiones.filter((p) => p === 'crear').length === 1, 'al terminar el asistente la invitación se crea sola como borrador (una sola vez)');
   check(generacionesAntes >= 1, `…y no hizo falta pedir otra generación (${generacionesAntes} en todo el recorrido)`);
-  const enlace = await enlaceDeLaPantalla();
-  check(/^boda-de-ana-y-luis-[0-9a-z]{4}$/.test(slugDe(enlace)), `el enlace lleva el evento y los nombres (${enlace})`);
-  check(/\/editor\/invitation_\d+\.html\?purchaseId=/.test(new URL(page.url()).pathname + new URL(page.url()).search), 'la dirección del navegador ya es la de la invitación guardada');
-  const fila = leerInvitacion(slugDe(enlace));
-  check(!!fila && fila.is_active === 1, 'la invitación queda guardada y a la vista del público');
+  check(/\/editor\/invitation_\d+\.html\?purchaseId=/.test(new URL(page.url()).pathname + new URL(page.url()).search), 'la dirección del navegador ya es la de la invitación borrador');
+  const nombreArchivo = decodeURIComponent(new URL(page.url()).pathname.split('/').pop());
+  const fila = db.prepare('SELECT id, filename, slug, is_active, status FROM invitations WHERE filename = ?').get(nombreArchivo);
+  check(/^boda-de-ana-y-luis-[0-9a-z]{4}$/.test(fila?.slug || ''), `el enlace lleva el evento y los nombres (${fila?.slug})`);
+  check(!!fila && fila.status === 'draft' && fila.is_active === 0, 'la invitación generada queda como borrador, no pública');
   check(contarInvitaciones() === antes + 1, 'solo se creó una invitación');
-  check((await botonGuardar()) === 'Guardado', 'el botón de guardar dice "Guardado"');
-  const pantalla = await page.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="invitacion-lista-titulo"]')?.innerText || '');
-  for (const texto of ['¡Tu invitación está lista!', 'Copiar', 'WhatsApp', 'Facebook', 'Ver invitación', 'Seguir editando', 'Mis invitaciones']) check(pantalla.includes(texto), `la pantalla trae "${texto}"`);
-  const compartir = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] a[target="_blank"]')].map((a) => a.href));
-  check(compartir.some((h) => h.startsWith('https://wa.me/?text=') && h.includes(encodeURIComponent(enlace))), 'hay un enlace para compartir por WhatsApp con la invitación');
-  check(compartir.some((h) => h.includes('facebook.com/sharer')), '…y por Facebook');
+  check((await botonGuardar()) === 'Guardar', 'el botón de guardar invita a guardar el borrador');
+  check(await page.evaluate(() => !document.querySelector('#invitacion-lista-titulo')), 'no aparece la pantalla de publicada: aún no se ha publicado');
+  check((await fetch(`${BASE}/i/${fila.slug}`)).status === 404, 'el borrador no se abre en el enlace público');
+  let api = await (await fetch(`${BASE}/api/invitations-link/${encodeURIComponent(fila.filename)}`, { headers: { Authorization: `Bearer ${servidor.token}` } })).json();
+  check(api.isActive === false && api.status === 'draft', 'el editor consulta el borrador como no activo');
 
-  console.log('\nEl enlace se abre');
-  const ruta = '/' + slugDe(enlace);
+  console.log('\nSalir: Guardar (privada) y luego Guardar y reemplazar');
+  await abrirSalida();
+  check(await botonSalida('Guardar'), 'se elige "Guardar" en el aviso de salida');
+  await page.waitForFunction(() => location.pathname === '/' && document.body.innerText.includes('Invitaciones guardadas'), { timeout: 30000 });
+  await dormir(400);
+  let filaTrasGuardar = leerInvitacion(fila.slug);
+  check(filaTrasGuardar.is_active === 0, 'Guardar la deja guardada en privado, sin publicarla');
+  check(readFileSync(join(servidor.dataDir, 'storage', 'users', servidor.usuarioId, fila.filename), 'utf-8').includes('Ana'), '…con los datos llenados en el asistente');
+  const guardadasPanel = await page.evaluate(() => document.querySelector('[data-seccion="guardadas"]')?.innerText || '');
+  check(guardadasPanel.includes('Privada'), 'el panel la muestra en Guardadas como privada');
+  await page.goto(`${BASE}/editor/${encodeURIComponent(fila.filename)}?purchaseId=${servidor.planId}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await esperarTexto('Módulos');
+  await dormir(600);
+  check(await page.evaluate(() => !document.querySelector('.w-80 button[aria-label="Compartir invitación"]')), 'una guardada privada no ofrece botón Compartir');
+  check((await botonGuardar()) === 'Guardado', 'el botón de guardar queda al día');
+  await abrirSalida();
+  check(await botonSalida('Guardar y reemplazar'), 'se elige "Guardar y reemplazar" para publicarla');
+  await page.waitForFunction(() => location.pathname === '/' && document.body.innerText.includes('Invitación destacada'), { timeout: 30000 });
+  await dormir(400);
+  const filaPublicada = leerInvitacion(fila.slug);
+  check(filaPublicada.is_active === 1, 'Guardar y reemplazar la destaca y la hace pública');
+
+  console.log('\nEl enlace público se abre');
+  const ruta = '/' + fila.slug;
   const publica = await fetch(`${BASE}${ruta}`);
   const html = await publica.text();
   check(publica.ok && /text\/html/.test(publica.headers.get('content-type') || ''), `se abre en la raíz del sitio (${ruta} → ${publica.status})`);
@@ -144,13 +179,14 @@ async function ejecutar() {
   check(conDatos, `…con los datos que se llenaron${conDatos ? '' : ' (guardado: ' + (html.match(/<section id="portada"[\s\S]{0,400}/) || [''])[0].replace(/\s+/g, ' ').slice(0, 400) + ')'}`);
   const anterior = await fetch(`${BASE}/i${ruta}`);
   check(anterior.ok && (await anterior.text()).includes('Nuestra boda'), `el enlace anterior con /i también abre (/i${ruta})`);
-  const api = await (await fetch(`${BASE}/api/invitations-link/${encodeURIComponent(fila.filename)}`, { headers: { Authorization: `Bearer ${servidor.token}` } })).json();
+  api = await (await fetch(`${BASE}/api/invitations-link/${encodeURIComponent(fila.filename)}`, { headers: { Authorization: `Bearer ${servidor.token}` } })).json();
   check(api.isActive === true && api.publicUrl.endsWith(ruta), 'el editor puede consultar el enlace de la invitación');
+  const enlace = api.publicUrl;
 
-  console.log('\nSeguir editando y compartir');
-  check(await tocar('Seguir editando'), 'se cierra la pantalla con "Seguir editando"');
-  await dormir(400);
-  check(await page.evaluate(() => !document.querySelector('#invitacion-lista-titulo')), 'la pantalla se cerró');
+  console.log('\nEditor de la publicada y compartir');
+  await page.goto(`${BASE}/editor/${encodeURIComponent(fila.filename)}?purchaseId=${servidor.planId}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await esperarTexto('Módulos');
+  await dormir(700);
   // El botón de compartir del editor va solo con ícono (con texto no cabía en la barra).
   const tocarCompartir = () => page.evaluate(() => { const b = document.querySelector('.w-80 button[aria-label="Compartir invitación"]'); if (!b) return false; b.click(); return true; });
   check(await tocarCompartir(), 'el editor trae el botón "Compartir"');
@@ -179,6 +215,7 @@ async function ejecutar() {
   check(await tocar('Guardar'), 'se toca "Guardar"');
   await page.waitForFunction(() => document.body.innerText.includes('Invitación actualizada correctamente'), { timeout: 30000 }).catch(() => {});
   check(peticiones.includes('actualizar') && contarInvitaciones() === antes2, 'la invitación se actualiza (no se crea otra)');
+  check(leerInvitacion(fila.slug).is_active === 1, '…y sigue siendo la destacada');
   await dormir(1500);
   check(!page.url().endsWith('/') || page.url().includes('/editor/'), '…y se sigue en el editor');
 
@@ -229,22 +266,32 @@ async function ejecutar() {
   await pag2.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.includes('Abrir en el editor') && !b.disabled), { timeout: 60000 });
   await dormir(800);
   await pag2.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Abrir en el editor'))?.click());
-  await avisoAbierto();
+  await pag2.waitForFunction(() => document.body.innerText.includes('Módulos'), { timeout: 60000 });
+  await pag2.waitForFunction(() => /\/editor\/invitation_\d+\.html/.test(location.pathname), { timeout: 30000 });
   await dormir(800);
-  check(creaciones2 === 0 && contarInvitaciones() === antes3, 'al terminar el asistente NO se guarda sola: primero pregunta');
-  check((await pag2.evaluate(() => document.querySelector('#aviso-reemplazo-enlace')?.value || '')) === enlace, 'el aviso muestra el enlace que está publicado');
-  const aviso = await pag2.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="aviso-reemplazo-titulo"]')?.innerText || '');
-  for (const texto of ['¿Publicar este diseño?', 'ya tiene una invitación publicada', 'Este enlace dejará de abrirse', 'Mis invitaciones', 'Guardar y reemplazar', 'Seguir sin guardar']) check(aviso.includes(texto), `el aviso trae "${texto}"`);
-  check(await pag2.evaluate(() => document.activeElement?.innerText.trim() === 'Seguir sin guardar'), 'el foco está en "Seguir sin guardar" (un toque accidental no reemplaza el enlace)');
+  const filaNueva = db.prepare('SELECT id, filename, slug, status, is_active FROM invitations WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(servidor.usuarioId);
+  check(creaciones2 === 1 && contarInvitaciones() === antes3 + 1, 'al terminar el asistente se guarda como borrador (una sola vez)');
+  check(filaNueva.status === 'draft' && filaNueva.is_active === 0, 'el diseño nuevo es borrador y no reemplaza lo publicado');
+  check(await avisoCerrado(), 'no pregunta nada mientras solo se guarda el borrador');
+  check((await fetch(`${BASE}${ruta}`)).ok, 'el enlace publicado sigue como estaba');
 
-  check(await tocarEnElAviso('Seguir sin guardar'), 'se elige "Seguir sin guardar"');
-  await dormir(600);
-  check(await avisoCerrado() && creaciones2 === 0 && contarInvitaciones() === antes3, '…se cierra el aviso y no se crea nada');
-  check((await fetch(`${BASE}${ruta}`)).ok, '…y el enlace publicado sigue como estaba');
-  check(await pag2.evaluate(() => { const b = document.querySelector('.w-80 button[title="Guardar Invitación"]'); if (!b) return false; b.click(); return true; }), 'el diseño sigue en el editor y se puede guardar a mano');
+  console.log('\nGuardar desde el editor con una invitación ya publicada');
+  check(await pag2.evaluate(() => { const b = document.querySelector('.w-80 button[title="Guardar Invitación"]'); if (!b) return false; b.click(); return true; }), 'se toca Guardar en el editor');
   await avisoAbierto();
   await dormir(500);
-  check(creaciones2 === 0, 'guardar a mano también pregunta antes de reemplazar el enlace');
+  check((await pag2.evaluate(() => document.querySelector('#aviso-reemplazo-enlace')?.value || '')) === enlace, 'el aviso muestra el enlace que está publicado');
+  const aviso = await pag2.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="aviso-reemplazo-titulo"]')?.innerText || '');
+  for (const texto of ['¿Guardar este diseño?', 'ya tiene una invitación publicada', 'Guardar (privada)', 'el enlace público actual no cambia', 'Este enlace dejará de abrirse', 'Guardar y reemplazar', 'Seguir editando']) check(aviso.includes(texto), `el aviso trae "${texto}"`);
+  check(await pag2.evaluate(() => document.activeElement?.innerText.trim() === 'Seguir editando'), 'el foco está en "Seguir editando" (un toque accidental no reemplaza el enlace)');
+
+  check(await tocarEnElAviso('Seguir editando'), 'se elige "Seguir editando"');
+  await dormir(600);
+  check(await avisoCerrado() && creaciones2 === 1 && contarInvitaciones() === antes3 + 1, '…se cierra el aviso sin crear otra invitación');
+  check((await fetch(`${BASE}${ruta}`)).ok, '…y el enlace publicado sigue como estaba');
+  check(leerInvitacion(filaNueva.slug).is_active === 0, '…y el borrador nuevo sigue sin publicarse');
+  check(await pag2.evaluate(() => { const b = document.querySelector('.w-80 button[title="Guardar Invitación"]'); if (!b) return false; b.click(); return true; }), 'el diseño sigue en el editor y se puede volver a intentar guardar');
+  await avisoAbierto();
+  await dormir(500);
   check(await tocarEnElAviso('Guardar y reemplazar'), 'se elige "Guardar y reemplazar"');
   await pag2.waitForFunction(() => !!document.querySelector('#invitacion-lista-titulo'), { timeout: 60000 });
   await dormir(600);
@@ -265,7 +312,7 @@ async function ejecutar() {
   const spa = await fetch(`${BASE}/editor`);
   check(spa.ok && (await spa.text()).includes('<div id="root"></div>'), '/editor sigue abriendo la aplicación');
   const inexistente = await fetch(`${BASE}/no-existe-aun-7k2q`);
-  check(inexistente.ok && (await inexistente.text()).includes('<div id="root"></div>'), 'una dirección con forma de enlace pero sin invitación abre la aplicación (no un error)');
+  check(inexistente.status === 404, 'una dirección con forma de enlace pero sin invitación responde 404 real (no una app en blanco)');
   const sinSesion = await fetch(`${BASE}/api/invitations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ htmlContent: DISENO, eventType: 'Boda', purchaseId: String(servidor.planId) }) });
   check(sinSesion.status === 401, 'crear una invitación sin sesión sigue rechazándose');
   check(erroresJs.length === 0, `sin errores de JavaScript en la página${erroresJs.length ? ' (' + erroresJs[0] + ')' : ''}`);

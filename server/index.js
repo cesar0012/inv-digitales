@@ -5,7 +5,7 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { existsSync, mkdirSync, writeFileSync, readdirSync, statSync, readFileSync, unlinkSync, appendFileSync, openSync, readSync, closeSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, writeFileSync, readdirSync, statSync, readFileSync, unlinkSync, appendFileSync, openSync, readSync, closeSync, rmSync, renameSync } from 'fs';
 import { createHash, createHmac } from 'crypto';
 import https from 'https';
 import multer from 'multer';
@@ -125,17 +125,11 @@ const generateInternalToken = (userId) => {
 // edición) solo lo entrega el servicio de invitaciones. El panel y la
 // validación de la sesión, que pasan por aquí en cada petición, no leen archivos.
 const getPlanWithInvitation = (plan, userId, { archivos = null } = {}) => {
-  const invitation = db.prepare(
+  // Destacada = la única publicada (is_active = 1). Un borrador o una guardada
+  // nunca se muestran como destacada: el panel las lista en sus secciones.
+  const active = db.prepare(
     'SELECT * FROM invitations WHERE user_id = ? AND purchase_id = ? AND is_active = 1 LIMIT 1'
   ).get(userId, plan.purchase_id);
-
-  // Para el servicio solo cuenta la que está publicada de verdad (el enlace
-  // público exige is_active = 1); el panel conserva su respaldo.
-  const fallback = !invitation && !archivos ? db.prepare(
-    'SELECT * FROM invitations WHERE user_id = ? AND purchase_id = ? LIMIT 1'
-  ).get(userId, plan.purchase_id) : null;
-
-  const active = invitation || fallback;
 
   const rawPlanInvitations = db.prepare(
     'SELECT * FROM invitations WHERE user_id = ? AND purchase_id = ? ORDER BY created_at DESC'
@@ -151,8 +145,13 @@ const getPlanWithInvitation = (plan, userId, { archivos = null } = {}) => {
         size = leido ? leido.size : statSync(filePath).size;
       }
     } catch (e) {}
+    const borrador = infoBorrador(userId, inv.filename);
     return objetoDeInvitacion({
-      fila: inv,
+      fila: {
+        ...inv,
+        has_draft: borrador ? 1 : 0,
+        draft_updated_at: borrador ? borrador.updated_at : null
+      },
       public_url: enlacePublico(inv.slug),
       purchase_id: inv.purchase_id || plan.purchase_id,
       plan_slug: inv.plan_slug || plan.plan_slug,
@@ -185,7 +184,8 @@ const getPlanWithInvitation = (plan, userId, { archivos = null } = {}) => {
 
 const activateInvitation = (userId, purchaseId, invitationId) => {
   db.prepare('UPDATE invitations SET is_active = 0 WHERE user_id = ? AND purchase_id = ?').run(userId, purchaseId);
-  db.prepare('UPDATE invitations SET is_active = 1 WHERE id = ?').run(invitationId);
+  // Una invitación destacada siempre queda como guardada (nunca como borrador).
+  db.prepare("UPDATE invitations SET is_active = 1, status = 'saved' WHERE id = ?").run(invitationId);
 };
 
 const validateInternalToken = (token) => {
@@ -314,6 +314,35 @@ const ensureUserFolder = (userId) => {
     mkdirSync(userFolder, { recursive: true });
   }
   return userFolder;
+};
+
+// El borrador de una invitación ya guardada/destacada se guarda aparte
+// (<archivo>.html.draft): su enlace público y su versión guardada no cambian
+// hasta que la persona pulsa "Guardar". Extensión .draft para que los listados
+// que buscan *.html no lo confundan con otra invitación.
+const rutaBorrador = (userId, filename) => join(storagePath, String(userId), `${filename}.draft`);
+
+const infoBorrador = (userId, filename) => {
+  const ruta = rutaBorrador(userId, filename);
+  try {
+    if (!existsSync(ruta)) return null;
+    const st = statSync(ruta);
+    return { updated_at: st.mtime.toISOString().replace(/\.\d{3}Z$/, 'Z'), mtimeMs: st.mtimeMs };
+  } catch {
+    return null;
+  }
+};
+
+// Escritura atómica para que un corte de luz no deje un borrador a medias.
+const escribirAtomico = (ruta, contenido) => {
+  const temporal = `${ruta}.tmp`;
+  writeFileSync(temporal, contenido, 'utf-8');
+  try {
+    renameSync(temporal, ruta);
+  } catch (error) {
+    try { unlinkSync(temporal); } catch { /* noop */ }
+    throw error;
+  }
 };
 
 // Enlace público de una invitación: <evento>-de-<festejados>-<sufijo>, por
@@ -482,26 +511,33 @@ const getUserInvitations = (userId) => {
       const stats = statSync(filePath);
       const dbData = slugMap.get(f);
       
+      let fila = dbData;
       let slug = dbData?.slug;
       if (!slug) {
         slug = generateSlug(dbData?.event_type || 'invitacion', Date.now());
         const insertStmt = db.prepare(
-          'INSERT INTO invitations (user_id, filename, slug, event_type, event_domain, event_date, event_time) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          "INSERT INTO invitations (user_id, filename, slug, event_type, event_domain, event_date, event_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'saved')"
         );
         insertStmt.run(userId, f, slug, dbData?.event_type || 'Invitacion', dbData?.event_domain || null, dbData?.event_date || null, dbData?.event_time || null);
+        fila = db.prepare('SELECT * FROM invitations WHERE user_id = ? AND filename = ?').get(userId, f) || fila;
       }
+      const borrador = infoBorrador(userId, f);
       
       return {
+        id: fila?.id,
         filename: f,
         slug,
         publicUrl: `${enlacePublico(slug)}`,
-        event_type: dbData?.event_type || 'Invitacion',
-        event_domain: dbData?.event_domain || null,
-        event_date: dbData?.event_date || null,
-        event_time: dbData?.event_time || null,
-        purchase_id: dbData?.purchase_id || null,
-        plan_slug: dbData?.plan_slug || null,
-        is_active: dbData?.is_active || 0,
+        event_type: fila?.event_type || 'Invitacion',
+        event_domain: fila?.event_domain || null,
+        event_date: fila?.event_date || null,
+        event_time: fila?.event_time || null,
+        purchase_id: fila?.purchase_id || null,
+        plan_slug: fila?.plan_slug || null,
+        is_active: fila?.is_active || 0,
+        status: fila?.status === 'draft' ? 'draft' : 'saved',
+        has_draft: borrador ? 1 : 0,
+        draft_updated_at: borrador ? borrador.updated_at : null,
         created_at: stats.birthtime.toISOString(),
         size: stats.size
       };
@@ -1172,13 +1208,101 @@ async function handleLocalConsumeToken(req, res, code) {
   });
 }
 
-// POST /api/invitations - Guarda una nueva invitación (protegido)
+// Guardado automático de borrador: si la invitación aún no se ha guardado
+// (status = draft), su archivo es el borrador; si ya está guardada o destacada,
+// el borrador va aparte para no tocar su enlace público ni su versión guardada.
+// Se acepta PUT (autoguardado normal) y POST (sendBeacon al cerrar la pestaña).
+const guardarBorradorHandler = (req, res) => {
+  const { userId, filename } = req.params;
+  if (!isSafeId(userId) || !isSafeFilename(filename)) {
+    return res.status(400).json({ error: 'Parámetros inválidos' });
+  }
+  if (req.user.id.toString() !== userId) {
+    return res.status(403).json({ error: 'No autorizado para modificar esta invitación' });
+  }
+  const { htmlContent, eventType, eventDomain, eventDate, eventTime } = req.body || {};
+  if (!htmlContent || typeof htmlContent !== 'string') {
+    return res.status(400).json({ error: 'htmlContent es requerido' });
+  }
+  const fila = db.prepare('SELECT * FROM invitations WHERE user_id = ? AND filename = ?').get(userId, filename);
+  if (!fila) {
+    return res.status(404).json({ error: 'Invitación no encontrada' });
+  }
+  const userFolder = ensureUserFolder(userId);
+  const filePath = join(userFolder, filename);
+  const esBorradorNuevo = fila.status === 'draft' && fila.is_active !== 1;
+
+  try {
+    if (esBorradorNuevo) {
+      if (!existsSync(filePath)) return res.status(404).json({ error: 'Archivo no encontrado' });
+      escribirAtomico(filePath, htmlContent);
+    } else {
+      if (!existsSync(filePath)) return res.status(404).json({ error: 'Archivo no encontrado' });
+      escribirAtomico(rutaBorrador(userId, filename), htmlContent);
+    }
+  } catch (error) {
+    console.error('No se pudo guardar el borrador:', error.message);
+    return res.status(500).json({ error: 'No se pudo guardar el borrador' });
+  }
+
+  if (eventType || eventDomain || eventDate || eventTime) {
+    db.prepare(`
+      UPDATE invitations
+      SET event_type = COALESCE(?, event_type),
+          event_domain = COALESCE(?, event_domain),
+          event_date = COALESCE(?, event_date),
+          event_time = COALESCE(?, event_time)
+      WHERE user_id = ? AND filename = ?
+    `).run(eventType ?? null, eventDomain ?? null, eventDate ?? null, eventTime ?? null, userId, filename);
+  }
+
+  res.json({
+    success: true,
+    status: esBorradorNuevo ? 'draft' : 'saved',
+    has_draft: esBorradorNuevo ? 0 : 1,
+    saved_at: new Date().toISOString()
+  });
+};
+app.put('/api/invitations/:userId/:filename/draft', authMiddleware, guardarBorradorHandler);
+app.post('/api/invitations/:userId/:filename/draft', authMiddleware, guardarBorradorHandler);
+
+// DELETE /api/invitations/:userId/:filename/draft - Descarta únicamente los
+// cambios sin guardar de una invitación ya guardada/destacada. No toca su
+// archivo guardado ni el enlace público. Un borrador completo (status='draft')
+// se elimina con DELETE /api/invitations/:invitationId.
+app.delete('/api/invitations/:userId/:filename/draft', authMiddleware, (req, res) => {
+  const { userId, filename } = req.params;
+  if (!isSafeId(userId) || !isSafeFilename(filename)) {
+    return res.status(400).json({ error: 'Parámetros inválidos' });
+  }
+  if (req.user.id.toString() !== userId) {
+    return res.status(403).json({ error: 'No autorizado para modificar esta invitación' });
+  }
+  const fila = db.prepare('SELECT * FROM invitations WHERE user_id = ? AND filename = ?').get(userId, filename);
+  if (!fila) {
+    return res.status(404).json({ error: 'Invitación no encontrada' });
+  }
+  if (fila.status === 'draft') {
+    return res.status(400).json({ error: 'Esta invitación es un borrador completo; elimínala desde su tarjeta.' });
+  }
+  try {
+    const borrador = rutaBorrador(userId, filename);
+    if (existsSync(borrador)) unlinkSync(borrador);
+  } catch (error) {
+    return res.status(500).json({ error: 'No se pudo descartar el borrador' });
+  }
+  res.json({ success: true, has_draft: 0 });
+});
+
+// PUT /api/invitations/:userId/:filename - Guarda de verdad una invitación
+// (deja de ser borrador). Con publish=true además la vuelve la destacada del
+// plan y reemplaza el enlace público anterior.
 app.put('/api/invitations/:userId/:filename', authMiddleware, (req, res) => {
   const { userId, filename } = req.params;
   if (!isSafeId(userId) || !isSafeFilename(filename)) {
     return res.status(400).json({ error: 'Parámetros inválidos' });
   }
-  const { eventType, eventDomain, eventDate, eventTime, htmlContent } = req.body;
+  const { eventType, eventDomain, eventDate, eventTime, htmlContent, publish } = req.body;
   
   if (req.user.id.toString() !== userId) {
     return res.status(403).json({ error: 'No autorizado para modificar esta invitación' });
@@ -1199,7 +1323,7 @@ app.put('/api/invitations/:userId/:filename', authMiddleware, (req, res) => {
   }
   
   if (htmlContent) {
-    writeFileSync(filePath, htmlContent, 'utf-8');
+    escribirAtomico(filePath, htmlContent);
     // Bug de 'guardo en el editor y el link público no refleja el cambio':
     // el catálogo sirve una COPIA en storage/historico con el mismo filename;
     // si esta invitación está publicada, mantener la copia sincronizada.
@@ -1213,26 +1337,58 @@ app.put('/api/invitations/:userId/:filename', authMiddleware, (req, res) => {
       console.warn('No se pudo sincronizar la copia histórica:', syncError.message);
     }
   }
+
+  // Al guardar de verdad, el borrador pendiente queda incorporado y se retira:
+  // el panel ya no debe seguir mostrando una copia como borrador.
+  try {
+    const borrador = rutaBorrador(userId, filename);
+    if (existsSync(borrador)) unlinkSync(borrador);
+  } catch (error) {
+    console.warn('No se pudo retirar el borrador pendiente:', error.message);
+  }
   
   const updateStmt = db.prepare(`
     UPDATE invitations 
     SET event_type = COALESCE(?, event_type),
         event_domain = COALESCE(?, event_domain),
         event_date = COALESCE(?, event_date),
-        event_time = COALESCE(?, event_time)
+        event_time = COALESCE(?, event_time),
+        status = 'saved'
     WHERE user_id = ? AND filename = ?
   `);
   updateStmt.run(eventType, eventDomain, eventDate, eventTime, userId, filename);
+
+  const fila = db.prepare('SELECT * FROM invitations WHERE user_id = ? AND filename = ?').get(userId, filename);
+  let isActive = fila?.is_active ? 1 : 0;
+  if (publish === true && fila) {
+    if (!fila.purchase_id) {
+      return res.status(400).json({ error: 'La invitación no tiene un plan asociado' });
+    }
+    activateInvitation(userId, fila.purchase_id, fila.id);
+    isActive = 1;
+  }
   
-  res.json({ success: true });
+  res.json({
+    success: true,
+    id: fila?.id ?? null,
+    status: 'saved',
+    is_active: isActive,
+    slug: fila?.slug || null,
+    publicUrl: fila?.slug ? enlacePublico(fila.slug) : null
+  });
 });
 
 // POST /api/invitations - Crea una nueva invitación vinculada a un plan
 app.post('/api/invitations', authMiddleware, (req, res) => {
   // honoreeNames: nombres de quienes se festejan ("Ana García", "Luis Pérez");
   // con ellos el enlace público dice "boda-de-ana-y-luis-7k2q".
-  const { htmlContent, eventType, purchaseId, honoreeNames } = req.body;
+  // draft: se crea como borrador (no público). activate: false guarda como
+  // guardada sin destacarla. Sin esas banderas se conserva el comportamiento
+  // anterior (crear y destacar) para los clientes que ya usan la API.
+  const { htmlContent, eventType, purchaseId, honoreeNames, draft, activate } = req.body;
   const userId = req.user.id.toString();
+  const esBorrador = draft === true || draft === 1 || draft === 'true';
+  const activar = !esBorrador && activate !== false;
 
   if (!htmlContent) {
     return res.status(400).json({ error: 'htmlContent es requerido' });
@@ -1260,13 +1416,13 @@ app.post('/api/invitations', authMiddleware, (req, res) => {
   // El enlace termina en un sufijo al azar. Si saliera repetido (no puede haber
   // dos invitaciones con el mismo), se prueba con otro.
   const insertar = db.prepare(
-    'INSERT INTO invitations (user_id, filename, slug, event_type, purchase_id, plan_slug) VALUES (?, ?, ?, ?, ?, ?)'
+    'INSERT INTO invitations (user_id, filename, slug, event_type, purchase_id, plan_slug, status, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 0)'
   );
   let slug;
   for (let intento = 0; ; intento++) {
     slug = generateSlug(eventType || 'invitacion', timestamp, festejados);
     try {
-      insertar.run(userId, filename, slug, eventType || 'Invitacion', purchaseId, plan.plan_slug);
+      insertar.run(userId, filename, slug, eventType || 'Invitacion', purchaseId, plan.plan_slug, esBorrador ? 'draft' : 'saved');
       break;
     } catch (e) {
       if (intento >= 4 || !/UNIQUE/.test(String(e?.message || e))) throw e;
@@ -1274,13 +1430,13 @@ app.post('/api/invitations', authMiddleware, (req, res) => {
   }
 
   const newInv = db.prepare('SELECT id FROM invitations WHERE user_id = ? AND filename = ?').get(userId, filename);
-  if (newInv) {
+  if (newInv && activar) {
     activateInvitation(userId, purchaseId, newInv.id);
   }
 
-syncUserInvitationsCount(userId);
+  syncUserInvitationsCount(userId);
 
-const publicUrl = `${enlacePublico(slug)}`;
+  const publicUrl = `${enlacePublico(slug)}`;
   const updatedPlan = db.prepare('SELECT * FROM user_plans WHERE user_id = ? AND purchase_id = ?').get(userId, purchaseId);
 
   res.json({
@@ -1290,6 +1446,8 @@ const publicUrl = `${enlacePublico(slug)}`;
     publicUrl,
     purchase_id: purchaseId,
     plan_slug: plan.plan_slug,
+    status: esBorrador ? 'draft' : 'saved',
+    is_active: activar ? 1 : 0,
     generation_available: Math.max(0, updatedPlan.generation_credits - updatedPlan.generation_used),
     invites_available: Math.max(0, updatedPlan.invites_included - updatedPlan.invites_used)
   });
@@ -1299,12 +1457,18 @@ const publicUrl = `${enlacePublico(slug)}`;
 // para compartirlo desde el editor. Solo si está a la vista (activada) se puede
 // abrir; si otra del mismo plan es la destacada, se avisa.
 app.get('/api/invitations-link/:filename', authMiddleware, (req, res) => {
-  const inv = db.prepare('SELECT slug, is_active FROM invitations WHERE user_id = ? AND filename = ?')
+  const inv = db.prepare('SELECT slug, is_active, status FROM invitations WHERE user_id = ? AND filename = ?')
     .get(req.user.id.toString(), req.params.filename);
   if (!inv) {
     return res.status(404).json({ error: 'Invitación no encontrada' });
   }
-  res.json({ slug: inv.slug, publicUrl: enlacePublico(inv.slug), isActive: !!inv.is_active });
+  res.json({
+    slug: inv.slug,
+    publicUrl: enlacePublico(inv.slug),
+    isActive: !!inv.is_active,
+    status: inv.status === 'draft' ? 'draft' : 'saved',
+    hasDraft: !!infoBorrador(req.user.id.toString(), req.params.filename)
+  });
 });
 
 app.patch('/api/invitations/:invitationId/activate', authMiddleware, (req, res) => {
@@ -1319,8 +1483,26 @@ app.patch('/api/invitations/:invitationId/activate', authMiddleware, (req, res) 
   if (!inv.purchase_id) {
     return res.status(400).json({ error: 'La invitación no tiene un plan asociado' });
   }
+  // Si la tarjeta destacada viene de un borrador de cambios sin guardar, se
+  // incorpora primero ese borrador al archivo guardado antes de publicarlo.
+  if (req.body?.commitDraft === true) {
+    const borrador = rutaBorrador(inv.user_id, inv.filename);
+    const filePath = join(storagePath, inv.user_id.toString(), inv.filename);
+    if (existsSync(borrador)) {
+      try {
+        writeFileSync(filePath, readFileSync(borrador, 'utf-8'), 'utf-8');
+        unlinkSync(borrador);
+      } catch (error) {
+        return res.status(500).json({ error: 'No se pudo guardar el borrador antes de destacar' });
+      }
+    }
+  }
   activateInvitation(inv.user_id, inv.purchase_id, inv.id);
-  res.json({ success: true, active_invitation: { id: inv.id, filename: inv.filename, slug: inv.slug } });
+  res.json({
+    success: true,
+    active_invitation: { id: inv.id, filename: inv.filename, slug: inv.slug },
+    publicUrl: enlacePublico(inv.slug)
+  });
 });
 
 app.delete('/api/invitations/:invitationId', authMiddleware, (req, res) => {
@@ -1342,11 +1524,19 @@ app.delete('/api/invitations/:invitationId', authMiddleware, (req, res) => {
   if (existsSync(filePath)) {
     try { unlinkSync(filePath); } catch (e) { console.warn('No se pudo borrar el archivo:', e.message); }
   }
+  try {
+    const borrador = rutaBorrador(inv.user_id, inv.filename);
+    if (existsSync(borrador)) unlinkSync(borrador);
+  } catch (e) { console.warn('No se pudo borrar el borrador:', e.message); }
   db.prepare('DELETE FROM invitations WHERE id = ?').run(inv.id);
   if (inv.purchase_id && inv.is_active === 1) {
-    const remaining = db.prepare('SELECT id FROM invitations WHERE user_id = ? AND purchase_id = ? ORDER BY created_at DESC LIMIT 1').get(inv.user_id, inv.purchase_id);
+    // Solo una invitación guardada puede pasar a destacada; un borrador nunca
+    // se publica solo al borrar la anterior.
+    const remaining = db.prepare(
+      "SELECT id FROM invitations WHERE user_id = ? AND purchase_id = ? AND COALESCE(status, 'saved') = 'saved' ORDER BY created_at DESC LIMIT 1"
+    ).get(inv.user_id, inv.purchase_id);
     if (remaining) {
-      db.prepare('UPDATE invitations SET is_active = 1 WHERE id = ?').run(remaining.id);
+      activateInvitation(inv.user_id, inv.purchase_id, remaining.id);
     }
   }
   syncUserInvitationsCount(inv.user_id);
@@ -1459,15 +1649,34 @@ app.get('/api/invitations/:userId/:filename', authMiddleware, (req, res) => {
       if (esPlantilla) {
         const content = readFileSync(historicoFile, 'utf-8');
         res.setHeader('Content-Type', 'text/html');
+        res.setHeader('X-Invitation-Status', 'draft');
+        res.setHeader('X-Invitation-Active', '0');
+        res.setHeader('X-Invitation-Draft', '0');
+        res.setHeader('X-Invitation-Template', '1');
         return res.send(content);
       }
     }
     return res.status(404).json({ error: 'Archivo no encontrado' });
   }
 
-  const content = readFileSync(filePath, 'utf-8');
+  const fila = db.prepare('SELECT * FROM invitations WHERE user_id = ? AND filename = ?').get(userId, filename);
+  const borrador = rutaBorrador(userId, filename);
+  const hayBorrador = existsSync(borrador);
+  const rutaALeer = hayBorrador ? borrador : filePath;
+  let content;
+  let actualizado = '';
+  try {
+    content = readFileSync(rutaALeer, 'utf-8');
+    actualizado = statSync(rutaALeer).mtime.toISOString();
+  } catch (e) {
+    return res.status(500).json({ error: 'No se pudo leer la invitación' });
+  }
 
   res.setHeader('Content-Type', 'text/html');
+  res.setHeader('X-Invitation-Status', fila?.status === 'draft' ? 'draft' : 'saved');
+  res.setHeader('X-Invitation-Active', fila?.is_active ? '1' : '0');
+  res.setHeader('X-Invitation-Draft', hayBorrador ? '1' : '0');
+  res.setHeader('X-Invitation-Updated-At', actualizado);
   res.send(content);
 });
 
@@ -1490,7 +1699,10 @@ app.get('/api/preview/:userId/:filename', authMiddleware, (req, res) => {
   if (!existsSync(filePath)) {
     return res.status(404).send('Invitación no encontrada');
   }
-  const content = readFileSync(filePath, 'utf-8');
+  // El panel puede pedir la vista previa del borrador pendiente (?draft=1).
+  const borrador = rutaBorrador(userId, filename);
+  const rutaALeer = req.query.draft === '1' && existsSync(borrador) ? borrador : filePath;
+  const content = readFileSync(rutaALeer, 'utf-8');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
   res.send(content);
@@ -2129,8 +2341,9 @@ app.get('/api/service/users', serviceMiddleware, (req, res) => {
 
       const rawPlans = db.prepare('SELECT * FROM user_plans WHERE user_id = ?').all(user.user_id);
       const plans = rawPlans.map(p => {
-        const active = db.prepare('SELECT * FROM invitations WHERE user_id = ? AND purchase_id = ? AND is_active = 1 LIMIT 1').get(user.user_id, p.purchase_id)
-          || db.prepare('SELECT * FROM invitations WHERE user_id = ? AND purchase_id = ? LIMIT 1').get(user.user_id, p.purchase_id);
+        // Solo la destacada (is_active = 1) es la activa; un borrador o una
+        // guardada privada nunca se publican solos.
+        const active = db.prepare('SELECT * FROM invitations WHERE user_id = ? AND purchase_id = ? AND is_active = 1 LIMIT 1').get(user.user_id, p.purchase_id);
 
         return {
           purchase_id: p.purchase_id,

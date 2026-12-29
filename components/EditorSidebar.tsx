@@ -370,7 +370,7 @@ const nivelDeFondo = (sombra: string, reg: RegistroEditor): number | null => {
   return i === -1 ? null : i + 1;
 };
 
-const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, measureElement, onUpdateCountdown }: { element: EditableElement, onUpdate: any, isSelected: boolean, onToggleVisibility?: () => void, measureElement?: (geminiId: string) => MetricasElemento | null, onUpdateCountdown?: (targetDate: string) => void }) => {
+const ElementEditor = ({ element, onUpdate, isSelected, onSelect, onToggleVisibility, measureElement, onUpdateCountdown }: { element: EditableElement, onUpdate: any, isSelected: boolean, onSelect?: (element: EditableElement) => void, onToggleVisibility?: () => void, measureElement?: (geminiId: string) => MetricasElemento | null, onUpdateCountdown?: (targetDate: string) => void }) => {
   const [isExpanded, setIsExpanded] = useState(isSelected);
   const [content, setContent] = useState(element.content);
   const [src, setSrc] = useState(element.src);
@@ -718,7 +718,12 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
     <div ref={editorRef} data-elemento={element.geminiId} className={`border rounded-xl mb-2 overflow-hidden transition-all ${isSelected ? 'border-pink-400 shadow-md shadow-pink-100' : 'border-pink-100 hover:border-pink-200'} ${element.isHidden ? 'opacity-50' : ''}`}>
       <div className="w-full flex items-center justify-between p-3 bg-white hover:bg-pink-50/50 transition-colors">
         <button
-          onClick={() => setIsExpanded(!isExpanded)}
+          onClick={() => {
+            // Tocar la tarjeta siempre lleva la vista previa al elemento; si
+            // estaba cerrada, también la despliega. Para cerrarla está la flecha.
+            if (!isExpanded) setIsExpanded(true);
+            onSelect?.(element);
+          }}
           className={`flex-1 flex items-center gap-3 overflow-hidden text-left ${isExpanded ? 'bg-pink-50/30' : ''}`}
         >
           <div className="p-1.5 bg-pink-100 rounded-lg shrink-0">
@@ -743,7 +748,12 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
           )}
           {/* La flecha despliega o contrae (antes era solo un dibujo). */}
           <button
-            onClick={(e) => { e.stopPropagation(); setIsExpanded(!isExpanded); }}
+            onClick={(e) => {
+              e.stopPropagation();
+              const abrir = !isExpanded;
+              setIsExpanded(abrir);
+              if (abrir) onSelect?.(element);
+            }}
             className="p-1 rounded-md text-gray-400 hover:text-pink-700 hover:bg-pink-100 transition-colors"
             title={isExpanded ? "Contraer" : "Desplegar"}
             aria-label={isExpanded ? `Contraer ${element.label}` : `Desplegar ${element.label}`}
@@ -755,7 +765,12 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
       </div>
 
       {isExpanded && (
-        <div className="p-4 bg-white border-t border-pink-50 space-y-4">
+        <div
+          className="p-4 bg-white border-t border-pink-50 space-y-4"
+          // Si la tarjeta quedó abierta pero ya no es la elegida, tocar un
+          // control vuelve a elegirla y lleva la vista previa hasta el elemento.
+          onFocusCapture={() => { if (!isSelected) onSelect?.(element); }}
+        >
 
           {/* Cuenta regresiva: fecha y hora (se aplican al elegirlas) */}
           {esCuenta && (
@@ -1119,15 +1134,26 @@ const ElementEditor = ({ element, onUpdate, isSelected, onToggleVisibility, meas
 const SectionHeader = ({
   groupName,
   isHidden,
-  onToggleVisibility
+  onToggleVisibility,
+  onSelect
 }: {
   groupName: string,
   isHidden: boolean,
-  onToggleVisibility: () => void
+  onToggleVisibility: () => void,
+  onSelect?: () => void
 }) => {
   return (
     <div className="flex items-center justify-between px-1 py-2 mt-4 first:mt-0">
-      <span className="text-xs font-bold text-pink-600 uppercase tracking-widest">{groupName}</span>
+      <span
+        role={onSelect ? 'button' : undefined}
+        tabIndex={onSelect ? 0 : undefined}
+        onClick={onSelect}
+        onKeyDown={onSelect ? (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); }
+        } : undefined}
+        title={onSelect ? 'Ver esta sección en la vista previa' : undefined}
+        className={`text-xs font-bold text-pink-600 uppercase tracking-widest ${onSelect ? 'cursor-pointer rounded hover:text-pink-800 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-pink-300' : ''}`}
+      >{groupName}</span>
       <button
         onClick={onToggleVisibility}
         className={`p-1 rounded-md transition-colors ${isHidden ? 'text-gray-400 hover:text-gray-600 bg-gray-100' : 'text-pink-600 hover:text-pink-700 bg-pink-100/50'}`}
@@ -1152,6 +1178,10 @@ interface EditorSidebarProps {
   onCompartir?: () => void;
   selectedElementId: string | null;
   onUpdateElement: (geminiId: string, newContent?: string, newAttributes?: Record<string, string>, newStyles?: Record<string, string>, coloresCuenta?: { numeros?: string; rotulos?: string }) => void;
+  /** Elige un elemento desde el panel (y lleva la vista previa hasta él). */
+  onSelectElement?: (element: EditableElement) => void;
+  /** Lleva la vista previa hasta una sección (el encabezado de su grupo). */
+  onSelectSection?: (moduleId: string) => void;
   onUpdateCountdown?: (targetDate: string) => void;
   onClearSelection: () => void;
   isSelectionMode: boolean;
@@ -1162,6 +1192,8 @@ interface EditorSidebarProps {
   onSaveInvitation?: () => void;
   hasCode?: boolean;
   hasUnsavedChanges?: boolean;
+  /** Categoría real: un borrador invita a pulsar "Guardar" aunque no haya cambios recientes. */
+  estadoInvitacion?: 'draft' | 'saved' | 'featured';
   onNavigateHome?: () => void;
   iterationAvailable: number;
   isModuleSelectionMode: boolean;
@@ -1313,6 +1345,8 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   onCompartir,
   selectedElementId,
   onUpdateElement,
+  onSelectElement,
+  onSelectSection,
   onUpdateCountdown,
   onClearSelection,
   isSelectionMode,
@@ -1325,6 +1359,7 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   onSaveInvitation,
   hasCode = false,
   hasUnsavedChanges = false,
+  estadoInvitacion = 'saved',
   onNavigateHome,
   iterationAvailable,
   isModuleSelectionMode,
@@ -1409,12 +1444,12 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={() => {
-            if (hasUnsavedChanges && onNavigateHome) {
-              onNavigateHome();
-            } else {
-              navigate('/');
-            }
-          }}
+              // Salir del editor siempre ofrece las opciones (guardar, guardar
+              // y reemplazar o conservar como borrador), aunque no haya cambios
+              // recientes: así nunca se pierde una invitación generada.
+              if (onNavigateHome) onNavigateHome();
+              else navigate('/');
+            }}
             className="p-1.5 rounded-lg text-gray-400 hover:text-pink-700 hover:bg-pink-100 transition-colors"
             title="Ir al Dashboard"
           >
@@ -1423,24 +1458,27 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           <span className="font-semibold text-gray-800 tracking-tight">Módulos</span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          {hasCode && onSaveInvitation && (
-            // Guardar se ve y se lee: dice "Guardar" cuando hay cambios por
-            // guardar y "Guardado" cuando todo está al día. Antes era solo un
-            // ícono pequeño, igual en ambos casos.
-            <button
-              onClick={() => onSaveInvitation()}
-              className={`flex items-center gap-1.5 px-2 py-2 rounded-xl text-xs font-semibold transition-colors ${
-                hasUnsavedChanges
-                  ? 'bg-pink-600 text-white hover:bg-pink-700 shadow-sm shadow-pink-300'
-                  : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'
-              }`}
-              title="Guardar Invitación"
-              aria-label={hasUnsavedChanges ? 'Guardar cambios' : 'Invitación guardada'}
-            >
-              <Save className="w-4 h-4" />
-              <span>{hasUnsavedChanges ? 'Guardar' : 'Guardado'}</span>
-            </button>
-          )}
+          {hasCode && onSaveInvitation && (() => {
+            const necesitaGuardar = hasUnsavedChanges || estadoInvitacion === 'draft';
+            return (
+              // Guardar se ve y se lee: dice "Guardar" cuando hay cambios por
+              // guardar (o cuando aún es borrador) y "Guardado" cuando todo
+              // está al día. Antes era solo un ícono pequeño.
+              <button
+                onClick={() => onSaveInvitation()}
+                className={`flex items-center gap-1.5 px-2 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                  necesitaGuardar
+                    ? 'bg-pink-600 text-white hover:bg-pink-700 shadow-sm shadow-pink-300'
+                    : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'
+                }`}
+                title="Guardar Invitación"
+                aria-label={necesitaGuardar ? 'Guardar cambios' : 'Invitación guardada'}
+              >
+                <Save className="w-4 h-4" />
+                <span>{necesitaGuardar ? 'Guardar' : 'Guardado'}</span>
+              </button>
+            );
+          })()}
           {onCompartir && (
             <button
               onClick={onCompartir}
@@ -1542,12 +1580,14 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   groupName={nombre}
                   isHidden={elementos.every(el => el.isHidden)}
                   onToggleVisibility={() => onToggleModuleVisibility(id)}
+                  onSelect={id ? () => onSelectSection?.(id) : undefined}
                 />
                 {elementos.map(el => (
                   <ElementEditor
                     key={el.geminiId}
                     element={el}
                     onUpdate={onUpdateElement}
+                    onSelect={onSelectElement}
                     isSelected={selectedElementId === el.geminiId}
                     onToggleVisibility={() => onToggleElementVisibility(el.geminiId)}
                     measureElement={measureElement}

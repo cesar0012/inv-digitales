@@ -45,6 +45,7 @@ db.exec(`
     slug TEXT UNIQUE NOT NULL,
     event_type TEXT,
     starred INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'saved',
     created_at TEXT DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users(user_id)
   )
@@ -368,11 +369,22 @@ try {
   console.log('✅ Columna is_active agregada a invitations');
 } catch (e) {}
 
+// Tres estados para el cliente: borrador (se guarda solo mientras se edita),
+// guardada (privada) y destacada (is_active = 1, la única pública).
+try {
+  db.exec(`ALTER TABLE invitations ADD COLUMN status TEXT DEFAULT 'saved'`);
+  console.log('✅ Columna status agregada a invitations');
+} catch (e) {}
+
+try {
+  db.prepare("UPDATE invitations SET status = 'saved' WHERE status IS NULL OR TRIM(status) = ''").run();
+} catch (e) {}
+
 try {
   const orphanPlans = db.prepare(`
     SELECT user_id, purchase_id, MIN(id) as first_id
     FROM invitations
-    WHERE purchase_id IS NOT NULL AND is_active = 0
+    WHERE purchase_id IS NOT NULL AND is_active = 0 AND COALESCE(status, 'saved') = 'saved'
     GROUP BY user_id, purchase_id
   `).all();
   let backfilled = 0;

@@ -490,6 +490,12 @@ export function objetoDeInvitacion({ fila, public_url, purchase_id = null, plan_
     is_active: fila.is_active ? 1 : 0,
     // La última edición es la del archivo: cambia cada vez que el cliente guarda.
     updated_at: archivo ? isoUtc(archivo.actualizado) : null,
+    // Categoría para el panel: borrador (sin guardar), guardada (privada) o
+    // destacada (is_active = 1, la única que se muestra en público). Un
+    // borrador de una invitación ya guardada no cambia su contenido guardado.
+    status: fila.status === 'draft' ? 'draft' : 'saved',
+    has_draft: fila.has_draft ? 1 : 0,
+    draft_updated_at: fila.draft_updated_at || null,
     // Los que ya venían, para quien los leía.
     filename: fila.filename,
     created_at: created_at ?? null,

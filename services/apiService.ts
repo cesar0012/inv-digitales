@@ -60,10 +60,14 @@ export const saveInvitation = async (
   purchaseId: string,
   token?: string,
   /** Nombres de quienes se festejan: con ellos el enlace dice "boda-de-ana-y-luis-7k2q". */
-  festejados: string[] = []
+  festejados: string[] = [],
+  /** draft: se crea como borrador (no público). activate: false la guarda sin destacarla. */
+  opciones: { draft?: boolean; activate?: boolean } = {}
 ): Promise<SaveInvitationResponse> => {
   const body: Record<string, unknown> = { htmlContent, eventType, purchaseId };
   if (festejados.length) body.honoreeNames = festejados.slice(0, 2);
+  if (opciones.draft) body.draft = true;
+  if (opciones.activate === false) body.activate = false;
 
   const response = await fetch(`${API_BASE}/invitations`, {
     method: 'POST',
@@ -79,7 +83,7 @@ export const saveInvitation = async (
 };
 
 /** Enlace público de una invitación propia (y si ya está a la vista del público). */
-export const getInvitationLink = async (filename: string, token: string): Promise<{ slug: string; publicUrl: string; isActive: boolean }> => {
+export const getInvitationLink = async (filename: string, token: string): Promise<{ slug: string; publicUrl: string; isActive: boolean; status?: 'draft' | 'saved'; hasDraft?: boolean }> => {
   const response = await fetch(`${API_BASE}/invitations-link/${encodeURIComponent(filename)}`, {
     credentials: 'include',
     headers: getAuthHeaders(token)
@@ -90,14 +94,16 @@ export const getInvitationLink = async (filename: string, token: string): Promis
 export const activateInvitation = async (
   token: string,
   invitationId: number | string,
-): Promise<{ success: boolean; active_invitation: { id: number; filename: string; slug: string } }> => {
+  opciones: { commitDraft?: boolean } = {},
+): Promise<{ success: boolean; active_invitation: { id: number; filename: string; slug: string }; publicUrl?: string }> => {
   const response = await fetch(`${API_BASE}/invitations/${invitationId}/activate`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
       ...getAuthHeaders(token)
     },
-    credentials: 'include'
+    credentials: 'include',
+    body: JSON.stringify(opciones.commitDraft ? { commitDraft: true } : {})
   });
   return handleResponse(response);
 };
@@ -117,12 +123,54 @@ export const deleteInvitation = async (
   return handleResponse(response);
 };
 
+/** Guarda un borrador sin tocar la versión guardada ni el enlace público. */
+export const saveInvitationDraft = async (
+  userId: string,
+  filename: string,
+  htmlContent: string,
+  token?: string,
+  eventType?: string
+): Promise<{ success: boolean; status: 'draft' | 'saved'; has_draft: number; saved_at: string }> => {
+  const response = await fetch(`${API_BASE}/invitations/${encodeURIComponent(userId)}/${encodeURIComponent(filename)}/draft`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(token)
+    },
+    credentials: 'include',
+    body: JSON.stringify({ htmlContent, eventType })
+  });
+  // El autoguardado no debe mandar a la persona a otra página si su sesión
+  // venció mientras editaba: se conserva el trabajo en pantalla y el aviso
+  // aparece solo al intentar guardar de verdad.
+  if (response.status === 401) {
+    throw new Error(MENSAJE_SIN_SESION);
+  }
+  return handleResponse(response);
+};
+
+/** Descarta los cambios sin guardar de una invitación guardada/destacada. */
+export const discardInvitationDraft = async (
+  userId: string,
+  filename: string,
+  token?: string
+): Promise<{ success: boolean; has_draft: number }> => {
+  const response = await fetch(`${API_BASE}/invitations/${encodeURIComponent(userId)}/${encodeURIComponent(filename)}/draft`, {
+    method: 'DELETE',
+    headers: getAuthHeaders(token),
+    credentials: 'include'
+  });
+  return handleResponse(response);
+};
+
 export const updateInvitationContent = async (
   userId: string,
   filename: string,
   htmlContent: string,
-  token?: string
-): Promise<{ success: boolean }> => {
+  token?: string,
+  /** publish=true guarda y la vuelve la destacada del plan (reemplaza el enlace). */
+  opciones: { publish?: boolean } = {}
+): Promise<{ success: boolean; id?: number; status?: 'draft' | 'saved'; is_active?: number; slug?: string; publicUrl?: string }> => {
   const response = await fetch(`${API_BASE}/invitations/${userId}/${filename}`, {
     method: 'PUT',
     headers: {
@@ -130,7 +178,7 @@ export const updateInvitationContent = async (
       ...getAuthHeaders(token)
     },
     credentials: 'include',
-    body: JSON.stringify({ htmlContent })
+    body: JSON.stringify({ htmlContent, publish: opciones.publish === true })
   });
   
   return handleResponse(response);
@@ -160,6 +208,36 @@ export const getInvitationContent = async (filename: string, userId: string, tok
   }
   
   return response.text();
+};
+
+/** Contenido y estado de una invitación al abrirla en el editor (carga el borrador si existe). */
+export const getInvitationContentDetailed = async (filename: string, userId: string, token: string): Promise<{
+  html: string;
+  status: 'draft' | 'saved';
+  isActive: boolean;
+  hasDraft: boolean;
+  isTemplate: boolean;
+  updatedAt: string | null;
+}> => {
+  const response = await fetch(`${API_BASE}/invitations/${encodeURIComponent(userId)}/${encodeURIComponent(filename)}`, {
+    credentials: 'include',
+    headers: getAuthHeaders(token)
+  });
+  if (response.status === 401) {
+    await redirectToNoSession();
+    throw new Error(MENSAJE_SIN_SESION);
+  }
+  if (!response.ok) {
+    throw new Error('Error al obtener contenido de invitación');
+  }
+  return {
+    html: await response.text(),
+    status: response.headers.get('X-Invitation-Status') === 'draft' ? 'draft' : 'saved',
+    isActive: response.headers.get('X-Invitation-Active') === '1',
+    hasDraft: response.headers.get('X-Invitation-Draft') === '1',
+    isTemplate: response.headers.get('X-Invitation-Template') === '1',
+    updatedAt: response.headers.get('X-Invitation-Updated-At')
+  };
 };
 
 export const getPublicUrl = (slug: string): string => {

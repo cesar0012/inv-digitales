@@ -113,6 +113,12 @@ export interface InvitationFile {
   purchase_id?: string;
   plan_slug?: string;
   is_active?: number;
+  /** 'draft' = borrador (sin guardar), 'saved' = guardada; is_active = 1 la destaca. */
+  status?: 'draft' | 'saved';
+  /** Hay cambios sin guardar en un borrador aparte de esta invitación guardada/destacada. */
+  has_draft?: number | boolean;
+  draft_updated_at?: string | null;
+  updated_at?: string | null;
   id?: number | string;
   event_domain?: string | null;
   event_date?: string | null;
@@ -124,10 +130,16 @@ export interface PlanInvitation {
   filename: string;
   slug: string;
   public_url: string;
+  publicUrl?: string;
   event_type: string;
   event_domain?: string | null;
   event_date?: string | null;
   event_time?: string | null;
+  status?: 'draft' | 'saved';
+  has_draft?: number | boolean;
+  draft_updated_at?: string | null;
+  updated_at?: string | null;
+  is_active?: number;
 }
 
 export interface UserPlan {
@@ -156,6 +168,8 @@ export interface SaveInvitationResponse {
   publicUrl: string;
   purchase_id: string;
   plan_slug: string;
+  status?: 'draft' | 'saved';
+  is_active?: number;
   generation_available: number;
   invites_available: number;
 }

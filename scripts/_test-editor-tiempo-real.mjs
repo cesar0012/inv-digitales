@@ -50,6 +50,19 @@ async function ejecutar() {
     const el = d && d.querySelector(`[data-gemini-id="${id}"]`);
     return el ? el.textContent : null;
   }, { sel: VISTA, id });
+  const elementoEnVista = (id) => page.evaluate(({ sel, id }) => {
+    const f = document.querySelector(sel);
+    const win = f && f.contentWindow, doc = f && f.contentDocument;
+    const el = doc && doc.querySelector(`[data-gemini-id="${id}"]`);
+    if (!el || !win) return null;
+    const r = el.getBoundingClientRect();
+    return {
+      top: Math.round(r.top),
+      bottom: Math.round(r.bottom),
+      vista: Math.round(win.innerHeight),
+      visible: r.bottom > 0 && r.top < win.innerHeight,
+    };
+  }, { sel: VISTA, id });
   const irA = (y) => page.evaluate(({ sel, y }) => { document.querySelector(sel).contentWindow.scrollTo(0, y); }, { sel: VISTA, y });
   const tocarCarta = (texto) => page.evaluate((texto) => {
     const b = [...document.querySelectorAll('.w-80 button')].find((x) => x.innerText.includes(texto) && x.innerText.length < 80);
@@ -127,13 +140,33 @@ async function ejecutar() {
 
     await irA(1500);
     await dormir(300);
-    const punto = await vista();
-    check(punto.alto > 2400 && punto.scrollY === 1500, `se baja la vista previa a la mitad (posición ${punto.scrollY} de ${punto.alto})`);
+    const posicionInicial = await vista();
+    check(posicionInicial.alto > 2400 && posicionInicial.scrollY === 1500, `se baja la vista previa a la mitad (posición ${posicionInicial.scrollY} de ${posicionInicial.alto})`);
     await marcarVista();
 
     console.log('\nEscribir letra por letra en un nombre (sin salir del campo):');
     check(await tocarCarta('Roberto Mendoza'), 'se despliega el texto "Roberto Mendoza" en el panel');
-    await dormir(700);
+    // Al elegir un elemento en el panel, la vista previa se va hasta él.
+    let elegidoEnVista = null;
+    for (let i = 0; i < 40; i++) {
+      await dormir(150);
+      elegidoEnVista = await elementoEnVista(NOMBRE);
+      if (elegidoEnVista && elegidoEnVista.visible) break;
+    }
+    check(!!elegidoEnVista && elegidoEnVista.visible, `al desplegar el texto en el panel, la vista previa se mueve hasta él (${elegidoEnVista ? `arriba ${elegidoEnVista.top} px de ${elegidoEnVista.vista}` : 'no se encontró'})`);
+    // El desplazamiento suavizado termina; esta es la nueva posición de referencia.
+    let punto = await vista();
+    for (let i = 0; i < 20; i++) {
+      await dormir(100);
+      const ahora = await vista();
+      if (Math.abs(ahora.scrollY - punto.scrollY) <= 1) { punto = ahora; break; }
+      punto = ahora;
+    }
+    // Tras editar, la vista previa debe quedarse en esta posición (sin recargar ni saltar).
+    const sinMoverse = async () => {
+      const v = await vista();
+      return v.viva && Math.abs(v.scrollY - punto.scrollY) <= 2;
+    };
     check((await valorDelCampo()) === 'Roberto Mendoza', 'el campo de texto muestra el texto actual');
     await prepararCampo();
     let escrito = '';
@@ -151,7 +184,7 @@ async function ejecutar() {
       const estado = await vista();
       textoAlMomento = textoAlMomento && visto === escrito;
       seRecargo = seRecargo || !estado.viva;
-      seMovio = seMovio || estado.scrollY !== punto.scrollY;
+      seMovio = seMovio || Math.abs(estado.scrollY - punto.scrollY) > 2;
       campoVivo = campoVivo && (await campoEsta()) !== null;
     }
     check(textoAlMomento, `cada letra aparece en la invitación al momento ("${escrito}")`);
@@ -191,14 +224,14 @@ async function ejecutar() {
     }, { sel: VISTA, id: NOMBRE, propiedad });
     await marcarVista();
     check(await elegir('Tamaño de la letra', 'Grande') && (await estiloEnVista('zoom')) === '1.15', '"Grande" se ve al instante en la invitación');
-    check((await vista()).viva && (await vista()).scrollY === 1500, '…sin recargar la vista previa ni moverla');
+    check(await sinMoverse(), '…sin recargar la vista previa ni moverla');
     // Varios toques seguidos: solo importa el último.
     const tToques = Date.now();
     for (const texto of ['Muy suelto', 'Junto', 'Normal', 'Suelto', 'Muy suelto', 'Normal']) { await elegir('Espacio entre renglones', texto); await dormir(30); }
     const msToques = ((Date.now() - tToques) / 6).toFixed(0);
     check((await estiloEnVista('line-height')) === '' , `6 toques seguidos terminan en la última opción ("Normal") sin recargar (${msToques} ms por toque)`);
     const trasToques = await vista();
-    check(trasToques.viva && trasToques.scrollY === 1500, '…y la vista previa sigue en el mismo lugar');
+    check(await sinMoverse() && trasToques.viva && Math.abs(trasToques.scrollY - punto.scrollY) <= 2, '…y la vista previa sigue en el mismo lugar');
     const guardado2 = await guardar(servidor.archivoPesado);
     check(/data-gemini-id="padres-novia-1"[^>]*zoom:\s*1\.15/.test(guardado2), 'al guardar, el archivo tiene el tamaño elegido');
 
@@ -222,7 +255,7 @@ async function ejecutar() {
       return { valor: inp.value, muestra: inp.previousElementSibling.style.backgroundColor };
     });
     check(controlColor.valor === '#2a9d8f' && controlColor.muestra !== '', 'y el control conserva el color elegido (no se pone negro)');
-    check((await vista()).viva && (await vista()).scrollY === 1500, '…sin recargar la vista previa');
+    check(await sinMoverse(), '…sin recargar la vista previa');
     const guardado3 = await guardar(servidor.archivoPesado);
     check(guardado3.includes('--primary-color: #2a9d8f'), 'al guardar, el archivo trae el color');
 
@@ -234,7 +267,7 @@ async function ejecutar() {
     await page.evaluate(() => [...document.querySelectorAll('.w-80 button')].find((b) => b.textContent.trim() === 'Restablecer colores originales').click());
     await dormir(250);
     check(!/--[a-z]+-color:/.test(await cssEnVista()), '"Restablecer colores originales" quita TODOS los colores elegidos');
-    check((await vista()).viva && (await vista()).scrollY === 1500, '…sin recargar la vista previa');
+    check(await sinMoverse(), '…sin recargar la vista previa');
 
     console.log('\nOcultar y volver a mostrar un texto:');
     // El ojo de la tarjeta que está desplegada (cada tarjeta trae el suyo).
@@ -254,7 +287,7 @@ async function ejecutar() {
     await dormir(150);
     let o = await ocultoEnVista(NOMBRE);
     check(tOjo === 'Ocultar elemento' && o.marca === 'true' && !o.visible, 'al tocar "ocultar", el texto desaparece de la invitación');
-    check((await vista()).viva && (await vista()).scrollY === 1500, '…sin recargar la vista previa');
+    check(await sinMoverse(), '…sin recargar la vista previa');
     const guardado4 = await guardar(servidor.archivoPesado);
     check(/data-gemini-id="padres-novia-1"[^>]*data-gemini-hidden="true"|data-gemini-hidden="true"[^>]*data-gemini-id="padres-novia-1"/.test(guardado4), 'al guardar, el archivo dice que está oculto');
     check(!guardado4.includes('--primary-color: #2a9d8f') && !guardado4.includes('--accent-color: #e76f51'), 'y ya no trae los colores que se restablecieron');
@@ -292,7 +325,7 @@ async function ejecutar() {
     const arribaDespues = await verArriba();
     // Mientras las fuentes nuevas cargan, lo de arriba puede cambiar de tamaño:
     // lo que importa es que el mismo texto siga viéndose en el mismo lugar de la pantalla.
-    check(Math.abs(trasRecarga.scrollY - 1500) <= 120 || (arribaDespues && arribaDespues.id === antesDelCambio.id && Math.abs(arribaDespues.top - antesDelCambio.top) <= 150),
+    check(Math.abs(trasRecarga.scrollY - punto.scrollY) <= 120 || (arribaDespues && arribaDespues.id === antesDelCambio.id && Math.abs(arribaDespues.top - antesDelCambio.top) <= 150),
       `…y vuelve al mismo lugar (posición ${trasRecarga.scrollY}; arriba se veía "${antesDelCambio.id}" a ${antesDelCambio.top} px y ahora "${arribaDespues && arribaDespues.id}" a ${arribaDespues && arribaDespues.top} px)`);
   }
 

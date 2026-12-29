@@ -35,6 +35,8 @@ export interface PreviewPaneHandle {
   aplicarEstilosDePaleta: (css: string, codigoBase: string, codigoNuevo: string | null) => void;
   /** Avisa que el documento que se ve ya refleja "codigoNuevo" (no hay que recargar). */
   marcarCodigoVivo: (codigoBase: string, codigoNuevo: string) => void;
+  /** Lleva la vista previa hasta un elemento: lo centra si cabe y, si es más alto que la vista, muestra su inicio. */
+  revealElement: (geminiId: string) => void;
   /** Las reglas de fuente que solo existen al abrir la invitación (Tailwind las arma al vuelo desde las clases). */
   reglasDeFuenteEnVivo: () => UsoDeFuente[];
 }
@@ -351,6 +353,10 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
   const cargandoRef = useRef(true);
   const posicionRef = useRef<PosicionVista | null>(null);
   const restauracionesRef = useRef<number[]>([]);
+  // Elemento al que hay que llevar la vista previa cuando termine de cargar.
+  const pendienteRevelarRef = useRef<string | null>(null);
+  // Identifica el último desplazamiento pedido: un respaldo anterior no pisa uno nuevo.
+  const turnoRevelarRef = useRef(0);
 
   // El documento que la persona está viendo, si ya terminó de cargar.
   const documentoVivo = () => {
@@ -407,6 +413,69 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
     restauracionesRef.current = [150, 600, 1500].map((ms) => window.setTimeout(restaurarPosicion, ms));
   };
   useEffect(() => () => restauracionesRef.current.forEach(clearTimeout), []);
+
+  // Lleva la vista previa hasta el elemento que la persona está editando. Lo
+  // centra si cabe en la pantalla; si es más alto que la vista (una sección
+  // completa), muestra su inicio. Si el documento todavía está cargando, se
+  // aplica en cuanto termina.
+  const revelarElemento = useCallback((geminiId: string): boolean => {
+    if (!geminiId) return false;
+    // Un desplazamiento pedido por la persona manda sobre la restauración
+    // pendiente de una recarga.
+    restauracionesRef.current.forEach(clearTimeout);
+    restauracionesRef.current = [];
+    posicionRef.current = null;
+    const doc = iframeRef.current?.contentDocument;
+    const vista = iframeRef.current?.contentWindow;
+    if (!doc || !vista) { pendienteRevelarRef.current = geminiId; return false; }
+    try {
+      let el = buscarElemento(doc, geminiId);
+      if (!el) {
+        if (cargandoRef.current) pendienteRevelarRef.current = geminiId;
+        return false;
+      }
+      const seVe = (nodo: HTMLElement) => {
+        const r = nodo.getBoundingClientRect();
+        return r.width > 0 || r.height > 0;
+      };
+      if (!seVe(el)) {
+        // Si el elemento está oculto, se lleva a su sección visible más cercana.
+        const contenedor = el.parentElement ? el.parentElement.closest('[data-gemini-id]') as HTMLElement | null : null;
+        if (contenedor && seVe(contenedor)) el = contenedor;
+        else return false;
+      }
+      const altoVista = vista.innerHeight || doc.documentElement.clientHeight || 0;
+      if (altoVista <= 0) { pendienteRevelarRef.current = geminiId; return false; }
+      const rect = el.getBoundingClientRect();
+      const actual = vista.scrollY || doc.documentElement.scrollTop || 0;
+      const destino = rect.height > altoVista * 0.88
+        ? actual + rect.top - 16
+        : actual + rect.top - (altoVista - rect.height) / 2;
+      const altoTotal = Math.max(doc.documentElement.scrollHeight || 0, doc.body ? doc.body.scrollHeight : 0);
+      const y = Math.max(0, Math.min(Math.max(0, altoTotal - altoVista), Math.round(destino)));
+      const sinMovimiento = typeof vista.matchMedia === 'function' && vista.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const turno = ++turnoRevelarRef.current;
+      const llegar = () => {
+        if (turno !== turnoRevelarRef.current) return;
+        try { vista.scrollTo(0, y); } catch { /* el documento cambió */ }
+      };
+      if (sinMovimiento || Math.abs(y - actual) <= 2) {
+        llegar();
+      } else {
+        try { vista.scrollTo({ top: y, left: 0, behavior: 'smooth' }); }
+        catch { llegar(); }
+        // Si el desplazamiento suave no arrancó (algunos navegadores lo omiten
+        // en un iframe sin foco), se lleva igual: debe pasar siempre.
+        window.setTimeout(() => {
+          if (turno !== turnoRevelarRef.current) return;
+          try { if (Math.abs(vista.scrollY - actual) < 2) llegar(); } catch { /* iframe reemplazado */ }
+        }, 300);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   // Mide cómo se ve un elemento en la invitación. Lo usan los controles en
   // palabras del editor para calcular sus opciones a partir del diseño real
@@ -528,7 +597,8 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
     },
     marcarCodigoVivo: (codigoBase: string, codigoNuevo: string) => {
       if (documentoVivo() && vivoRef.current === codigoBase) vivoRef.current = codigoNuevo;
-    }
+    },
+    revealElement: revelarElemento
   }));
 
   // El código cambia por dos motivos: una edición del panel (ya aplicada en el
@@ -585,9 +655,20 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
              payload: selectedElementId
            }, '*');
          }
-         // Si hubo una recarga, se vuelve a donde estaba la persona. En cuanto
-         // ella se mueva, se deja de corregir la posición.
-         volverAlMismoLugar();
+         // Si se pidió llevar la vista a un elemento mientras cargaba, se hace
+         // en cuanto el documento está listo. Si no, tras una recarga se vuelve
+         // a donde estaba la persona. En cuanto ella se mueva, se deja de
+         // corregir la posición.
+         const pendiente = pendienteRevelarRef.current;
+         pendienteRevelarRef.current = null;
+         if (pendiente) {
+           const carga = event.data.carga;
+           window.setTimeout(() => {
+             if (cargaRef.current === carga) revelarElemento(pendiente);
+           }, 80);
+         } else {
+           volverAlMismoLugar();
+         }
          const doc = iframeRef.current?.contentDocument;
          ['wheel', 'touchstart', 'keydown'].forEach((tipo) => doc?.addEventListener(tipo, dejarDeRestaurar, { passive: true, once: true }));
        }
@@ -595,7 +676,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [onElementClick, onModuleClick, isSelectionMode, isModuleSelectionMode, selectedElementId]);
+  }, [onElementClick, onModuleClick, isSelectionMode, isModuleSelectionMode, selectedElementId, revelarElemento]);
 
   // Sync selection mode whenever prop changes
   useEffect(() => {

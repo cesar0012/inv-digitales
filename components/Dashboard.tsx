@@ -2,10 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FileText, Plus, Eye, Loader2, AlertCircle, ArrowRight, Share2,
-  LogOut, Package, Pencil, Star, Trash2, Check,
+  LogOut, Package, Pencil, Star, Trash2, Check, Lock, Save,
   Zap, RefreshCw, Clock3, Languages, LayoutGrid
 } from 'lucide-react';
-import { getUser, activateInvitation, deleteInvitation } from '../services/apiService';
+import { getUser, activateInvitation, deleteInvitation, discardInvitationDraft } from '../services/apiService';
 import { useAuth } from '../contexts/AuthContext';
 import { InvitationPreviewModal } from './InvitationPreviewModal';
 import { ShareModal } from './ShareModal';
@@ -52,10 +52,18 @@ export const Dashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
-  const [previewInvitation, setPreviewInvitation] = useState<InvitationFile | null>(null);
+  // Vista previa: las destacadas se pueden compartir; las guardadas y los
+  // borradores son privados y no muestran enlace público.
+  const [previewInvitation, setPreviewInvitation] = useState<{ inv: InvitationFile; publica: boolean } | null>(null);
   const [shareInvitation, setShareInvitation] = useState<InvitationFile | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<number | string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | string | null>(null);
+  // Qué se está confirmando: eliminar una invitación completa o descartar
+  // solo los cambios sin guardar de una invitación guardada/destacada.
+  const [confirmDelete, setConfirmDelete] = useState<{
+    clave: string;
+    inv: InvitationFile;
+    accion: 'eliminar' | 'descartar';
+  } | null>(null);
   // El botón fijo del catálogo entra cuando el enlace de arriba (el de debajo
   // de "Crear nueva invitación") sale de la pantalla: siempre hay un acceso al
   // catálogo a la vista, y nada queda tapado mientras el de arriba se ve.
@@ -114,23 +122,40 @@ export const Dashboard: React.FC = () => {
   const handleOpenEditor = (inv: InvitationFile) => {
     navigate(`/editor/${encodeURIComponent(inv.filename)}?purchaseId=${inv.purchase_id || selectedPlan?.purchase_id || ''}`);
   };
-  const handleActivate = async (inv: InvitationFile) => {
+  const handleActivate = async (inv: InvitationFile, commitDraft = false) => {
     if (!inv.id) return;
     setActionLoadingId(inv.id);
-    try { await activateInvitation(token, inv.id); await refreshUserData(); }
+    try { await activateInvitation(token, inv.id, { commitDraft }); await refreshUserData(); }
     catch (err: any) { alert(err.message); }
     finally { setActionLoadingId(null); }
   };
   const handleDelete = async (inv: InvitationFile) => {
     if (!inv.id) return;
     setActionLoadingId(inv.id);
-    try { await deleteInvitation(token, inv.id); setConfirmDeleteId(null); await refreshUserData(); }
+    try { await deleteInvitation(token, inv.id); setConfirmDelete(null); await refreshUserData(); }
     catch (err: any) { alert(err.message); }
+    finally { setActionLoadingId(null); }
+  };
+  // Descarta solo la copia de cambios sin guardar; la versión guardada o
+  // destacada sigue intacta.
+  const handleDiscardDraft = async (inv: InvitationFile) => {
+    setActionLoadingId(inv.id ?? inv.filename);
+    try {
+      await discardInvitationDraft(authUser?.id?.toString() || '', inv.filename, token);
+      setConfirmDelete(null);
+      await refreshUserData();
+    } catch (err: any) { alert(err.message); }
     finally { setActionLoadingId(null); }
   };
   // Nadie inicia sesión desde el generador: al salir se vuelve al sitio de Laravel.
   const handleLogout = async () => { await logout(); salirDelGenerador(LOGOUT_URL); };
-  const formatDate = (iso: string) => new Date(iso).toLocaleDateString(lang === 'en' ? 'en-US' : 'es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
+  const formatDate = (iso?: string | null) => {
+    if (!iso) return '';
+    const fecha = new Date(iso);
+    if (Number.isNaN(fecha.getTime())) return '';
+    return fecha.toLocaleDateString(lang === 'en' ? 'en-US' : 'es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+  const userIdStr = authUser?.id?.toString() || '';
 
   if (loading) {
     return (
@@ -186,6 +211,133 @@ export const Dashboard: React.FC = () => {
         </div>
       );
     };
+
+  // Tres lugares claros para las invitaciones del plan: la destacada (pública),
+  // las guardadas (privadas) y los borradores (privados, sin confirmar).
+  const planInvs = selectedPlan?.plan_invitations || [];
+  const prepararInv = (inv: InvitationFile, draftPreview = false): InvitationFile => ({
+    ...inv,
+    publicUrl: inv.publicUrl || getPublicUrlForSlug(inv.slug),
+    previewUrl: getPreviewUrlForFilename(
+      userIdStr,
+      inv.filename,
+      draftPreview,
+      draftPreview ? (inv.draft_updated_at || inv.updated_at || inv.created_at) : (inv.updated_at || inv.created_at)
+    )
+  });
+  const invActiva: InvitationFile | null = selectedPlan?.active_invitation ? prepararInv({
+    id: selectedPlan.active_invitation.id,
+    filename: selectedPlan.active_invitation.filename,
+    slug: selectedPlan.active_invitation.slug,
+    publicUrl: selectedPlan.active_invitation.publicUrl
+      || selectedPlan.active_invitation.public_url
+      || getPublicUrlForSlug(selectedPlan.active_invitation.slug),
+    event_type: selectedPlan.active_invitation.event_type,
+    created_at: '',
+    size: 0,
+    purchase_id: selectedPlan.purchase_id,
+    plan_slug: selectedPlan.plan_slug,
+    is_active: 1,
+    status: selectedPlan.active_invitation.status || 'saved',
+    has_draft: selectedPlan.active_invitation.has_draft || 0,
+    draft_updated_at: selectedPlan.active_invitation.draft_updated_at || null,
+    updated_at: selectedPlan.active_invitation.updated_at || null
+  }) : null;
+  const guardadas = planInvs
+    .filter((inv) => inv.status !== 'draft' && inv.is_active !== 1)
+    .map((inv) => prepararInv(inv, false));
+  const borradores = planInvs
+    .filter((inv) => inv.status === 'draft' || !!inv.has_draft)
+    .map((inv) => prepararInv(inv, true));
+
+  const renderTarjeta = (inv: InvitationFile, tipo: 'guardada' | 'borrador') => {
+    const clave = `${tipo}-${inv.id ?? inv.filename}`;
+    const isLoading = actionLoadingId !== null && actionLoadingId === (inv.id ?? inv.filename);
+    const confirmando = confirmDelete?.clave === clave;
+    const esBorradorCompleto = inv.status === 'draft';
+    const esCambiosPendientes = !esBorradorCompleto && !!inv.has_draft;
+    const accion: 'eliminar' | 'descartar' = tipo === 'borrador' && esCambiosPendientes ? 'descartar' : 'eliminar';
+    const fechaVisible = tipo === 'borrador'
+      ? (inv.draft_updated_at || inv.updated_at || inv.created_at)
+      : (inv.updated_at || inv.created_at);
+
+    return (
+      <div key={clave} data-invitacion-tipo={tipo} className="bg-white/90 backdrop-blur-sm rounded-2xl border border-pink-100/70 overflow-hidden transition-all hover:shadow-xl hover:shadow-pink-500/10">
+        <div className="aspect-[16/10] bg-pink-50/60 relative overflow-hidden cursor-pointer" onClick={() => setPreviewInvitation({ inv, publica: false })}>
+          <iframe
+            src={inv.previewUrl || getPreviewUrlForFilename(userIdStr, inv.filename, tipo === 'borrador', fechaVisible)}
+            className="w-[200%] h-[200%] origin-top-left scale-[0.5] pointer-events-none"
+            title={`Preview ${inv.filename}`}
+          />
+          <div className={`absolute top-2 right-2 px-2 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 shadow-sm ${
+            tipo === 'guardada' || esCambiosPendientes
+              ? 'bg-amber-100 text-amber-800 border border-amber-200'
+              : 'bg-pink-100 text-pink-700 border border-pink-200'
+          }`}>
+            {tipo === 'guardada' ? (
+              <><Lock className="w-2.5 h-2.5" /> {t('dash.private')}</>
+            ) : esCambiosPendientes ? (
+              <><Clock3 className="w-2.5 h-2.5" /> {t('dash.pendingDraft')}</>
+            ) : (
+              <><Pencil className="w-2.5 h-2.5" /> {t('dash.draft')}</>
+            )}
+          </div>
+          {tipo === 'guardada' && inv.has_draft && (
+            <div className="absolute top-2 left-2 px-2 py-0.5 bg-amber-100 text-amber-800 border border-amber-200 rounded-md text-[10px] font-semibold flex items-center gap-1 shadow-sm">
+              <Clock3 className="w-2.5 h-2.5" /> {t('dash.pendingDraft')}
+            </div>
+          )}
+        </div>
+        <div className="p-3">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-xs font-medium text-gray-700 truncate">{eventLabel(inv.event_type, lang)}</p>
+            <span className="text-[10px] text-gray-400 whitespace-nowrap">{formatDate(fechaVisible)}</span>
+          </div>
+          {confirmando ? (
+            <div className="flex gap-1.5 items-center">
+              <span className="text-[11px] text-gray-500 flex-1">
+                {confirmDelete?.accion === 'descartar' ? t('dash.discardDraftConfirm') : t('dash.deleteConfirm')}
+              </span>
+              <button
+                onClick={() => (confirmDelete?.accion === 'descartar' ? handleDiscardDraft(inv) : handleDelete(inv))}
+                disabled={isLoading}
+                className="px-2 py-1 bg-pink-600 text-white rounded-md text-[11px] font-medium hover:bg-pink-700 flex items-center gap-1"
+              >
+                {isLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                {confirmDelete?.accion === 'descartar' ? t('dash.discard') : t('dash.yes')}
+              </button>
+              <button onClick={() => setConfirmDelete(null)} className="px-2 py-1 bg-pink-50 text-gray-500 rounded-md text-[11px] font-medium hover:bg-pink-100">{t('dash.no')}</button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1">
+              <button onClick={() => setPreviewInvitation({ inv, publica: false })} className="flex-1 py-1.5 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition-colors"><Eye className="w-3 h-3" /> {t('dash.view')}</button>
+              <button onClick={() => handleOpenEditor(inv)} className="py-1.5 px-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-lg transition-colors" title={t('dash.edit')}><Pencil className="w-3 h-3" /></button>
+              {inv.is_active !== 1 ? (
+                <button
+                  onClick={() => handleActivate(inv, tipo === 'borrador' && esCambiosPendientes)}
+                  disabled={isLoading || !inv.id}
+                  className="py-1.5 px-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-lg transition-colors"
+                  title={t('dash.featuredStar')}
+                >
+                  {isLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Star className="w-3 h-3" />}
+                </button>
+              ) : (
+                <span className="py-1.5 px-2 bg-pink-100 text-pink-600 rounded-lg flex items-center" title={t('dash.isPublicStar')}><Star className="w-3 h-3" fill="currentColor" /></span>
+              )}
+              <button
+                onClick={() => setConfirmDelete({ clave, inv, accion })}
+                disabled={isLoading}
+                className="py-1.5 px-2 bg-pink-50 text-pink-400 hover:bg-pink-100 rounded-lg transition-colors"
+                title={accion === 'descartar' ? t('dash.discardDraftConfirm') : t('dash.deleteConfirm').replace('¿', '').replace('?', '')}
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen w-full bg-gradient-to-br from-pink-50 via-rose-50 to-fuchsia-50 text-gray-800 relative">
@@ -274,45 +426,40 @@ export const Dashboard: React.FC = () => {
               <LayoutGrid className="w-4 h-4" /> {t('dash.catalogOr')}
             </a>
 
-            {/* Invitación destacada */}
-            {selectedPlan.active_invitation ? (() => {
-              const inv = selectedPlan.active_invitation;
-              const invFile: InvitationFile = {
-                id: inv.id, filename: inv.filename, slug: inv.slug,
-                publicUrl: getPublicUrlForSlug(inv.slug),
-                previewUrl: getPreviewUrlForFilename(authUser?.id?.toString() || '', inv.filename),
-                event_type: inv.event_type, created_at: '', size: 0,
-                purchase_id: selectedPlan.purchase_id, plan_slug: selectedPlan.plan_slug
-              };
-              return (
-                <div className="mb-8">
-                  <div className="flex items-center gap-2 mb-3">
-                    <Star className="w-4 h-4 text-pink-600" fill="currentColor" />
-                    <h2 className="text-sm font-semibold text-gray-700">{t('dash.featured')}</h2>
-                    <span className="text-[10px] bg-pink-100 text-pink-600 px-2 py-0.5 rounded-full font-medium border border-pink-200">{t('dash.public')}</span>
-                  </div>
-                  <div className="bg-white/90 backdrop-blur-sm rounded-2xl border border-pink-100 overflow-hidden shadow-xl shadow-pink-500/10 hover:shadow-2xl hover:shadow-pink-500/15 transition-all max-w-sm">
-                    <div className="aspect-[16/10] bg-pink-50/60 relative overflow-hidden cursor-pointer group" onClick={() => setPreviewInvitation(invFile)}>
-                      <iframe src={invFile.previewUrl} className="w-[200%] h-[200%] origin-top-left scale-[0.5] pointer-events-none" title={`Preview ${inv.filename}`} />
-                      <div className="absolute inset-0 bg-gradient-to-t from-pink-900/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-center pb-3">
-                        <span className="flex items-center gap-1.5 text-white text-xs font-medium"><Eye className="w-3.5 h-3.5" /> {t('dash.viewInvitation')}</span>
-                      </div>
+            {/* 1. Invitación destacada: la única pública del plan. */}
+            {invActiva ? (
+              <div className="mb-8" data-seccion="destacada">
+                <div className="flex items-center gap-2 mb-3">
+                  <Star className="w-4 h-4 text-pink-600" fill="currentColor" />
+                  <h2 className="text-sm font-semibold text-gray-700">{t('dash.featured')}</h2>
+                  <span className="text-[10px] bg-pink-100 text-pink-600 px-2 py-0.5 rounded-full font-medium border border-pink-200">{t('dash.public')}</span>
+                  {invActiva.has_draft ? (
+                    <span className="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-medium border border-amber-200 flex items-center gap-1">
+                      <Clock3 className="w-2.5 h-2.5" /> {t('dash.pendingDraft')}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="bg-white/90 backdrop-blur-sm rounded-2xl border border-pink-100 overflow-hidden shadow-xl shadow-pink-500/10 hover:shadow-2xl hover:shadow-pink-500/15 transition-all max-w-sm">
+                  <div className="aspect-[16/10] bg-pink-50/60 relative overflow-hidden cursor-pointer group" onClick={() => setPreviewInvitation({ inv: invActiva, publica: true })}>
+                    <iframe src={invActiva.previewUrl} className="w-[200%] h-[200%] origin-top-left scale-[0.5] pointer-events-none" title={`Preview ${invActiva.filename}`} />
+                    <div className="absolute inset-0 bg-gradient-to-t from-pink-900/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-center pb-3">
+                      <span className="flex items-center gap-1.5 text-white text-xs font-medium"><Eye className="w-3.5 h-3.5" /> {t('dash.viewInvitation')}</span>
                     </div>
-                    <div className="p-4">
-                      <div className="flex items-center justify-between mb-3">
-                        <p className="text-sm font-medium text-gray-700">{eventLabel(inv.event_type, lang)}</p>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${planStyle(selectedPlan.plan_slug).chip}`}>{lang === 'en' ? estiloDePlan(selectedPlan.plan_slug).estilo.labelEn : nombreDePlan(selectedPlan, lang)}</span>
-                      </div>
-                      <div className="flex gap-2">
-                        <button onClick={() => setPreviewInvitation(invFile)} className="flex-1 py-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"><Eye className="w-3.5 h-3.5" /> {t('dash.view')}</button>
-                        <button onClick={() => { setPreviewInvitation(null); setShareInvitation(invFile); }} className="flex-1 py-2 bg-pink-600 text-white hover:bg-pink-700 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-md shadow-pink-500/20"><Share2 className="w-3.5 h-3.5" /> {t('dash.share')}</button>
-                        <button onClick={() => handleOpenEditor(invFile)} className="py-2 px-3 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl transition-colors" title={t('dash.edit')}><Pencil className="w-3.5 h-3.5" /></button>
-                      </div>
+                  </div>
+                  <div className="p-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <p className="text-sm font-medium text-gray-700">{eventLabel(invActiva.event_type, lang)}</p>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${planStyle(selectedPlan.plan_slug).chip}`}>{lang === 'en' ? estiloDePlan(selectedPlan.plan_slug).estilo.labelEn : nombreDePlan(selectedPlan, lang)}</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <button onClick={() => setPreviewInvitation({ inv: invActiva, publica: true })} className="flex-1 py-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"><Eye className="w-3.5 h-3.5" /> {t('dash.view')}</button>
+                      <button onClick={() => { setPreviewInvitation(null); setShareInvitation(invActiva); }} className="flex-1 py-2 bg-pink-600 text-white hover:bg-pink-700 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-md shadow-pink-500/20"><Share2 className="w-3.5 h-3.5" /> {t('dash.share')}</button>
+                      <button onClick={() => handleOpenEditor(invActiva)} className="py-2 px-3 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-xl transition-colors" title={t('dash.edit')}><Pencil className="w-3.5 h-3.5" /></button>
                     </div>
                   </div>
                 </div>
-              );
-            })() : (
+              </div>
+            ) : (
               <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-dashed border-pink-200 p-10 text-center mb-8">
                 <div className="w-12 h-12 mx-auto mb-3 bg-gradient-to-br from-pink-100 to-rose-100 rounded-2xl flex items-center justify-center">
                   <FileText className="w-6 h-6 text-pink-400" />
@@ -322,58 +469,45 @@ export const Dashboard: React.FC = () => {
               </div>
             )}
 
-            {/* Historial */}
-            {selectedPlan.plan_invitations && selectedPlan.plan_invitations.length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 mb-4">
-                  <Clock3 className="w-4 h-4 text-pink-600" />
-                  <h2 className="text-sm font-semibold text-gray-700">{t('dash.history')} ({selectedPlan.plan_invitations.length})</h2>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {selectedPlan.plan_invitations.map((inv) => {
-                    const isActive = inv.is_active === 1;
-                    const isLoading = actionLoadingId === inv.id;
-                    const isConfirming = confirmDeleteId === inv.id;
-                    return (
-                      <div key={inv.id || inv.filename} className={`bg-white/90 backdrop-blur-sm rounded-2xl border overflow-hidden transition-all hover:shadow-xl hover:shadow-pink-500/10 ${isActive ? 'border-pink-300' : 'border-pink-100/70'}`}>
-                        <div className="aspect-[16/10] bg-pink-50/60 relative overflow-hidden cursor-pointer" onClick={() => setPreviewInvitation(inv)}>
-                          <iframe src={getPreviewUrlForFilename(authUser?.id?.toString() || '', inv.filename)} className="w-[200%] h-[200%] origin-top-left scale-[0.5] pointer-events-none" title={`Preview ${inv.filename}`} />
-                          {isActive && (
-                            <div className="absolute top-2 right-2 px-2 py-0.5 bg-pink-600 text-white rounded-md text-[10px] font-semibold flex items-center gap-1 shadow-sm"><Star className="w-2.5 h-2.5" fill="currentColor" /> {t('dash.public')}</div>
-                          )}
-                        </div>
-                        <div className="p-3">
-                          <div className="flex items-center justify-between mb-2">
-                            <p className="text-xs font-medium text-gray-700 truncate">{eventLabel(inv.event_type, lang)}</p>
-                            <span className="text-[10px] text-gray-400 whitespace-nowrap">{inv.created_at ? formatDate(inv.created_at) : ''}</span>
-                          </div>
-                          {isConfirming ? (
-                            <div className="flex gap-1.5 items-center">
-                              <span className="text-[11px] text-gray-500 flex-1">{t('dash.deleteConfirm')}</span>
-                              <button onClick={() => handleDelete(inv)} disabled={isLoading} className="px-2 py-1 bg-pink-600 text-white rounded-md text-[11px] font-medium hover:bg-pink-700 flex items-center gap-1">{isLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />} {t('dash.yes')}</button>
-                              <button onClick={() => setConfirmDeleteId(null)} className="px-2 py-1 bg-pink-50 text-gray-500 rounded-md text-[11px] font-medium hover:bg-pink-100">{t('dash.no')}</button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1">
-                              <button onClick={() => setPreviewInvitation(inv)} className="flex-1 py-1.5 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition-colors"><Eye className="w-3 h-3" /> {t('dash.view')}</button>
-                              <button onClick={() => handleOpenEditor(inv)} className="py-1.5 px-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-lg transition-colors" title={t('dash.edit')}><Pencil className="w-3 h-3" /></button>
-                              {!isActive ? (
-                                <>
-                                  <button onClick={() => handleActivate(inv)} disabled={isLoading} className="py-1.5 px-2 bg-pink-50 text-pink-600 hover:bg-pink-100 rounded-lg transition-colors" title={t('dash.featuredStar')}>{isLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Star className="w-3 h-3" />}</button>
-                                  <button onClick={() => setConfirmDeleteId(inv.id || inv.filename)} disabled={isLoading} className="py-1.5 px-2 bg-pink-50 text-pink-400 hover:bg-pink-100 rounded-lg transition-colors" title={t('dash.deleteConfirm').replace('¿', '').replace('?', '')}><Trash2 className="w-3 h-3" /></button>
-                                </>
-                              ) : (
-                                <span className="py-1.5 px-2 bg-pink-100 text-pink-600 rounded-lg flex items-center" title={t('dash.isPublicStar')}><Star className="w-3 h-3" fill="currentColor" /></span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+            {/* 2. Guardadas: privadas, solo las ve su dueño. */}
+            <div className="mb-8" data-seccion="guardadas">
+              <div className="flex items-center gap-2 mb-3">
+                <Save className="w-4 h-4 text-pink-600" />
+                <h2 className="text-sm font-semibold text-gray-700">{t('dash.saved')} ({guardadas.length})</h2>
+                <span className="text-[10px] bg-white text-pink-700 px-2 py-0.5 rounded-full font-medium border border-pink-200 flex items-center gap-1">
+                  <Lock className="w-2.5 h-2.5" /> {t('dash.private')}
+                </span>
               </div>
-            )}
+              {guardadas.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {guardadas.map((inv) => renderTarjeta(inv, 'guardada'))}
+                </div>
+              ) : (
+                <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-dashed border-pink-200 p-6 text-center">
+                  <p className="text-xs text-gray-400">{t('dash.savedEmpty')}</p>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Borradores: se guardan solos al salir y también se pueden retomar. */}
+            <div data-seccion="borradores">
+              <div className="flex items-center gap-2 mb-3">
+                <Clock3 className="w-4 h-4 text-pink-600" />
+                <h2 className="text-sm font-semibold text-gray-700">{t('dash.drafts')} ({borradores.length})</h2>
+                <span className="text-[10px] bg-white text-amber-800 px-2 py-0.5 rounded-full font-medium border border-amber-200 flex items-center gap-1">
+                  <Pencil className="w-2.5 h-2.5" /> {t('dash.draft')}
+                </span>
+              </div>
+              {borradores.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {borradores.map((inv) => renderTarjeta(inv, 'borrador'))}
+                </div>
+              ) : (
+                <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-dashed border-pink-200 p-6 text-center">
+                  <p className="text-xs text-gray-400">{t('dash.draftsEmpty')}</p>
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -393,11 +527,13 @@ export const Dashboard: React.FC = () => {
 
       {previewInvitation && (
         <InvitationPreviewModal
-          slug={previewInvitation.slug} publicUrl={previewInvitation.publicUrl}
-          previewUrl={previewInvitation.previewUrl || (previewInvitation.filename ? getPreviewUrlForFilename(authUser?.id?.toString() || '', previewInvitation.filename) : undefined)}
-          eventType={previewInvitation.event_type}
+          slug={previewInvitation.inv.slug}
+          publicUrl={previewInvitation.publica ? previewInvitation.inv.publicUrl : undefined}
+          previewUrl={previewInvitation.inv.previewUrl || (previewInvitation.inv.filename ? getPreviewUrlForFilename(userIdStr, previewInvitation.inv.filename) : undefined)}
+          eventType={previewInvitation.inv.event_type}
+          isPublic={previewInvitation.publica}
           onClose={() => setPreviewInvitation(null)}
-          onShare={() => { setPreviewInvitation(null); setShareInvitation(previewInvitation); }}
+          onShare={previewInvitation.publica ? () => { setPreviewInvitation(null); setShareInvitation(previewInvitation.inv); } : undefined}
         />
       )}
       {shareInvitation && (
@@ -408,6 +544,10 @@ export const Dashboard: React.FC = () => {
 };
 
 const getPublicUrlForSlug = enlacePublicoDe;
-const getPreviewUrlForFilename = (userId: string, filename: string): string => {
-  return `${window.location.origin}/api/preview/${userId}/${encodeURIComponent(filename)}`;
+const getPreviewUrlForFilename = (userId: string, filename: string, draft = false, version?: string | null): string => {
+  const params = new URLSearchParams();
+  if (draft) params.set('draft', '1');
+  if (version) params.set('v', version);
+  const qs = params.toString();
+  return `${window.location.origin}/api/preview/${encodeURIComponent(userId)}/${encodeURIComponent(filename)}${qs ? `?${qs}` : ''}`;
 };
