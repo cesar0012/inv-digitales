@@ -26,6 +26,7 @@ import { dirname, join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import AdmZip from 'adm-zip';
 import { getFreeImageConfig, processHtmlWithFreeImages } from './freeImageService.js';
+import { repararDemoHtml } from './demoContent.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const PROJECT_ROOT = resolve(__dirname, '..');
@@ -174,7 +175,7 @@ const pad = (n) => String(n).padStart(2, '0');
 // del free-image-service; se le asigna un keyword de demo para que también
 // termine incrustada en base64.
 function normalizeKeywordlessLorem(body) {
-  return body.replace(/loremflickr\.com\/(\d+)\/(\d+)\/(?=["')\s])/g, 'loremflickr.com/$1/$2/elegant,celebration');
+  return body.replace(/loremflickr\.com\/(\d+)\/(\d+)\/(\?[^"')\s]*)?(?=["')\s])/g, 'loremflickr.com/$1/$2/elegant,celebration$3');
 }
 
 function retargetDemoDates(body) {
@@ -280,6 +281,10 @@ export async function buildDemoSet({ files, paletteId, provider, eventType }) {
   doc = img.html;
 
   const filename = `demo-set-${palette.id}-${new Date().toISOString().slice(0, 10)}.html`;
+  // Las demos recién armadas también salen con nombres/lugares realistas (no
+  // "Nombre Apellido") y sin locks pegados a los base64.
+  const reparada = repararDemoHtml(doc, { seed: filename, event: eventType || '' });
+  doc = reparada.html;
   return {
     ok: true,
     filename,

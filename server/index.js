@@ -24,6 +24,7 @@ import demoSetRoutes from './demoSetRoutes.js'; // Demo de sets sin IA (proceso 
 // el servicio solo lee admin_config/visual_rag_items y aísla su almacenamiento.
 import * as visualRack from './visualRackService.js';
 import * as freeImageService from './freeImageService.js';
+import { leerDemoEsLimpia, obtenerDemoParaLang, asegurarDemoEn, repararDemosCatalogo, eventoDeItem } from './demoEnService.js';
 
 // URL pública canónica del generador: env PUBLIC_URL o el subdominio nativo.
 // SEO (canonical, og:url, sitemap, robots) siempre emite URLs absolutas de
@@ -1628,7 +1629,7 @@ app.get('/api/invitations/:userId', authMiddleware, (req, res) => {
 // Si el archivo no está en la carpeta del usuario, busca en el HISTÓRICO del
 // catálogo (plantillas destacadas): así el editor puede cargar una plantilla
 // del catálogo desde "Personalizar esta invitación".
-app.get('/api/invitations/:userId/:filename', authMiddleware, (req, res) => {
+app.get('/api/invitations/:userId/:filename', authMiddleware, async (req, res) => {
   const { userId, filename } = req.params;
   if (!isSafeId(userId) || !isSafeFilename(filename)) {
     return res.status(400).json({ error: 'Parámetros inválidos' });
@@ -1646,9 +1647,22 @@ app.get('/api/invitations/:userId/:filename', authMiddleware, (req, res) => {
     // como base para personalizar.
     const historicoFile = join(historicoPath, filename);
     if (existsSync(historicoFile)) {
-      const esPlantilla = db.prepare('SELECT 1 FROM catalogo WHERE filename = ?').get(filename);
-      if (esPlantilla) {
-        const content = readFileSync(historicoFile, 'utf-8');
+      const filaCatalogo = db.prepare('SELECT * FROM catalogo WHERE filename = ?').get(filename);
+      if (filaCatalogo) {
+        let content = '';
+        try {
+          const quiereEn = String(req.query.lang || '').toLowerCase() === 'en';
+          if (quiereEn) {
+            const demo = await obtenerDemoParaLang(filename, 'en', { db });
+            content = demo?.html || '';
+          } else {
+            const demo = leerDemoEsLimpia(filename, { event: eventoDeItem(filaCatalogo) });
+            content = demo?.html || '';
+          }
+        } catch (e) {
+          console.warn('[DEMO-EN] No se pudo preparar la plantilla del catálogo:', e.message);
+        }
+        if (!content) content = readFileSync(historicoFile, 'utf-8');
         res.setHeader('Content-Type', 'text/html');
         res.setHeader('X-Invitation-Status', 'draft');
         res.setHeader('X-Invitation-Active', '0');
@@ -2165,7 +2179,8 @@ const canViewHistorico = (req, filename) =>
   isAdminRequest(req) || !!db.prepare('SELECT 1 FROM catalogo WHERE filename = ? AND starred = 1').get(filename);
 
 // GET /api/catalogo/:filename - Obtener una invitación del catálogo (público solo si está destacada)
-app.get('/api/catalogo/:filename', (req, res) => {
+// ?lang=en devuelve la demo en inglés (se genera al vuelo si hace falta).
+app.get('/api/catalogo/:filename', async (req, res) => {
   const { filename } = req.params;
   if (!isSafeFilename(filename) || !filename.endsWith('.html')) {
     return res.status(400).send('Archivo inválido');
@@ -2179,7 +2194,14 @@ app.get('/api/catalogo/:filename', (req, res) => {
     return res.status(404).json({ error: 'Archivo no encontrado' });
   }
   
-  sendInvitationHtml(res, readFileSync(filePath, 'utf-8'));
+  try {
+    const demo = await obtenerDemoParaLang(filename, req.query.lang, { db });
+    if (!demo) return res.status(404).json({ error: 'Archivo no encontrado' });
+    sendInvitationHtml(res, demo.html);
+  } catch (error) {
+    console.error('[CATALOGO] Error sirviendo demo:', error);
+    res.status(500).send('Error interno del servidor');
+  }
 });
 
 // GET /preview/:filename - Vista completa de invitación del catálogo (página web)
@@ -2205,7 +2227,7 @@ app.get('/__og/:filename', (req, res) => {
   sendInvitationHtml(res, readFileSync(filePath, 'utf-8'));
 });
 
-app.get('/preview/:filename', (req, res) => {
+app.get('/preview/:filename', async (req, res) => {
   const { filename } = req.params;
   if (!isSafeFilename(filename) || !filename.endsWith('.html')) {
     return res.status(400).send('Archivo inválido');
@@ -2219,7 +2241,14 @@ app.get('/preview/:filename', (req, res) => {
     return res.status(404).send('Archivo no encontrado');
   }
   
-  sendInvitationHtml(res, readFileSync(filePath, 'utf-8'));
+  try {
+    const demo = await obtenerDemoParaLang(filename, req.query.lang, { db });
+    if (!demo) return res.status(404).send('Archivo no encontrado');
+    sendInvitationHtml(res, demo.html);
+  } catch (error) {
+    console.error('[CATALOGO] Error sirviendo preview:', error);
+    res.status(500).send('Error interno del servidor');
+  }
 });
 
 // GET /api/catalogo/slug/:eventType/:slug - Obtener datos SEO de invitación por slug (público)
@@ -2568,6 +2597,127 @@ const prepararPaginaEn = (id) => {
     })
     .catch((error) => console.warn(`[CATALOGO-EN] No se pudo preparar la página EN del diseño ${id}:`, error.message));
 };
+
+const resumenDemoEn = (filename, r = {}) => ({
+  filename,
+  completa: !!r.completa,
+  vigente: !!r.vigente,
+  escrito: !!r.escrito,
+  traducidos: r.traducidos || 0,
+  errores: r.errores || 0,
+  sinTraducir: r.sinTraducir || 0,
+  pendientes: (r.pendientes || []).slice(0, 12),
+  motivo: r.motivo || ''
+});
+
+// POST /api/admin/catalogo/demos/reparar — quita "?lock=N" de las imágenes y
+// cambia los textos de ejemplo ("Nombre Apellido"…) por nombres/lugares
+// realistas en las demos ES del catálogo. Respaldan el archivo anterior.
+app.post('/api/admin/catalogo/demos/reparar', adminMiddleware, (req, res) => {
+  try {
+    const body = req.body || {};
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : null;
+    const r = repararDemosCatalogo(db, { ids });
+    console.log(`[DEMO-ES] Demos reparadas: ${r.reparados}/${r.total}`);
+    res.json({ success: true, ...r });
+  } catch (error) {
+    console.error('[DEMO-ES] Error reparando demos:', error);
+    res.status(500).json({ error: 'Error reparando las demos del catálogo' });
+  }
+});
+
+// POST /api/admin/catalogo/demos/en — genera (o actualiza) la versión en
+// inglés de las demos del catálogo. Body opcional: { ids?: number[], forzar?: boolean }.
+// Sin ids recorre todos los diseños destacados.
+app.post('/api/admin/catalogo/demos/en', adminMiddleware, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : null;
+    const forzar = !!body.forzar;
+    const filas = ids && ids.length
+      ? db.prepare(`SELECT id, filename FROM catalogo WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids)
+      : db.prepare('SELECT id, filename FROM catalogo WHERE starred = 1 ORDER BY id').all();
+    const resultados = [];
+    let siguiente = 0;
+    const correr = async () => {
+      while (siguiente < filas.length) {
+        const item = filas[siguiente++];
+        try {
+          const r = await asegurarDemoEn(item.filename, { db, forzar });
+          resultados.push({ id: item.id, ...resumenDemoEn(item.filename, r) });
+        } catch (e) {
+          console.error(`[DEMO-EN] Error con ${item.filename}:`, e.message);
+          resultados.push({ id: item.id, filename: item.filename, completa: false, error: e.message });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(2, filas.length)) }, correr));
+    resultados.sort((a, b) => a.id - b.id);
+    const completos = resultados.filter((x) => x.completa).length;
+    console.log(`[DEMO-EN] Demos EN listas: ${completos}/${resultados.length}`);
+    res.json({ success: true, total: resultados.length, completos, resultados });
+  } catch (error) {
+    console.error('[DEMO-EN] Error generando demos EN:', error);
+    res.status(500).json({ error: 'Error generando las demos en inglés' });
+  }
+});
+
+// POST /api/admin/catalogo/:id/demo-en — versión en inglés de una demo.
+app.post('/api/admin/catalogo/:id/demo-en', adminMiddleware, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const item = db.prepare('SELECT id, filename FROM catalogo WHERE id = ?').get(id);
+    if (!item) return res.status(404).json({ error: 'Invitación no encontrada en catálogo' });
+    const forzar = !!req.body?.forzar;
+    const r = await asegurarDemoEn(item.filename, { db, forzar });
+    res.json({ success: true, id: item.id, ...resumenDemoEn(item.filename, r) });
+  } catch (error) {
+    console.error('[DEMO-EN] Error generando demo EN:', error);
+    res.status(500).json({ error: 'Error generando la demo en inglés' });
+  }
+});
+
+// POST /api/admin/catalogo/paginas-en — regenera las páginas EN de los
+// diseños publicados (después de reparar demos o estrenar la versión con
+// demo en inglés). Body opcional: { ids?: number[] }.
+app.post('/api/admin/catalogo/paginas-en', adminMiddleware, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : null;
+    const filas = ids && ids.length
+      ? db.prepare(`SELECT id FROM catalogo WHERE id IN (${ids.map(() => '?').join(',')}) AND starred = 1 ORDER BY id`).all(...ids)
+      : db.prepare('SELECT id FROM catalogo WHERE starred = 1 AND slug IS NOT NULL ORDER BY id').all();
+    const { asegurarPaginaEnDeCatalogo } = await import('./ssr/paginaEnCatalogo.js');
+    const resultados = [];
+    for (const fila of filas) {
+      try {
+        const r = await asegurarPaginaEnDeCatalogo(db, fila.id, { publicUrl: getPublicUrl() });
+        resultados.push({ id: fila.id, ...r });
+      } catch (e) {
+        resultados.push({ id: fila.id, actualizada: false, error: e.message });
+      }
+    }
+    const actualizadas = resultados.filter((x) => x.actualizada || x.vigente).length;
+    console.log(`[CATALOGO-EN] Páginas EN preparadas: ${actualizadas}/${resultados.length}`);
+    res.json({ success: true, total: resultados.length, actualizadas, resultados });
+  } catch (error) {
+    console.error('[CATALOGO-EN] Error regenerando páginas EN:', error);
+    res.status(500).json({ error: 'Error regenerando las páginas en inglés' });
+  }
+});
+
+// POST /api/admin/catalogo/:id/pagina-en — prepara la página EN de un diseño.
+app.post('/api/admin/catalogo/:id/pagina-en', adminMiddleware, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const { asegurarPaginaEnDeCatalogo } = await import('./ssr/paginaEnCatalogo.js');
+    const r = await asegurarPaginaEnDeCatalogo(db, id, { publicUrl: getPublicUrl() });
+    res.json({ success: true, id, ...r });
+  } catch (error) {
+    console.error('[CATALOGO-EN] Error preparando página EN:', error);
+    res.status(500).json({ error: 'Error preparando la página en inglés' });
+  }
+});
 
 // POST /api/admin/catalogo/:id/generate-seo — publica la página de producto
 // del diseño. Todo sale de su perfil, leído de la demo: el evento, el tema,
@@ -4957,7 +5107,7 @@ if (process.env.NODE_ENV === 'production') {
       const carpeta = String(req.params.eventType || '').toLowerCase();
       const fullSlug = `${(carpeta && CARPETA_ES[carpeta]) || carpeta}/${req.params.slug}`;
       const rutaPedida = `${carpeta}/${req.params.slug}`;
-      const item = db.prepare('SELECT * FROM catalogo WHERE (slug = ? OR old_slug = ? OR slug_en = ?) AND starred = 1').get(fullSlug, fullSlug, rutaPedida);
+      let item = db.prepare('SELECT * FROM catalogo WHERE (slug = ? OR old_slug = ? OR slug_en = ?) AND starred = 1').get(fullSlug, fullSlug, rutaPedida);
       if (!item || !item.slug) return await notFoundCatalogo(res, 'en');
       const { renderProductPage, rutaEnDe } = await import('./ssr/product-page.js');
       const rutaEs = `/catalogo/${item.slug}`;
@@ -4966,10 +5116,22 @@ if (process.env.NODE_ENV === 'production') {
       const slugFinal = item.slug;
       const publicUrl = getPublicUrl();
 
+      // El demo en inglés se prepara/actualiza antes de traducir la página:
+      // la página EN enlaza ?lang=en y omite el aviso si el demo está listo.
+      // Si se acaba de generar, product_page_en quedó invalidada y se regenera.
+      let demoEn = false;
+      try {
+        const demo = await asegurarDemoEn(item.filename, { db });
+        demoEn = !!demo?.completa;
+        if (demo?.escrito) item = db.prepare('SELECT * FROM catalogo WHERE id = ?').get(item.id) || item;
+      } catch (e) {
+        console.warn(`[DEMO-EN] No se pudo preparar el demo EN de ${slugFinal}:`, e.message);
+      }
+
       let invitationHtml = '';
       try {
-        const historicoPath = join(DATA_DIR, 'storage', 'historico', item.filename);
-        if (existsSync(historicoPath)) invitationHtml = readFileSync(historicoPath, 'utf8');
+        const limpia = leerDemoEsLimpia(item.filename, { event: eventoDeItem(item) });
+        if (limpia) invitationHtml = limpia.html;
       } catch { /* sin invitación */ }
       const htmlEs = renderProductPage(item, { db, publicUrl, requestPath: rutaEs, invitationHtml, chrome: false });
       const { generarPaginaEn, huellaDePaginaEs, huellaGuardadaEn } = await import('./ssr/productPageEn.js');
@@ -4988,7 +5150,7 @@ if (process.env.NODE_ENV === 'production') {
 
       // Sin página EN todavía, o la ES cambió desde que se tradujo.
       const config = db.prepare('SELECT html_google_api_key, html_google_model FROM admin_config WHERE id = 1').get() || {};
-      const { html, traducidos, completa } = await generarPaginaEn(htmlEs, { publicUrl, slug: slugFinal, rutaEn }, { geminiKey: config.html_google_api_key, geminiModel: config.html_google_model });
+      const { html, traducidos, completa } = await generarPaginaEn(htmlEs, { publicUrl, slug: slugFinal, rutaEn, eventoKey: String(item.slug).split('/')[0], demoEn }, { geminiKey: config.html_google_api_key, geminiModel: config.html_google_model });
       if (html && completa) {
         db.prepare('UPDATE catalogo SET product_page_en = ? WHERE id = ?').run(html, item.id);
       }

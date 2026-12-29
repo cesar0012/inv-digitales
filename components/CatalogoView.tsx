@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loader2, X, Eye, Edit3 } from 'lucide-react';
+import { getStoredLang } from '../i18n';
 
 interface Invitacion {
   id: number;
@@ -27,6 +28,10 @@ const PUBLIC_BASE = import.meta.env.VITE_PUBLIC_URL
   ? import.meta.env.VITE_PUBLIC_URL
   : 'http://localhost:3001';
 
+// El demo se sirve en el idioma elegido por la persona; en inglés se pide la
+// copia traducida del catálogo (?lang=en).
+const previewUrl = (filename: string) => `${PREVIEW_BASE}/${filename}${getStoredLang() === 'en' ? '?lang=en' : ''}`;
+
 export const CatalogoView: React.FC = () => {
   const [invitaciones, setInvitaciones] = useState<Invitacion[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,7 +47,7 @@ export const CatalogoView: React.FC = () => {
     if (invitaciones.length > 0) {
       const urls: Record<number, string> = {};
       invitaciones.forEach((inv) => {
-        urls[inv.id] = `${PREVIEW_BASE}/${inv.filename}`;
+        urls[inv.id] = previewUrl(inv.filename);
       });
       setThumbnailUrls(urls);
     }
@@ -75,11 +80,12 @@ export const CatalogoView: React.FC = () => {
 
   const handlePersonalizar = async (invitacion: Invitacion) => {
     try {
-      const res = await fetch(`${API_BASE}/catalogo/${invitacion.filename}`);
+      const lang = getStoredLang();
+      const res = await fetch(`${API_BASE}/catalogo/${invitacion.filename}?lang=${lang}`);
       const html = await res.text();
       localStorage.setItem('catalogo_html', html);
       localStorage.setItem('catalogo_filename', invitacion.filename);
-      navigate('/editor?fromCatalogo=true');
+      navigate(`/editor?fromCatalogo=true&lang=${lang}`);
     } catch (error) {
       console.error('Error loading HTML for editor:', error);
     }
@@ -202,7 +208,7 @@ export const CatalogoView: React.FC = () => {
                   </span>
                 )}
                 <a
-                  href={`${PREVIEW_BASE}/${selectedInvitacion.filename}`}
+                  href={previewUrl(selectedInvitacion.filename)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 rounded-lg transition-colors"
@@ -220,7 +226,7 @@ export const CatalogoView: React.FC = () => {
             </div>
             <div className="flex-1 overflow-hidden bg-gray-100">
               <iframe
-                src={`${PREVIEW_BASE}/${selectedInvitacion.filename}`}
+                src={previewUrl(selectedInvitacion.filename)}
                 className="w-full h-full border-0"
                 title={`Vista previa ${selectedInvitacion.filename}`}
               />

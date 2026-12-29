@@ -19,6 +19,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { getStoredLang } from '../i18n';
 
 interface Suggestion {
   label: string;
@@ -107,6 +108,8 @@ const PREVIEW_BASE = import.meta.env.VITE_PUBLIC_URL
   ? `${import.meta.env.VITE_PUBLIC_URL}/preview`
   : 'http://localhost:3001/preview';
 
+const previewUrl = (filename: string) => `${PREVIEW_BASE}/${filename}${getStoredLang() === 'en' ? '?lang=en' : ''}`;
+
 const PLANS_URL = 'https://app.invitacionesmodernas.com/app/planes';
 
 function isObject(val: any): val is SectionObj {
@@ -188,17 +191,18 @@ export const ProductLandingView: React.FC = () => {
     }
 
     if (data.filename) {
-      window.location.href = `/editor?filename=${encodeURIComponent(data.filename)}`;
+      window.location.href = `/editor?filename=${encodeURIComponent(data.filename)}&lang=${getStoredLang()}`;
       return;
     }
 
     setCtaLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/catalogo/${data.filename}`);
+      const lang = getStoredLang();
+      const res = await fetch(`${API_BASE}/catalogo/${data.filename}?lang=${lang}`);
       const html = await res.text();
       localStorage.setItem('catalogo_html', html);
       localStorage.setItem('catalogo_filename', data.filename);
-      navigate('/editor?fromCatalogo=true');
+      navigate(`/editor?fromCatalogo=true&lang=${lang}`);
     } catch (error) {
       console.error('Error loading HTML for editor:', error);
     } finally {
@@ -206,7 +210,7 @@ export const ProductLandingView: React.FC = () => {
     }
   };
 
-  const editorUrl = `/editor?filename=${encodeURIComponent(data?.filename || '')}`;
+  const editorUrl = `/editor?filename=${encodeURIComponent(data?.filename || '')}&lang=${getStoredLang()}`;
 
   const replaceEditorLinks = (html: string): string => {
     return sanitizeHtml(html.replace(/#EDITOR_LINK#/g, editorUrl));
@@ -461,7 +465,7 @@ export const ProductLandingView: React.FC = () => {
             </div>
             <div className={iframeExpanded ? 'h-[calc(100vh-120px)]' : 'h-[500px] md:h-[600px]'}>
               <iframe
-                src={`${PREVIEW_BASE}/${data.filename}`}
+                src={previewUrl(data.filename)}
                 className="w-full h-full border-0"
                 title={`Demo ${data.title}`}
               />

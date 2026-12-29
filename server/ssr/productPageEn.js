@@ -13,7 +13,9 @@
  *   - hreflang es-MX / en-US / x-default
  *   - og:locale → en_US
  *   - datos estructurados traducidos y con sus direcciones en inglés
- *   - aviso sobre el idioma del demo (el demo sigue en español)
+ *   - si el demo ya tiene versión en inglés, los enlaces al demo llevan
+ *     ?lang=en y no se muestra el aviso; si falta, el aviso explica que el
+ *     demo sigue en español
  *
  * El marco del sitio (encabezado, pie, cookies, medición: brand.js) NO se
  * traduce: se quita antes de traducir y se vuelve a poner en inglés al
@@ -33,7 +35,10 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 // huella, la EN se vuelve a traducir (solo los textos nuevos cuestan llamada).
 // La huella se saca SIN el marco: cambiar el marco no vuelve a traducir nada.
 // ---------------------------------------------------------------------------
-export const huellaDePaginaEs = (htmlEs) => createHash('sha1').update(sinChrome(htmlEs)).digest('hex').slice(0, 16);
+// La versión dentro de la huella invalida las páginas EN guardadas antes de
+// que el demo del catálogo también tuviera versión en inglés.
+export const VERSION_HUELLA = 'demo-en-1|';
+export const huellaDePaginaEs = (htmlEs) => createHash('sha1').update(VERSION_HUELLA + sinChrome(htmlEs)).digest('hex').slice(0, 16);
 const MARCA = /<!-- im-en:([0-9a-f]{16}) -->/;
 /** La huella de la página ES con la que se tradujo esta página EN; null si no la trae. */
 export const huellaGuardadaEn = (htmlEn) => { const m = MARCA.exec(String(htmlEn || '')); return m ? m[1] : null; };
@@ -143,11 +148,17 @@ export async function generarPaginaEn(htmlEs, ctx, creds) {
   }, creds);
   html = ld.html;
 
-  // Aviso del idioma del demo — regla del cliente: "generada en español,
-  // te la presentamos aquí". Va bajo el teléfono del héroe.
-  const aviso = `
+  // Si el demo también tiene versión en inglés, todos los enlaces al demo
+  // (iframe, "Ver la invitación en vivo") abren la versión ?lang=en y sobra
+  // el aviso de que la invitación está en español. Si aún no hay demo EN, se
+  // conserva el aviso y los enlaces al demo en español.
+  if (ctx.demoEn) {
+    html = html.replace(/\/preview\/([A-Za-z0-9._-]+\.html)(?!\?)/g, '/preview/$1?lang=en');
+  } else {
+    const aviso = `
           <p class="hero-pie" lang="en">This invitation was designed in Spanish — we're showing it to you in English here. When you create yours, you can write it in English or Spanish.</p>`;
-  html = html.replace(/(<p class="hero-pie"[^>]*>[\s\S]*?<\/p>)/, `$1${aviso}`);
+    html = html.replace(/(<p class="hero-pie"[^>]*>[\s\S]*?<\/p>)/, `$1${aviso}`);
+  }
 
   // En inglés se dice "Cowgirl" en todos lados (el título ya lo decía y el
   // cuerpo salía como "Western-style"): un solo término para el diseño vaquero.

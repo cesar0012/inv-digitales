@@ -144,8 +144,24 @@ async function fetchWithTimeout(url, opts, timeoutMs) {
 // ---------------------------------------------------------------------------
 // Extracción de slots de imagen del HTML final
 // ---------------------------------------------------------------------------
-const LOREM_URL_RE = /https?:\/\/loremflickr\.com\/(\d+)\/(\d+)\/([a-zA-Z0-9,%\-+.]+)/g;
+// La URL puede traer query (loremflickr agrega "?lock=300"): se captura
+// completa para que el reemplazo por la imagen incrustada no deje la query
+// pegada al base64 ("...==?lock=300"), que rompía la foto.
+const LOREM_URL_RE = /https?:\/\/loremflickr\.com\/(\d+)\/(\d+)\/([a-zA-Z0-9,%\-+.]+)?(?:\?[^\s"')\\]*)?/g;
 const GEMGEN_RE = /GEMINI_GENERATE:([^"')\n]{3,200})/g;
+
+/**
+ * Deja válidas las imágenes incrustadas de demos generadas antes de corregir
+ * el extractor: aquellas cuyo data URI quedó con "?lock=N" (o ",keywords?lock=N")
+ * pegado al base64. Solo toca ese caso (el base64 no contiene "?" ni ","),
+ * nada más del documento.
+ */
+export function limpiarLocksEnDataUris(html) {
+  return String(html).replace(
+    /(data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)(?:,[a-z0-9,%+._-]*)?\?lock=\d+/gi,
+    '$1'
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Contexto de módulo por slot: la foto correcta depende de DÓNDE vive el slot

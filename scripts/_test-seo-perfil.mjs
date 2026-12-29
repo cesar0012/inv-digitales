@@ -232,6 +232,11 @@ check(/<html lang="en-US"/.test(enConMarco) && /rel="canonical"[^>]*href="[^"]*\
 check(new RegExp(`hreflang="en-US" href="${PUBLICO}${rutaEn}"`).test(enConMarco) && new RegExp(`hreflang="es-MX" href="${PUBLICO}${rutaEs}"`).test(enConMarco) && new RegExp(`hreflang="x-default" href="${PUBLICO}${rutaEs}"`).test(enConMarco), 'declara su versión en español, su carpeta en inglés y el valor por omisión');
 check(/data-im-consent="granted"/.test(enConMarco) && !/<(?:script|link)[^>]*(?:googletagmanager|clarity\.ms)/.test(enConMarco), 'conserva el aviso de cookies y la medición solo tras aceptar');
 check(/designed in Spanish/.test(enConMarco), 'lleva el aviso de que el demo está en español');
+// Cuando la demo ya tiene versión en inglés, los enlaces al demo llevan ?lang=en y no hay aviso.
+const enDemo = await generarPaginaEn(sinMarco, { publicUrl: PUBLICO, slug: 'xv-anos/invitacion-digital-elegante-habia-una-vez', rutaEn, eventoKey: 'xv-anos', demoEn: true }, creds);
+const previewsEnDemo = [...enDemo.html.matchAll(/\/preview\/[A-Za-z0-9._-]+\.html(\?[^"'\s<]*)?/g)].map((m) => m[1] || '');
+const previewsSinLang = [...enDemo.html.matchAll(/\/preview\/[A-Za-z0-9._-]+\.html(?!\?lang=en)/g)].length;
+check(!/designed in Spanish/.test(enDemo.html) && previewsEnDemo.length > 0 && previewsEnDemo.every((q) => q === '?lang=en') && previewsSinLang === 0, 'con demo en inglés: enlaces al demo con ?lang=en y sin aviso de español');
 check(ldEn.Product?.name === seo.h1.toUpperCase() && ldEn.WebPage?.translationOfWork?.['@id'] === `${PUBLICO}${rutaEs}#webpage` && ldEn.WebPage?.inLanguage === 'en-US', `los datos para buscadores también se traducen: "${ldEn.Product?.name}"`);
 // El único enlace a una dirección en español es el del menú para cambiar de idioma.
 const enlacesEs = [...enConMarco.matchAll(/<a ([^>]*)>/g)].filter((m) => /href="\/catalogo[^"]*"/.test(m[1]) && !/data-im-lang="es"/.test(m[1])).map((m) => m[1]);

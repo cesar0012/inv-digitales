@@ -1,6 +1,16 @@
 import { UserWithInvitations, InvitationFile, SaveInvitationResponse, UserPlan } from '../types';
 import { MENSAJE_SIN_SESION, redirectToNoSession } from './noSessionRedirect';
 import { enlacePublicoDe } from './publicUrl';
+import { getStoredLang, type Lang } from '../i18n';
+
+/** Idioma de la sesión (o el de la URL, para enlaces que abren el editor en inglés). */
+const getRequestLang = (): Lang => {
+  try {
+    const q = new URLSearchParams(window.location.search).get('lang');
+    if (q === 'en' || q === 'es') return q;
+  } catch { /* sin window */ }
+  return getStoredLang();
+};
 
 const getApiBase = () => {
   return window.location.origin;
@@ -193,7 +203,7 @@ export const getInvitations = async (userId: string, token: string): Promise<{ i
 };
 
 export const getInvitationContent = async (filename: string, userId: string, token: string): Promise<string> => {
-  const response = await fetch(`${API_BASE}/invitations/${userId}/${filename}`, {
+  const response = await fetch(`${API_BASE}/invitations/${userId}/${filename}?lang=${getRequestLang()}`, {
     credentials: 'include',
     headers: getAuthHeaders(token)
   });
@@ -219,7 +229,7 @@ export const getInvitationContentDetailed = async (filename: string, userId: str
   isTemplate: boolean;
   updatedAt: string | null;
 }> => {
-  const response = await fetch(`${API_BASE}/invitations/${encodeURIComponent(userId)}/${encodeURIComponent(filename)}`, {
+  const response = await fetch(`${API_BASE}/invitations/${encodeURIComponent(userId)}/${encodeURIComponent(filename)}?lang=${getRequestLang()}`, {
     credentials: 'include',
     headers: getAuthHeaders(token)
   });
