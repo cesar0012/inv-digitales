@@ -20,6 +20,7 @@ import { listEventTypes, packForClient, resolvePack } from './eventKnowledge/ind
 import { designsForEvent, designSummary, getDesign, SCREENSHOTS_DIR } from './composer/library.js';
 import { composeInvitation, fillProvidedHtml } from './composer/compose.js';
 import { rateLimit } from './security.js';
+import { parsearPaleta, asegurarRuntimeEnHtml } from '../shared/vestimentaPaleta.js';
 
 // Event names the image resolver maps to photo folders under /img.
 const LEGACY_EVENT_NAMES = {
@@ -73,7 +74,11 @@ const sanitizeBody = (body = {}) => ({
   designId: String(body.designId || '').slice(0, 80),
   data: body.data && typeof body.data === 'object' ? body.data : {},
   preferences: body.preferences && typeof body.preferences === 'object'
-    ? { primaryColor: String(body.preferences.primaryColor || ''), secondaryColor: String(body.preferences.secondaryColor || '') }
+    ? {
+        primaryColor: String(body.preferences.primaryColor || ''),
+        secondaryColor: String(body.preferences.secondaryColor || ''),
+        vestimentaPaleta: parsearPaleta(body.preferences.vestimentaPaleta)
+      }
     : {},
   purchaseId: body.purchaseId ? String(body.purchaseId).slice(0, 64) : ''
 });
@@ -172,6 +177,9 @@ export function createComposeRouter({ authMiddleware, ensureUserInDB }) {
           console.warn('[COMPOSE] traducción fill omitida:', e.message);
         }
       }
+      // La traducción pudo reescribir el documento: el runtime de vestimenta
+      // se reasegura cuando alguna sección trae paleta personalizada.
+      htmlFinal = asegurarRuntimeEnHtml(htmlFinal);
       // Los arrays SIEMPRE presentes en la respuesta (el cliente hace .length)
       res.json({
         html: htmlFinal,

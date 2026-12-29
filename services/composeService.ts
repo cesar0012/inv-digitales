@@ -78,7 +78,12 @@ export interface ComposePayload {
   eventType: string;
   designId: string;
   data: EventFormData;
-  preferences?: { primaryColor?: string; secondaryColor?: string };
+  preferences?: {
+    primaryColor?: string;
+    secondaryColor?: string;
+    /** Colores del código de vestimenta (1 a 8, "#rrggbb"); [] = paleta del diseño. */
+    vestimentaPaleta?: string[];
+  };
   purchaseId?: string;
   /** 'en' ⇒ la invitación final se entrega en inglés (traducción server-side) */
   language?: string;

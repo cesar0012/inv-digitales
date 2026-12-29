@@ -1165,6 +1165,101 @@ const SectionHeader = ({
   );
 };
 
+export interface PaletaVestimentaInfo {
+  id: string;
+  colores: string[];
+  porDefecto: string[];
+  personalizada: boolean;
+}
+
+const VESTIMENTA_MAX_COLORES = 8;
+const VESTIMENTA_BASE = ['#6b4c9a', '#c2a878', '#d96c8a', '#a4d4bf', '#2d2433'];
+
+/** Paleta de colores del código de vestimenta de UN módulo: cuántos colores y cuáles. */
+const VestimentaPaletaCard: React.FC<{
+  info: PaletaVestimentaInfo;
+  onCambiar: (colores: string[]) => void;
+}> = ({ info, onCambiar }) => {
+  const base = info.porDefecto.length ? info.porDefecto.slice(0, VESTIMENTA_MAX_COLORES) : VESTIMENTA_BASE;
+  const actuales = info.personalizada && info.colores.length
+    ? info.colores.slice(0, VESTIMENTA_MAX_COLORES)
+    : base;
+  const cantidad = Math.max(1, Math.min(VESTIMENTA_MAX_COLORES, actuales.length || 1));
+  const coloresVisibles = actuales.slice(0, cantidad);
+
+  const cambiarCantidad = (n: number) => {
+    const next: string[] = [];
+    for (let i = 0; i < n; i++) next.push(actuales[i] || base[i % base.length] || '#888888');
+    onCambiar(next);
+  };
+  const cambiarColor = (indice: number, hex: string) => {
+    const next = coloresVisibles.slice();
+    while (next.length < cantidad) next.push(base[next.length % base.length] || '#888888');
+    next[indice] = hex.toLowerCase();
+    onCambiar(next);
+  };
+
+  return (
+    <div className="mx-1 mb-2 bg-white border border-gray-200 rounded-xl p-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Palette className="w-4 h-4 text-pink-600" />
+          <h4 className="text-xs font-semibold text-gray-600">Paleta de código de vestimenta</h4>
+        </div>
+        {info.personalizada && (
+          <button
+            type="button"
+            onClick={() => onCambiar([])}
+            className="text-[10px] text-gray-400 hover:text-pink-600 underline shrink-0"
+            title="Volver a la paleta original del diseño"
+          >
+            Restablecer
+          </button>
+        )}
+      </div>
+      <label className="flex items-center gap-2 text-[11px] text-gray-600 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={info.personalizada}
+          onChange={(e) => onCambiar(e.target.checked ? coloresVisibles.slice() : [])}
+          className="accent-pink-500"
+        />
+        Personalizar colores de este módulo
+      </label>
+      {info.personalizada && (
+        <>
+          <label className="flex items-center gap-2 text-[11px] text-gray-600">
+            <span>Cantidad de colores</span>
+            <select
+              value={cantidad}
+              onChange={(e) => cambiarCantidad(Number(e.target.value))}
+              className="px-1.5 py-1 border border-gray-200 rounded-md bg-white text-[11px]"
+              aria-label="Cantidad de colores de la paleta de vestimenta"
+            >
+              {Array.from({ length: VESTIMENTA_MAX_COLORES }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+            {coloresVisibles.map((color, i) => (
+              <ColorDeInvitacion
+                key={i}
+                etiqueta={`Color ${i + 1}`}
+                valor={color}
+                alCambiar={(hex) => cambiarColor(i, hex)}
+              />
+            ))}
+          </div>
+          <p className="text-[10px] text-gray-400 leading-snug">
+            Se aplica a las muestras de este módulo de vestimenta, sin cambiar su diseño.
+          </p>
+        </>
+      )}
+    </div>
+  );
+};
+
 interface EditorSidebarProps {
   code: string;
   /**
@@ -1209,6 +1304,10 @@ interface EditorSidebarProps {
    *  (para verlo antes de elegir otro). Sin pasar: se muestran todos. */
   coloresDelDiseno?: Record<string, string>;
   onUpdateColorVars?: (key: string, value: string) => void;
+  /** Paletas de código de vestimenta que trae el documento (una por sección). */
+  paletasVestimenta?: PaletaVestimentaInfo[];
+  /** Colores del código de vestimenta de una sección ([] = volver a la paleta del diseño). */
+  onUpdateVestimentaPaleta?: (moduleId: string, colores: string[]) => void;
   onOpenEventData?: () => void;
   pencilBtnRef?: React.RefObject<HTMLElement>;
   /** Mide un elemento tal como se ve en la vista previa (para las opciones relativas al diseño). */
@@ -1372,6 +1471,8 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
   colorVars = {},
   coloresDelDiseno = undefined,
   onUpdateColorVars,
+  paletasVestimenta = [],
+  onUpdateVestimentaPaleta,
   onOpenEventData
 }) => {
   const navigate = useNavigate();
@@ -1574,7 +1675,11 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
           </div>
         ) : (
           <div className="space-y-1 pb-4">
-            {grupos.map(({ nombre, id, elementos }) => (
+            {grupos.map(({ nombre, id, elementos }) => {
+              const paletaVestimenta = onUpdateVestimentaPaleta
+                ? paletasVestimenta.find((p) => p.id === id)
+                : undefined;
+              return (
               <div key={nombre}>
                 <SectionHeader
                   groupName={nombre}
@@ -1582,6 +1687,12 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   onToggleVisibility={() => onToggleModuleVisibility(id)}
                   onSelect={id ? () => onSelectSection?.(id) : undefined}
                 />
+                {paletaVestimenta && onUpdateVestimentaPaleta && (
+                  <VestimentaPaletaCard
+                    info={paletaVestimenta}
+                    onCambiar={(colores) => onUpdateVestimentaPaleta(id, colores)}
+                  />
+                )}
                 {elementos.map(el => (
                   <ElementEditor
                     key={el.geminiId}
@@ -1595,7 +1706,8 @@ export const EditorSidebar: React.FC<EditorSidebarProps> = ({
                   />
                 ))}
               </div>
-            ))}
+              );
+            })}
 
             {/* ============================================================ */}
             {/* DESIGN MODIFIER SECTION - AI ITERATIONS (per-module) */}

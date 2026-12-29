@@ -71,7 +71,23 @@ interface Saved {
   brief: string;
   data: EventFormData;
   colors: { custom: boolean; primary: string; secondary: string };
+  /** Paleta del código de vestimenta (1 a 8 colores). Si personalizar es false, manda el diseño. */
+  vestimenta?: { personalizar: boolean; colores: string[] };
 }
+
+/** Colores iniciales de la paleta de vestimenta al activar la personalización. */
+const VESTIMENTA_MAX = 8;
+const VESTIMENTA_MIN = 1;
+const PALETA_VESTIMENTA_DEFECTO = ['#6b4c9a', '#c2a878', '#d96c8a', '#a4d4bf', '#2d2433'];
+const paletaVestimentaInicial = (guardada?: { personalizar?: boolean; colores?: string[] } | null) => {
+  const validos = Array.isArray(guardada?.colores)
+    ? guardada.colores.filter((c) => /^#[0-9a-f]{6}$/i.test(String(c || ''))).map((c) => c.toLowerCase()).slice(0, VESTIMENTA_MAX)
+    : [];
+  return {
+    personalizar: !!guardada?.personalizar,
+    colores: validos.length ? validos : PALETA_VESTIMENTA_DEFECTO.slice(),
+  };
+};
 
   const storageKey = (purchaseId: string) => `im_wizard_${purchaseId || 'nuevo'}`;
   const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -216,6 +232,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   const [brief, setBrief] = useState(saved?.brief || '');
   const [data, setData] = useState<EventFormData>(saved?.data || {});
   const [colors, setColors] = useState(saved?.colors || { custom: false, primary: '#d16a8a', secondary: '#eda7bc' });
+  const [vestimenta, setVestimenta] = useState(() => paletaVestimentaInicial(saved?.vestimenta));
   const [baseHtml, setBaseHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -247,8 +264,8 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   }, [showPreviewMobile]);
 
   useEffect(() => {
-    save(key, { step: step === 'details' ? 'brief' : step, eventType, brief, data, colors });
-  }, [key, step, eventType, brief, data, colors]);
+    save(key, { step: step === 'details' ? 'brief' : step, eventType, brief, data, colors, vestimenta });
+  }, [key, step, eventType, brief, data, colors, vestimenta]);
 
   useEffect(() => {
     getEventTypes(token).then(setEventTypes).catch((e) => setError(e.message));
@@ -278,7 +295,10 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     return () => { current = false; };
   }, [eventType, token]);
 
-  const preferences = colors.custom ? { primaryColor: colors.primary, secondaryColor: colors.secondary } : {};
+  const preferences = {
+    ...(colors.custom ? { primaryColor: colors.primary, secondaryColor: colors.secondary } : {}),
+    ...(vestimenta.personalizar ? { vestimentaPaleta: vestimenta.colores.slice(0, VESTIMENTA_MAX) } : {}),
+  };
 
   /** HTML con las fotos del cliente aplicadas — se usa en el preview Y al finalizar. */
   const htmlConFotos = useMemo(() => {
@@ -362,7 +382,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     const t = setTimeout(() => pedirVista(), PAUSA_VISTA_MS);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, htmlConFotos, eventType, data, colors, purchaseId, token, lang]);
+  }, [step, htmlConFotos, eventType, data, colors, vestimenta, purchaseId, token, lang]);
 
   /** La vista previa con lo que conserva la posición al recargarse. */
   const htmlDeVista = useMemo(
@@ -435,7 +455,8 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       primaryColor: colors.custom ? colors.primary : '',
       secondaryColor: colors.custom ? colors.secondary : '',
       visualStyle: '',
-      mood: ''
+      mood: '',
+      ...(vestimenta.personalizar ? { vestimentaPaleta: vestimenta.colores.slice(0, VESTIMENTA_MAX) } : {})
     };
 
     genPromiseRef.current = (async () => {
@@ -548,6 +569,83 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
           <label className="flex items-center gap-2 text-sm">{tx('Principal', 'Main')} <input type="color" value={colors.primary} onChange={(e) => setColors({ ...colors, primary: e.target.value })} /></label>
           <label className="flex items-center gap-2 text-sm">{tx('Acento', 'Accent')} <input type="color" value={colors.secondary} onChange={(e) => setColors({ ...colors, secondary: e.target.value })} /></label>
         </div>
+      )}
+    </section>
+  );
+
+  const cambiarCantidadVestimenta = (cantidad: number) => {
+    const n = Math.max(VESTIMENTA_MIN, Math.min(VESTIMENTA_MAX, cantidad));
+    setVestimenta((prev) => {
+      const base = prev.colores.length ? prev.colores : PALETA_VESTIMENTA_DEFECTO;
+      const colores: string[] = [];
+      for (let i = 0; i < n; i++) {
+        colores.push(
+          base[i] ||
+          PALETA_VESTIMENTA_DEFECTO[i % PALETA_VESTIMENTA_DEFECTO.length] ||
+          PALETA_VESTIMENTA_DEFECTO[0]
+        );
+      }
+      return { ...prev, colores };
+    });
+  };
+  const cambiarColorVestimenta = (indice: number, color: string) => {
+    setVestimenta((prev) => {
+      const colores = prev.colores.slice();
+      colores[indice] = color.toLowerCase();
+      return { ...prev, colores };
+    });
+  };
+
+  const vestimentaPicker = (
+    <section className="bg-white/80 rounded-3xl border border-pink-200 shadow-sm p-5 flex flex-col gap-3" aria-labelledby="t-vestimenta-paleta">
+      <h3 id="t-vestimenta-paleta" className="text-lg font-bold text-gray-800 flex items-center gap-2">
+        <Palette className="w-5 h-5 text-pink-600" /> {tx('Paleta del código de vestimenta', 'Dress code palette')}
+      </h3>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={vestimenta.personalizar}
+          onChange={(e) => setVestimenta((prev) => ({ ...prev, personalizar: e.target.checked }))}
+          className="accent-pink-500"
+        />
+        {tx('Personalizar los colores del código de vestimenta', 'Customize dress code colors')}
+      </label>
+      <p className="text-[11px] text-gray-400 leading-snug">
+        {tx(
+          'Se aplica a la sección de código de vestimenta de tu invitación, sea cual sea el diseño. Puedes elegir de 1 a 8 colores.',
+          'Applies to the dress code section of your invitation, whatever the design. Pick from 1 to 8 colors.'
+        )}
+      </p>
+      {vestimenta.personalizar && (
+        <>
+          <label className="flex items-center gap-2 text-sm">
+            <span>{tx('Cantidad de colores', 'Number of colors')}</span>
+            <select
+              value={vestimenta.colores.length}
+              onChange={(e) => cambiarCantidadVestimenta(Number(e.target.value))}
+              className="px-2 py-1 border border-pink-200 rounded-lg bg-white text-sm"
+              aria-label={tx('Cantidad de colores del código de vestimenta', 'Number of dress code colors')}
+            >
+              {Array.from({ length: VESTIMENTA_MAX - VESTIMENTA_MIN + 1 }, (_, i) => i + VESTIMENTA_MIN).map((n) => (
+                <option key={n} value={n}>{n} {n === 1 ? tx('color', 'color') : tx('colores', 'colors')}</option>
+              ))}
+            </select>
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {vestimenta.colores.slice(0, VESTIMENTA_MAX).map((color, i) => (
+              <label key={i} className="flex items-center gap-2 px-2 py-1.5 rounded-xl border border-pink-100 bg-pink-50/40 text-xs text-gray-600">
+                <input
+                  type="color"
+                  value={color}
+                  onChange={(e) => cambiarColorVestimenta(i, e.target.value)}
+                  aria-label={`${tx('Color', 'Color')} ${i + 1}`}
+                  className="w-6 h-6 cursor-pointer"
+                />
+                <span className="font-medium">{tx('Color', 'Color')} {i + 1}</span>
+              </label>
+            ))}
+          </div>
+        </>
       )}
     </section>
   );
@@ -687,7 +785,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
               </div>
               {generationAvailable !== null && <p className="text-xs text-gray-500">{lang === 'en' ? 'Available credits:' : 'Créditos disponibles:'} {generationAvailable}</p>}
             </div>
-            <div className="mt-4">{colorPicker}</div>
+            <div className="mt-4 flex flex-col gap-4">{colorPicker}{vestimentaPicker}</div>
             <div className="sticky bottom-0 mt-6 py-4 bg-pink-50/95 flex justify-end">
               <button type="button" disabled={!brief.trim()} onClick={startGeneration} className="px-8 py-3 bg-pink-600 disabled:opacity-40 text-white rounded-xl font-semibold shadow-lg flex items-center gap-2">
                 <Wand2 className="w-5 h-5" /> {lang === 'en' ? 'Continue with my details' : 'Continuar con mis datos'}
@@ -711,6 +809,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
               <div className="flex flex-col gap-4">
                 <DynamicEventForm pack={pack} data={data} onChange={setData} missingKeys={missingKeys} lang={lang} />
                 {colorPicker}
+                {vestimentaPicker}
                 {/* Fotos personales: slots etiquetados por sección de la invitación */}
                 <section className="bg-white/80 rounded-3xl border border-pink-200 shadow-sm p-5 flex flex-col gap-3" aria-labelledby="t-fotos">
                   <h3 id="t-fotos" className="text-lg font-bold text-gray-800 flex items-center gap-2"><ImagePlus className="w-5 h-5 text-pink-600" /> {lang === 'en' ? 'Photos for your invitation' : 'Fotos de tu invitación'}</h3>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Loader2, ClipboardList, Palette, X, Send, SkipForward } from 'lucide-react';
-import { EditorSidebar, describirElemento, type EditableElement } from './EditorSidebar';
+import { EditorSidebar, describirElemento, type EditableElement, type PaletaVestimentaInfo } from './EditorSidebar';
 import { EditorOnboarding } from './EditorOnboarding';
 import { PreviewPane, PreviewPaneHandle } from './PreviewPane';
 import { InitialView } from './InitialView';
@@ -18,6 +18,10 @@ import {
 } from './editor/elementEdit';
 import { analizarFuentes, cssDeFuentes, conFuentes, leerFuentes, ponerFuentesEnDocumento, type FuentesElegidas } from './editor/fuentes';
 import { coloresDeDisenoEnCodigo } from './editor/paleta';
+import {
+  paletasVestimentaDeDocumento, textoRuntimeVestimenta, serializarPaleta, limitarColores,
+  scriptRuntimeHtml, ATTR_PALETA, ATTR_RUNTIME
+} from '../shared/vestimentaPaleta';
 import { consumeCredit, saveInvitation, saveInvitationDraft, updateInvitationContent, getInvitationContentDetailed, getInvitationLink, getDefaultFonts, getUser, getPublicUrl, CODIGO_PLANTILLA_CATALOGO } from '../services/apiService';
 import { festejadosDe } from '../services/publicUrl';
 import { InvitationReady } from './InvitationReady';
@@ -43,6 +47,16 @@ const GENERATING_TEXTS = [
 
 // Cambiar la tipografía ya no re-tematiza la invitación: es una capa aparte
 // que solo redeclara reglas de fuente (ver editor/fuentes.ts).
+
+/** Paletas de código de vestimenta que trae un código de invitación. */
+const paletasVestimentaDeCodigo = (codigo: string): PaletaVestimentaInfo[] => {
+  try {
+    const doc = new DOMParser().parseFromString(codigo, 'text/html');
+    return paletasVestimentaDeDocumento(doc) as PaletaVestimentaInfo[];
+  } catch {
+    return [];
+  }
+};
 
 export const EditorView: React.FC = () => {
   const { filename } = useParams<{ filename?: string }>();
@@ -206,6 +220,8 @@ export const EditorView: React.FC = () => {
   // Con qué colores pinta el diseño cada papel, para mostrarlos en los cuadros
   // de la paleta antes de que la persona elija otros.
   const [coloresDeDiseno, setColoresDeDiseno] = useState<Record<string, string>>({});
+  // Paleta de código de vestimenta de cada sección (colores y cantidad).
+  const [paletasVestimenta, setPaletasVestimenta] = useState<PaletaVestimentaInfo[]>([]);
 
   // Si el código cambió por fuera de fijarCodigo, el documento guardado ya no sirve.
   useEffect(() => {
@@ -213,6 +229,7 @@ export const EditorView: React.FC = () => {
       codigoRef.current = activePage.code;
       docCacheRef.current = null;
       setFuentes(leerFuentes(activePage.code));
+      setPaletasVestimenta(paletasVestimentaDeCodigo(activePage.code));
     }
   }, [activePage]);
 
@@ -245,9 +262,13 @@ export const EditorView: React.FC = () => {
     setFuentes(leerFuentes(newPage.code));
     setFuentesDelDiseno(analizarFuentes(newPage.code).delDiseno);
     setColoresDeDiseno(coloresDeDisenoEnCodigo(newPage.code));
+    setPaletasVestimenta([]);
     // Se interpreta el documento en cuanto el navegador esté desocupado: así el
     // primer cambio (y la primera letra) no esperan.
-    const interpretar = () => documentoActual();
+    const interpretar = () => {
+      const doc = documentoActual();
+      if (doc) setPaletasVestimenta(paletasVestimentaDeDocumento(doc) as PaletaVestimentaInfo[]);
+    };
     if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(interpretar, { timeout: 4000 });
     else window.setTimeout(interpretar, 300);
   };
@@ -610,6 +631,130 @@ export const EditorView: React.FC = () => {
     previewRef.current?.aplicarEstilosDePaleta(cssDePaleta({}), codigoRef.current, null);
     if (colorDebounceRef.current) clearTimeout(colorDebounceRef.current);
     colorDebounceRef.current = setTimeout(aplicarPaletaAlCodigo, 180);
+  };
+
+  // --- Paleta de código de vestimenta -------------------------------------
+  // Los colores elegidos se guardan en data-vestimenta-paleta de la sección y
+  // un runtime inyectado los pinta sobre las muestras reales del módulo. Aquí
+  // se actualiza el preview al instante y el código con un pequeño retraso.
+  const vestimentaPendienteRef = useRef<Record<string, string[]> | null>(null);
+  const vestimentaDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Al restablecer la paleta hay que recargar la vista previa: así el módulo
+  // vuelve a su aspecto original (el runtime no revierte lo ya pintado).
+  const vestimentaForzarRecargaRef = useRef(false);
+
+  const insertarRuntimeEnHtml = (html: string): string => (/<\/body>/i.test(html)
+    ? html.replace(/<\/body>/i, () => `${scriptRuntimeHtml()}\n</body>`)
+    : html + scriptRuntimeHtml());
+
+  const quitarRuntimeDeHtml = (html: string): string => html.replace(
+    new RegExp(`<script[^>]*${ATTR_RUNTIME}[^>]*>[\\s\\S]*?<\\/script>\\s*`, 'gi'),
+    ''
+  );
+
+  const aplicarVestimentaEnDocumento = (doc: Document, cambios: Record<string, string[]>) => {
+    const secciones = Array.from(doc.querySelectorAll('section'));
+    for (const id of Object.keys(cambios)) {
+      const sec = secciones.find((s) => s.getAttribute('data-gemini-id') === id);
+      if (!sec) continue;
+      const paleta = limitarColores(cambios[id] || []) as string[];
+      if (paleta.length) sec.setAttribute(ATTR_PALETA, serializarPaleta(paleta));
+      else sec.removeAttribute(ATTR_PALETA);
+    }
+    const hayPaleta = !!doc.querySelector(`section[${ATTR_PALETA}]`);
+    const runtime = doc.querySelector(`script[${ATTR_RUNTIME}]`);
+    if (hayPaleta && !runtime) {
+      const sc = doc.createElement('script');
+      sc.setAttribute(ATTR_RUNTIME, 'true');
+      sc.textContent = textoRuntimeVestimenta();
+      (doc.body || doc.documentElement).appendChild(sc);
+    } else if (!hayPaleta) {
+      doc.querySelectorAll(`script[${ATTR_RUNTIME}]`).forEach((s) => s.remove());
+    }
+  };
+
+  const aplicarVestimentaEnVivo = (vivo: Document, cambios: Record<string, string[]>) => {
+    aplicarVestimentaEnDocumento(vivo, cambios);
+    const win = vivo.defaultView as (Window & { __imVestimentaPaletaAplicar?: (root?: unknown) => void }) | null;
+    if (!win) return;
+    const correr = () => {
+      try { win.__imVestimentaPaletaAplicar?.(); } catch { /* noop */ }
+    };
+    correr();
+    win.setTimeout(correr, 60);
+  };
+
+  const serializarDocumentoConDoctype = (doc: Document, base: string): string => {
+    const dt = /^\s*<!DOCTYPE[^>]*>/i.exec(base);
+    return (dt ? `${dt[0].trim()}\n` : '') + doc.documentElement.outerHTML;
+  };
+
+  const aplicarVestimentaAlCodigo = () => {
+    vestimentaDebounceRef.current = null;
+    const cambios = vestimentaPendienteRef.current || {};
+    vestimentaPendienteRef.current = null;
+    const ids = Object.keys(cambios);
+    if (!ids.length) return;
+    const base = codigoRef.current;
+    const doc = documentoActual();
+    if (!doc) return;
+    const antes: Record<string, string> = {};
+    const buscarSeccion = (id: string) => Array.from(doc.querySelectorAll('section'))
+      .find((s) => s.getAttribute('data-gemini-id') === id);
+    for (const id of ids) {
+      const sec = buscarSeccion(id);
+      if (sec) antes[id] = sec.outerHTML;
+    }
+    aplicarVestimentaEnDocumento(doc, cambios);
+    let nuevo = base;
+    let puntual = true;
+    for (const id of ids) {
+      if (antes[id] == null) continue;
+      const sec = buscarSeccion(id);
+      if (!sec) continue;
+      const despues = sec.outerHTML;
+      if (despues === antes[id]) continue;
+      const r = cambiarElementoEnCodigo(nuevo, antes[id], despues);
+      if (r == null) { puntual = false; break; }
+      nuevo = r;
+    }
+    const runtimeEnDoc = !!doc.querySelector(`script[${ATTR_RUNTIME}]`);
+    const runtimeEnBase = new RegExp(`<script[^>]*${ATTR_RUNTIME}`).test(base);
+    if (!puntual) {
+      nuevo = serializarDocumentoConDoctype(doc, base);
+    } else if (runtimeEnDoc !== runtimeEnBase) {
+      nuevo = runtimeEnDoc ? insertarRuntimeEnHtml(nuevo) : quitarRuntimeDeHtml(nuevo);
+    }
+    fijarCodigo(nuevo, doc);
+    if (vestimentaForzarRecargaRef.current) {
+      vestimentaForzarRecargaRef.current = false;
+    } else {
+      previewRef.current?.marcarCodigoVivo(base, nuevo);
+    }
+  };
+
+  const handleUpdateVestimentaPaleta = (moduleId: string, colores: string[]) => {
+    if (!activePage || !moduleId) return;
+    const paleta = limitarColores(colores || []) as string[];
+    setPaletasVestimenta((prev) => prev.map((p) => (
+      p.id === moduleId
+        ? { ...p, personalizada: paleta.length > 0, colores: paleta.length ? paleta : p.porDefecto }
+        : p
+    )));
+    const pendientes = vestimentaPendienteRef.current || {};
+    vestimentaPendienteRef.current = { ...pendientes, [moduleId]: paleta };
+    setHasUnsavedChanges(true);
+    if (!paleta.length) {
+      vestimentaForzarRecargaRef.current = true;
+    } else {
+      previewRef.current?.aplicarCambio(
+        (vivo) => aplicarVestimentaEnVivo(vivo, { [moduleId]: paleta }),
+        codigoRef.current,
+        codigoRef.current
+      );
+    }
+    if (vestimentaDebounceRef.current) clearTimeout(vestimentaDebounceRef.current);
+    vestimentaDebounceRef.current = setTimeout(aplicarVestimentaAlCodigo, 180);
   };
 
   /** Botón del formulario de datos (visible durante Y después de generar). */
@@ -1591,6 +1736,8 @@ export const EditorView: React.FC = () => {
           colorVars={colorVars}
           coloresDelDiseno={coloresDeDiseno}
           onUpdateColorVars={handleUpdateColorVars}
+          paletasVestimenta={paletasVestimenta}
+          onUpdateVestimentaPaleta={handleUpdateVestimentaPaleta}
           onOpenEventData={() => setShowEventDataModal(true)}
         />
       )}

@@ -25,6 +25,12 @@ import { candidatosDelRack, juegoDelDiseno, seccionDelRack } from './rack.js';
 import { conDatosDelEvento } from '../invitationData.js';
 import { aplicarRsvpComun } from '../rsvp.js';
 import { parseHTML } from 'linkedom';
+import {
+  aplicarPaletaVestimentaADocumento,
+  parsearPaleta,
+  atribuirPaletaEnHtmlSeccion,
+  scriptRuntimeHtml
+} from '../../shared/vestimentaPaleta.js';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -68,7 +74,7 @@ function paletteBlocks(design, preferences) {
   return blocks.join('\n');
 }
 
-function assemble({ pack, design, data, sections, preferences, report }) {
+function assemble({ pack, design, data, sections, preferences, report, paletaVestimenta = [] }) {
   const names = pack.honorees === 2 ? joinNames([data.persona1, data.persona2]) : norm(data.nombre);
   const title = [names, pack.label].filter(Boolean).join(' · ') || 'Invitación';
   const metadata = {
@@ -101,6 +107,7 @@ body { margin: 0; background: var(--bg-color, #fff); color: var(--text-color, #2
 <body>
 ${sections.join('\n')}
 <script type="application/json" id="invitation-editor-metadata">${JSON.stringify(metadata).replace(/</g, '\\u003c')}</script>
+${paletaVestimenta.length ? scriptRuntimeHtml() : ''}
 </body>
 </html>`;
 }
@@ -119,6 +126,7 @@ export function composeInvitation({ eventType, designId, data: rawData = {}, pre
   const ctx = { pack, data, isoDateTime, adapting: !design.eventTypes.includes(pack.id) };
   const sections = [];
   const report = { modules: [], skipped: [], warnings: [] };
+  const paletaVestimenta = parsearPaleta(preferences.vestimentaPaleta);
 
   for (const step of pack.modules) {
     if (!moduleConditionMet(step.when, data, { hasRsvp })) {
@@ -137,13 +145,15 @@ export function composeInvitation({ eventType, designId, data: rawData = {}, pre
         report.skipped.push({ type: step.type, reason: SKIP_REASONS.noSlots });
         continue;
       }
-      sections.push(result.html);
+      sections.push(paletaVestimenta.length && step.type === 'vestimenta'
+        ? atribuirPaletaEnHtmlSeccion(result.html, paletaVestimenta)
+        : result.html);
       report.modules.push({ type: step.type, id: module.id, borrowedFrom: borrowed || null, instance: run.instance || 1 });
       for (const w of result.warnings) report.warnings.push({ type: step.type, ...w });
     }
   }
 
-  let html = assemble({ pack, design, data, sections, preferences, report });
+  let html = assemble({ pack, design, data, sections, preferences, report, paletaVestimenta });
   if (isoDateTime) html = html.replace(/window\.__countdownTarget\s*=\s*[^;]+;/g, `window.__countdownTarget='${isoDateTime}';`);
   // Los datos del evento van con la invitación (ver server/invitationData.js).
   html = conDatosDelEvento(html, data, { confirmaciones: hasRsvp, festejados: pack.honorees === 2 ? [data.persona1, data.persona2] : [data.nombre] });
@@ -353,6 +363,17 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
   // tocar el otro). Los diseños que adapta la IA a veces lo traían repetido.
   const repetidos = unificarDataGeminiId(document);
   if (repetidos) console.log(`🆔 ${repetidos} identificador(es) repetido(s) corregido(s) al llenar`);
+
+  // Paleta de código de vestimenta elegida en el asistente: se guarda como
+  // atributo de cada sección de vestimenta y el runtime inyectado la pinta.
+  if (preferences.vestimentaPaleta) {
+    try {
+      const n = aplicarPaletaVestimentaADocumento(document, preferences.vestimentaPaleta);
+      if (n) console.log(`👗 Paleta de vestimenta aplicada a ${n} sección(es)`);
+    } catch (err) {
+      console.warn('[VESTIMENTA] no se pudo aplicar la paleta:', err?.message);
+    }
+  }
 
   let finalHtml = '<!DOCTYPE html>\n' + (document.documentElement ? document.documentElement.outerHTML : body.innerHTML);
   // Paleta del cliente: el mismo bloque que el editor lee y escribe.

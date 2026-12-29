@@ -17,6 +17,7 @@ import { analyzeTemplate, validateTemplate, REQUIRED_TAGS } from './ragValidator
 import { DEFAULT_PUBLIC_URL } from './ssr/catalogo-ssr.js';
 import { leerDatosWeb, traeDatosWeb, llenarDatosWeb } from './ssr/sitePlans.js';
 import { moduleMetadataUnicos } from './composer/ids.js';
+import { aplicarPaletaVestimentaADocumento, parsearPaleta } from '../shared/vestimentaPaleta.js';
 import { startBatch, getBatchStatus, requestStop } from './moduleGeneratorBatch.js';
 import demoSetRoutes from './demoSetRoutes.js'; // Demo de sets sin IA (proceso independiente)
 // RAG Visual (rack de imágenes): proceso ALTERNO al RAG Modular. Import estático:
@@ -5724,6 +5725,27 @@ app.post('/api/generate-html', authMiddleware, async (req, res) => {
       }
     } catch (trErr) {
       console.warn('[TRANSLATE] falló traducción al inglés (se entrega en español):', trErr.message);
+    }
+
+    // Paleta del código de vestimenta elegida en el asistente (si vino):
+    // se guarda en cada sección de vestimenta y se inyecta el runtime que la pinta.
+    const paletaVestimentaGen = parsearPaleta(editorConfig?.vestimentaPaleta);
+    if (paletaVestimentaGen.length && htmlResult) {
+      try {
+        const full = /^<!DOCTYPE/i.test(htmlResult) || /<html[\s>]/i.test(htmlResult)
+          ? htmlResult
+          : `<!DOCTYPE html><html><head></head><body>${htmlResult}</body></html>`;
+        const { document: docVest } = parseHTML(full);
+        const nVest = aplicarPaletaVestimentaADocumento(docVest, paletaVestimentaGen);
+        if (nVest) {
+          htmlResult = docVest.documentElement
+            ? '<!DOCTYPE html>\n' + docVest.documentElement.outerHTML
+            : (docVest.body ? docVest.body.innerHTML : htmlResult);
+          console.log(`👗 Paleta de vestimenta aplicada en generación: ${nVest} sección(es)`);
+        }
+      } catch (palErr) {
+        console.warn('[VESTIMENTA] paleta en generación omitida:', palErr?.message);
+      }
     }
 
     res.json({ html: htmlResult });
