@@ -450,7 +450,7 @@ async function aplicarTraduccionesAScripts(html, creds) {
   }
   const textos = new Map();
   for (const b of bloques) for (const lit of b.literales) for (const s of lit.subs) textos.set(s.core, s.core);
-  if (!textos.size) return { html, texto: 0, pendientes: [], errores: 0 };
+  if (!textos.size) return { html, textos: 0, pendientes: [], errores: 0 };
 
   const lista = [...textos.keys()];
   const traducciones = await traducirTextos(lista, creds);

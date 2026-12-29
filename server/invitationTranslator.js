@@ -221,7 +221,9 @@ const numerosDe = (s) => (String(s).match(/\d+/g) || []).sort().join('|');
 /**
  * Una traducción solo se aplica si respeta la estructura y los números: las
  * mismas etiquetas (pueden cambiar de lugar: el orden de las palabras cambia
- * al traducir), ningún "<" suelto y exactamente los mismos números.
+ * al traducir), ningún "<" suelto y los mismos números. Si la fuente no trae
+ * cifras, la traducción puede añadir una para una expresión como "años
+ * veinte" → "1920s"; si ya trae cifras, deben conservarse exactamente.
  */
 export function esTraduccionValida(fuente, traduccion) {
   if (typeof traduccion !== 'string') return false;
@@ -231,7 +233,10 @@ export function esTraduccionValida(fuente, traduccion) {
   if (a.length !== b.length || a.some((x, k) => x !== b[k])) return false;
   // Un "<" suelto rompería el HTML.
   if (/[<>]/.test(t.replace(/<[^>]*>/g, ''))) return false;
-  if (numerosDe(fuente) !== numerosDe(t)) return false;
+  // Un marcador de etiqueta que no existía en la fuente quedó sin restaurar.
+  if (/\{\{T\d+\}\}/.test(t) && !/\{\{T\d+\}\}/.test(fuente)) return false;
+  const numerosFuente = numerosDe(fuente);
+  if (numerosFuente !== numerosDe(t) && numerosFuente) return false;
   return true;
 }
 

@@ -109,6 +109,8 @@ for (const m of tr.html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
   try { new Function(m[1]); } catch { scriptsValidos = false; }
 }
 check(scriptsValidos, 'los scripts traducidos siguen siendo JavaScript válido');
+const sinScripts = await traducirHtmlDemo('<!DOCTYPE html><html lang="es"><body><p>Sábado 12 de junio de 2027</p></body></html>', { geminiKey: 'llave-de-prueba', geminiModel: '' });
+check(sinScripts.completa && Number.isFinite(sinScripts.traducidos) && sinScripts.traducidos > 0 && sinScripts.html.includes('Saturday, June 12, 2027'), 'una demo sin scripts también se traduce y cuenta bien los textos', String(sinScripts.traducidos));
 
 console.log('\n3. Copia EN guardada, vigente y al día');
 const en1 = await asegurarDemoEn(archivo, { db });

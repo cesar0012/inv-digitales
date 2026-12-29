@@ -64,6 +64,8 @@ check(!esTraduccionValida('Mis padres', 'My <b>Parents</b>'), 'rechaza: sobra un
 check(!esTraduccionValida('Mis padres', 'My <i>Parents</i>'), 'rechaza: etiqueta distinta');
 check(!esTraduccionValida('12 de junio de 2027', 'June 13, 2027'), 'rechaza: cambia un número');
 check(esTraduccionValida('Sábado 12 de junio de 2027 · 4:30 p.m.', 'Saturday, June 12, 2027 · 4:30 p.m.'), 'valida: la misma fecha escrita en inglés');
+check(esTraduccionValida('Etiqueta rigurosa · Gala de los años veinte', 'Strictly Black Tie · 1920s Gala'), 'valida: una frase sin cifras puede ganar una (años veinte → 1920s)');
+check(!esTraduccionValida('Gala de 1920', 'Gala de 1921'), 'rechaza: cambia una cifra que la fuente ya traía');
 check(!esTraduccionValida('Mis padres', 'My < Parents'), 'rechaza: un < suelto');
 check(!esTraduccionValida('Mis padres', ''), 'rechaza: vacío');
 
