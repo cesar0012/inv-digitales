@@ -1160,6 +1160,7 @@ const FAMILIA_ALIASES = {
   aurum: ['aurum', 'dorado', 'oro', 'lujo dorado'],
   neon: ['neon', 'neón', 'cyberpunk', 'futurista', 'led'],
   orbita: ['orbita', 'órbita', 'astronauta', 'cohete'],
+  'mariposas-noche': ['jardin de mariposas', 'jardín de mariposas', 'mariposas nocturnas', 'mariposas noche'],
   premium: ['premium', 'vanguardia', 'exclusivo']
 };
 

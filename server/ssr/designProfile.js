@@ -119,18 +119,49 @@ const NOMBRES_COLOR = [
   [/^#(27ae60|2e7d32|1e8449)/i, 'verde'], [/^#(f5cba7|f9e79f|fdf2e9)/i, 'beige'],
   [/^#(000)/i, 'negro'], [/^#(fff|faf)/i, 'blanco']
 ];
+// Paletas de los sets del catálogo: el nombre se lee tal como se pensó el
+// diseño (fucsia y lavanda, no "amarillo y coral" por aproximar el tono).
+const COLOR_POR_HEX = Object.freeze({
+  '#2f2f2f': 'negro', '#8c8c8c': 'gris', '#f2a9cf': 'rosa', '#8fd0f5': 'celeste',
+  '#f0c4c0': 'rosa', '#8a6e78': 'gris', '#c99a3e': 'dorado', '#7a4a2a': 'cobre',
+  '#b76e79': 'rosa', '#8a837f': 'gris', '#1bb3ae': 'turquesa', '#138a6b': 'verde',
+  '#d4af37': 'dorado', '#f1d98a': 'champagne', '#8b9e7c': 'verde', '#9a7350': 'bronce',
+  '#c2653f': 'terracota', '#d7a49a': 'rosa', '#e7b3bd': 'rosa', '#8e6e60': 'bronce',
+  '#6e1f2f': 'vino', '#6b6e3a': 'oliva', '#2f7a5a': 'verde', '#7d9a58': 'oliva',
+  '#c4ccda': 'plateado', '#1d3170': 'azul', '#d9b86c': 'dorado', '#6c4fa3': 'púrpura',
+  '#7d0f1f': 'vino', '#1f0b10': 'negro', '#d6237a': 'fucsia', '#b79be4': 'lavanda',
+  '#eba48d': 'coral', '#b8a6d9': 'lavanda', '#4fd1c5': 'turquesa', '#1a5f8f': 'azul',
+  '#8ecdee': 'celeste', '#3c7eae': 'azul', '#d2aa58': 'dorado', '#7a5c2a': 'bronce',
+  '#9b1028': 'vino', '#4b1a6e': 'púrpura', '#b3122e': 'rojo', '#c3c8ce': 'plateado',
+  '#ff2bd6': 'fucsia', '#19f0ff': 'turquesa', '#f4a259': 'coral', '#8fbfdd': 'celeste'
+});
 export const nombreDeColor = (hex) => {
   const h = String(hex || '').toLowerCase();
+  if (COLOR_POR_HEX[h]) return COLOR_POR_HEX[h];
   for (const [re, nombre] of NOMBRES_COLOR) if (re.test(h)) return nombre;
   // aproximación por tono para hex desconocidos
   const m = h.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
   if (!m) return '';
-  const [r, g, b] = [1, 2, 3].map((i) => parseInt(m[i], 16));
+  const [r, g, b] = [1, 2, 3].map((i) => parseInt(m[i], 16) / 255);
   const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  if (max - min < 24) return max > 200 ? 'blanco' : max < 70 ? 'negro' : 'gris';
-  if (max === r) return g > b ? (g > 150 ? 'amarillo' : 'coral') : 'rosa';
-  if (max === g) return 'verde';
-  return b > 150 ? 'azul' : 'púrpura';
+  if (max - min < 0.09) return max > 0.82 ? 'blanco' : max < 0.28 ? 'negro' : 'gris';
+  const l = (max + min) / 2;
+  const d = max - min;
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let hDeg = 0;
+  if (max === r) hDeg = 60 * (((g - b) / d) % 6);
+  else if (max === g) hDeg = 60 * ((b - r) / d + 2);
+  else hDeg = 60 * ((r - g) / d + 4);
+  if (hDeg < 0) hDeg += 360;
+  if (hDeg < 15 || hDeg >= 345) return l < 0.34 ? 'vino' : s < 0.35 ? 'rosa' : 'rojo';
+  if (hDeg < 40) return s < 0.3 ? 'beige' : l < 0.38 ? 'terracota' : 'coral';
+  if (hDeg < 65) return l < 0.4 ? 'bronce' : 'dorado';
+  if (hDeg < 165) return 'verde';
+  if (hDeg < 190) return l >= 0.36 ? 'turquesa' : 'verde';
+  if (hDeg < 210) return l > 0.65 ? 'celeste' : 'azul';
+  if (hDeg < 250) return 'azul';
+  if (hDeg < 285) return l > 0.72 ? 'lavanda' : 'púrpura';
+  return l > 0.72 ? 'rosa' : s > 0.6 ? 'fucsia' : 'rosa';
 };
 
 export const EVENTO_LABELS = { boda: 'Boda', 'xv-anos': 'XV años', bautizo: 'Bautizo', comunion: 'Primera comunión', confirmacion: 'Confirmación', 'baby-shower': 'Baby shower', cumpleanos: 'Cumpleaños', graduacion: 'Graduación' };
@@ -148,7 +179,8 @@ export const LABELS_DE_TEMA = Object.freeze({
   estrellada: 'Noche estrellada', invierno: 'Invierno', carnaval: 'Carnaval', tropical: 'Tropical', vinedo: 'Viñedo',
   prisma: 'Prisma', rustico: 'Rústica', acuarela: 'Acuarela', boho: 'Boho', galaxia: 'Galaxia', gatsby: 'Gatsby',
   gotico: 'Gótica', cenicienta: 'Cuento de hadas', cerezos: 'Cerezos en flor', 'bajo-el-mar': 'Bajo el mar',
-  aurum: 'Aurum', neon: 'Neón', orbita: 'Órbita', elegancia: 'Elegancia clásica', premium: 'Premium'
+  aurum: 'Aurum', neon: 'Neón', orbita: 'Órbita', elegancia: 'Elegancia clásica', premium: 'Premium',
+  'mariposas-noche': 'Jardín de mariposas'
 });
 const TEMA_POR_NOMBRE = Object.freeze(Object.fromEntries(Object.entries(LABELS_DE_TEMA).map(([k, v]) => [norm(v), k])));
 
@@ -299,14 +331,17 @@ export function extraerPerfilDiseno(html, item = {}) {
   // invitado (dedicatoria de los padres, confirmación, detalles). Son palabras
   // propias de cada diseño; la página las cita para mostrar su tono. Solo la
   // primera oración, ni muestras con nombres ni fechas.
-  for (const tipo of ['padres', 'confirmacion', 'detalles', 'vestimenta', 'regalos']) {
+  for (const tipo of ['padres', 'padrinos', 'corte', 'detalles', 'confirmacion', 'galeria', 'vestimenta', 'regalos', 'itinerario', 'countdown']) {
     const s = secs.find((x) => x[1] === tipo);
     if (!s) continue;
-    const frase = [...s[2].matchAll(/<p[^>]*>([^<]{40,200})<\/p>/g)]
+    const frases = [...new Set([...s[2].matchAll(/<p[^>]*>([^<]{40,200})<\/p>/g)]
       .map((m) => norm(m[1]).split(/(?<=[.!?])\s+/)[0].replace(/^["“]|["”]$/g, '').trim())
-      .find((t) => { const n = t.split(' ').length; return n >= 7 && n <= 28 && !esDeMuestra(t); });
-    if (frase) perfil.voz.push(frase);
-    if (perfil.voz.length >= 3) break;
+      .filter((t) => { const n = t.split(' ').length; return n >= 7 && n <= 28 && !esDeMuestra(t) && !esRelleno(t); }))];
+    for (const frase of frases) {
+      if (!perfil.voz.includes(frase)) perfil.voz.push(frase);
+      if (perfil.voz.length >= 8) break;
+    }
+    if (perfil.voz.length >= 8) break;
   }
 
   // 7) Intención de búsqueda primaria (F2): evento + tema — única por página.
@@ -316,7 +351,7 @@ export function extraerPerfilDiseno(html, item = {}) {
     ? `invitación digital ${t.f} ${evLow}`
     : t.tipo === 'tema'
       ? `invitación digital ${evLow} con ${t.low}`
-      : `invitación digital de ${evLow}`;
+      : `invitación digital de ${evLow}${listaColores(perfil) ? ` en ${listaColores(perfil)}` : ''}`;
   // El nombre del diseño para las tarjetas: su tema ("Vaquera", "Mariposas") o el estilo del título.
   perfil.design_name = nombreDelDiseno(perfil, item.title);
 
@@ -473,7 +508,8 @@ export function construirSeoDesdePerfil(p, planes = null) {
   }
 
   // Lo que busca la gente: el evento y el tema ("invitación digital XV años cuento de hadas").
-  const primary_query = `invitación digital ${ev} ${t.tipo === 'estilo' ? t.f : t.tipo === 'tema' ? t.low : ''}`.replace(/\s+/g, ' ').trim();
+  // Si el tema no da nombre al diseño, los colores completan la búsqueda.
+  const primary_query = `invitación digital ${ev} ${t.tipo === 'estilo' ? t.f : t.tipo === 'tema' ? t.low : colores ? `en ${colores}` : ''}`.replace(/\s+/g, ' ').trim();
   return { title, h1, meta, primary_query };
 }
 
@@ -548,106 +584,159 @@ export function construirZonaDeDiseno(p, planes = null) {
   // Variantes de scaffold por diseño (deterministas por design_id): dos
   // diseños no comparten ni el esqueleto de sus frases — la zona de diseño
   // queda dominada por datos reales del diseño, no por conectores comunes.
-  const hash = String(p.design_id || t.label || ev).split('').reduce((a, c) => a + c.charCodeAt(0), 0);
+  const hash = [...String(p.design_id || p.design_name || t.label || ev)]
+    .reduce((a, c) => ((a * 33) ^ c.charCodeAt(0)) >>> 0, 5381);
   // salt por bloque: cada bloque gira el ciclo de variantes de forma
   // independiente para que dos diseños no compartan esqueleto completo
   let _salto = 0;
   const elegir = (variantes) => variantes[(hash + _salto++) % variantes.length];
 
+  const nombres = p.design_name || t.label || '';
+  const selloCon = t.tipo === 'estilo' ? `sello ${t.m}` : t.tipo === 'tema' ? `sello de ${t.low}` : '';
   // Cómo se presenta la invitación en una frase, según su tema.
   const presentacion = t.tipo === 'estilo'
     ? elegir([`invitación digital de ${evLow} estilo ${t.m}`, `invitación ${t.f} de ${evLow}`, `invitación de ${evLow} con estilo ${t.m}`])
     : t.tipo === 'tema'
       ? elegir([`invitación digital de ${evLow} ${t.con}`, `invitación de ${evLow} ${t.corto}`, `invitación de ${evLow} ${t.inspiradaEn}`])
-      : `invitación digital de ${evLow}`;
-  // Lo que encuentra quien la abre (segunda frase del resumen).
+      : `invitación digital de ${evLow}${nombres ? ` ${nombres}` : ''}`;
+  // Lo que encuentra quien la abre (segunda frase del resumen). Cada variante
+  // cambia el esqueleto para que dos diseños no compartan el mismo texto.
+  const presentacionConEsta = `Esta ${presentacion}`;
+  const seccionHero = listaDeSecciones(claves.filter((k) => k !== 'portada').slice(0, 4), 4, true) || 'cada dato del evento';
   const loQueEncuentra = elegir([
-    `Quien la abre encuentra ${listaDeSecciones(claves.filter((k) => k !== 'portada').slice(0, 3), 3, true) || 'cada dato del evento'} en su celular, sin descargar nada${tiene('confirmacion') ? `, y cada invitado puede confirmar con un toque${notaRsvp}` : ''}.`,
-    `Tus invitados la abren en su celular, ven la fecha y el lugar${itin ? ', siguen el programa' : ''}${tiene('confirmacion') ? ` y tienen a la mano el botón para confirmar${notaRsvp}` : ''}.`,
-    `Se lee completa en el celular, sin descargar nada${tiene('confirmacion') ? `, y cada invitado puede confirmar con un toque${notaRsvp}` : ''}.`,
-    `En un enlace que se abre al instante${itin ? `, con el programa (${itin})` : ''}${tiene('confirmacion') ? ` y el botón de confirmación de asistencia${notaRsvp}` : ''}.`
+    `Quien abre la invitación ${nombres} encuentra ${seccionHero} en su celular, sin descargar nada${tiene('confirmacion') ? `, y cada invitado puede confirmar con un toque${notaRsvp}` : ''}.`,
+    `Tus invitados abren ${nombres} en el celular y ven la fecha y el lugar${itin ? ', siguen el programa' : ''}${tiene('confirmacion') ? ` y el botón para confirmar${notaRsvp}` : ''}.`,
+    `${nombres} se lee completa en el celular, sin descargar nada${tiene('confirmacion') ? `, y cada invitado confirma con un toque${notaRsvp}` : ''}.`,
+    `En un enlace que se abre al instante, ${nombres}${itin ? ` incluye el programa (${itin})` : ''}${tiene('confirmacion') ? ` y el botón de confirmación de asistencia${notaRsvp}` : ''}.`,
+    `${nombres} abre al instante en cualquier celular${tiene('confirmacion') ? `, con el botón de confirmar asistencia${notaRsvp}` : ''} y ${seccionHero} a la vista.`
+  ]);
+  const abreHero = elegir([
+    `${cap(presentacionConEsta)}${fraseColores(p)} reúne ${incluye} en un solo enlace.`,
+    `${cap(presentacionConEsta)}${fraseColores(p)}: ${incluye} en un mismo enlace.`,
+    `La ${presentacion}${fraseColores(p)} reúne ${incluye}.`,
+    `${cap(presentacionConEsta)}${fraseColores(p)} con ${incluye}.`,
+    `${cap(presentacionConEsta)}${fraseColores(p)}; ordena ${incluye} en un solo lugar.`
   ]);
 
   // Dos frases: qué es y qué encuentran los invitados. El precio no va aquí:
   // la página lo pone aparte, justo debajo del título.
-  const presentacionConEsta = `Esta ${presentacion}`;
-  const hero = elegir([
-    `${cap(presentacionConEsta)}${fraseColores(p)} reúne ${incluye} en un solo enlace. ${loQueEncuentra}`,
-    `${cap(presentacionConEsta)}${fraseColores(p)}. ${loQueEncuentra}${tagline ? ` En la portada te recibe “${tagline}”.` : ''}`,
-    `${cap(presentacionConEsta)}${fraseColores(p)} reúne ${incluye}. ${loQueEncuentra}`
-  ]);
+  const hero = `${abreHero} ${loQueEncuentra}`;
 
   const about1 = t.tipo
     ? elegir([
-      t.tipo === 'estilo'
-        ? `Cada detalle de esta invitación sigue el ${t.con}: la paleta${colores ? ` ${colores}` : ''}, las letras y las ilustraciones acompañan la celebración de la portada al mapa.`
-        : `Cada detalle de esta invitación nace del ${t.de}: la paleta${colores ? ` ${colores}` : ''}, las letras y las ilustraciones acompañan la celebración de la portada al mapa.`,
-      `El diseño completo va ${t.conEspiritu}${colores ? `, con la paleta ${colores}` : ''}: la tipografía y los adornos se repiten en cada sección, para que se vea como un solo diseño.`,
-      `La portada abre con ${tagline ? `“${tagline}”` : 'el nombre y la fecha'} y el resto de la invitación sigue ${t.inspiradaEn}${colores ? `, en ${colores}` : ''} hasta el mapa.`
+      `El diseño completo de ${nombres} se apoya en el ${t.de}${fraseColores(p)}: la tipografía, los adornos y el ritmo visual se repiten en cada sección hasta el mapa.`,
+      `El diseño completo de ${nombres} lleva el ${selloCon}${fraseColores(p)}: cada sección repite la misma tipografía y los mismos adornos para verse como una sola pieza.`,
+      `El diseño completo de ${nombres} sigue ${t.inspiradaEn}${fraseColores(p)}: las letras y las ilustraciones acompañan la celebración de la portada al mapa.`,
+      `El diseño completo de ${nombres} va ${t.conEspiritu}${fraseColores(p)}; la tipografía y los adornos se repiten en cada sección para que todo se sienta parte del mismo diseño.`,
+      `El diseño completo de ${nombres} está pensado ${t.conEspiritu}${fraseColores(p)}: cada sección retoma la misma tipografía, los mismos adornos y el mismo ánimo visual.`
     ])
-    : `Esta invitación de ${evLow} se diseñó para leerse clara y elegante en el celular${fraseColores(p)}: la tipografía, los acentos y el ritmo visual acompañan la celebración de la primera pantalla al mapa final.`;
+    : elegir([
+      `El diseño completo de ${nombres} se pensó para leerse claro y elegante en el celular${fraseColores(p)}: tipografía, acentos y ritmo visual acompañan la celebración de la portada al mapa.`,
+      `El diseño completo de ${nombres} apuesta por una lectura clara en el celular${fraseColores(p)}: letras limpias, acentos sobrios y un ritmo visual que se mantiene de la portada al mapa.`,
+      `El diseño completo de ${nombres} cuida la claridad en pantalla chica${fraseColores(p)}: tipografía legible, acentos medidos y el mismo aire elegante en todas las secciones.`,
+      `El diseño completo de ${nombres} se lee sin esfuerzo en el celular${fraseColores(p)}: una tipografía limpia y acentos medidos recorren la invitación de la portada al mapa.`
+    ]);
 
   const sinPortada = claves.filter((k) => k !== 'portada');
-  const masSecciones = (n) => (sinPortada.length > n ? ` y ${sinPortada.length - n} secciones más` : '');
-  const about2 = elegir([
-    `El recorrido de tus invitados pasa por ${listaDeSecciones(claves, 6, true) || 'la portada, el itinerario y la ubicación'}${itinFull ? `; el programa de la celebración incluye ${itinFull}` : ''}, y el mapa del lugar se abre con un toque desde el propio teléfono.`,
-    `De la portada al mapa: ${listaDeSecciones(sinPortada, 3) || 'itinerario y mapa'}${masSecciones(3)}. ${itinFull ? `El itinerario marca el paso — ${itinFull} —` : 'Cada dato del evento está donde se espera'} y la ubicación llega con su mapa listo para abrir.`,
-    `Tus invitados entran por la portada y siguen ${listaDeSecciones(claves.slice(1), 4, true) || 'la cuenta regresiva y el itinerario'}${itinFull ? `, con el programa completo: ${itinFull}` : ''}; al final, el mapa del salón se abre en su celular sin buscar direcciones.`,
-    `Sección tras sección — ${listaDeSecciones(claves, 4) || 'portada, cuenta regresiva e itinerario'}${claves.length > 4 ? '…' : ''} — la invitación va guiando la celebración${itinFull ? `: ${itinFull}` : ''}, hasta dejar a cada invitado frente al mapa del lugar.`,
-    `Nada de PDFs ni fotografías sueltas: aquí la invitación se recorre viva, de ${seccionesTodas[0] || 'la portada'} a ${seccionesTodas.length ? seccionesTodas[seccionesTodas.length - 1] : 'el mapa'}${itinFull ? `, con el programa (${itinFull}) dentro` : ''}.`
+  // La lista de secciones gira según el diseño: el mismo dato, en otro orden.
+  const rotacion = sinPortada.length ? hash % sinPortada.length : 0;
+  const rotadas = [...sinPortada.slice(rotacion), ...sinPortada.slice(0, rotacion)];
+  const seccionAbout = listaDeSecciones(rotadas.slice(0, 6), 6, true) || 'la portada, la cuenta regresiva y el itinerario';
+  const listaAbout = listaDeSecciones(rotadas.slice(0, 6), 6) || 'portada, cuenta regresiva e itinerario';
+  const recorrido = elegir([
+    `El recorrido de ${nombres} abre en la portada y sigue por ${seccionAbout}${itinFull ? `, con el programa (${itinFull})` : ''}.`,
+    `De la portada al mapa, ${nombres} recorre ${listaAbout}${itinFull ? `; el programa marca ${itinFull}` : ''}.`,
+    `${nombres} lleva a tus invitados de la portada a ${listaAbout}${itinFull ? `, con ${itinFull} en el itinerario` : ''}.`,
+    `Tras la portada, ${nombres} sigue con ${listaAbout}${itinFull ? `; el itinerario detalla ${itinFull}` : ''}.`,
+    `Cada sección de ${nombres} tiene su lugar: portada, ${listaAbout}${itinFull ? ` y un programa con ${itinFull}` : ''}.`
   ]);
+  const cierreMapa = elegir([
+    `El mapa de ${nombres} se abre con un toque desde el teléfono.`,
+    `La ubicación de ${nombres} llega con su mapa listo para abrir.`,
+    `Al final, el mapa de ${nombres} se abre en el celular sin buscar direcciones.`,
+    `El mapa incluido en ${nombres} lleva a tus invitados directo a la puerta.`,
+    `Un toque en la ubicación de ${nombres} abre el mapa del lugar.`
+  ]);
+  const about2 = `${recorrido} ${cierreMapa}`;
 
   const porQue = [
     elegir(t.tipo
       ? [
-        `El ${t.de} le da a ${tuEvento} una identidad que tus invitados recuerdan.`,
-        t.tipo === 'estilo' ? `Tus invitados reconocen tu invitación ${t.f} desde la primera pantalla.` : `Tus invitados reconocen el ${t.de} desde la primera pantalla.`,
-        `Cada sección repite el ${t.tipo === 'estilo' ? 'estilo' : 'tema'}: la invitación se reconoce de un vistazo.`
+        `El ${t.de} le da a ${tuEvento} una identidad propia en ${nombres}.`,
+        `Tus invitados reconocen ${nombres} desde la primera pantalla.`,
+        `Cada sección de ${nombres} lleva el ${selloCon}: se reconoce de un vistazo.`,
+        `La celebración de ${nombres} se ve ${t.conEspiritu}${fraseColores(p)}.`,
+        `El ${t.de} firma ${nombres} de principio a fin.`,
+        `${nombres} lleva el ${selloCon} en cada sección y se distingue de inmediato.`,
+        `${tuEvento} en ${nombres} tiene una identidad que se recuerda.`
       ]
       : [
-        `Todo lo importante de ${tuEvento} queda en un solo enlace.`,
-        `${cap(tuEvento)} tiene su propio estilo en cada sección.`,
-        `La invitación cuenta ${tuEvento} con un estilo propio.`
+        `Todo lo importante de ${tuEvento} cabe en ${nombres}.`,
+        `${cap(tuEvento)} en ${nombres} tiene un estilo propio en cada sección.`,
+        `${nombres} cuenta ${tuEvento} con un estilo propio.`,
+        `La invitación de ${tuEvento} se reconoce por su nombre: ${nombres}.`,
+        `${nombres} resume ${tuEvento} en cada pantalla.`,
+        `${cap(nombres)} le da un sello propio a ${tuEvento}.`
+      ]),
+    elegir(colores
+      ? [
+        `La paleta ${colores} de ${nombres} combina con la decoración y se repite en cada sección.`,
+        `${cap(colores)} viste cada sección de ${nombres}, del encabezado al mapa.`,
+        `Del encabezado al mapa, ${nombres} dosifica ${colores} sin recargar.`,
+        `Los tonos ${colores} dan unidad a ${nombres} de principio a fin.`,
+        `${cap(colores)} es el hilo visual de ${nombres}.`
+      ]
+      : [
+        `El estilo visual de ${nombres} se mantiene idéntico de la portada al mapa.`,
+        `Cada sección de ${nombres} conserva el mismo aire de diseño, sin costuras.`,
+        `La paleta de ${nombres} está dosificada: elegante, nunca recargada.`
+      ]),
+    elegir(itin
+      ? [
+        `El programa de ${nombres} (${itin}) ordena la noche y nadie se pierde un momento.`,
+        `Tus invitados saben a qué hora empieza ${itin} en ${nombres} sin preguntar.`,
+        `Con ${itin} a la vista, la celebración de ${nombres} fluye sola.`,
+        `El itinerario de ${nombres} marca ${itin} y cada momento que sigue.`,
+        `El orden de ${nombres} queda claro: ${itin}.`
+      ]
+      : [
+        `El itinerario de ${nombres} ordena la celebración de principio a fin.`,
+        `Cada momento de ${nombres} tiene su hora y su lugar en la invitación.`,
+        `La agenda de ${nombres} queda clara desde el primer toque.`
       ]),
     elegir([
-      colores ? `La paleta ${colores} se mantiene en cada sección y combina con tu decoración.` : `El estilo visual se mantiene idéntico de la portada al mapa.`,
-      colores ? `Los tonos ${colores} visten cada sección, del encabezado al mapa.` : `Cada sección conserva el mismo aire de diseño, sin costuras.`,
-      colores ? `Del encabezado al mapa, el ${colores} acompaña sin invadir.` : `La paleta está dosificada: elegante, nunca recargada.`
-    ]),
-    elegir([
-      itin ? `El programa (${itin}) ordena la noche y nadie se pierde un momento.` : `El itinerario ordena la celebración de principio a fin.`,
-      itinFull ? `Tus invitados saben a qué hora ${itin} sin preguntar.` : `Cada momento tiene su hora y su lugar en la invitación.`,
-      itin ? `Con el programa a la vista — ${itin} — la celebración fluye sola.` : `La agenda queda clara para todos desde el primer toque.`
-    ]),
-    elegir([
-      `Se reenvía con un toque por WhatsApp y abre en cualquier celular.`,
-      `Sin apps ni descargas: el enlace funciona en el teléfono de todos.`,
-      `Un enlace, todos tus invitados: se abre al instante donde lo compartas.`
+      `${nombres} se reenvía por WhatsApp y abre en cualquier celular.`,
+      `Sin apps ni descargas: ${nombres} abre al instante en un enlace.`,
+      `Un solo enlace para todos los invitados de ${nombres}.`,
+      `Comparte ${nombres} por WhatsApp y se abre al instante.`,
+      `${nombres} funciona en cualquier teléfono, sin instalar nada.`,
+      `Reenvía ${nombres} con un toque y abre donde sea.`
     ])
   ];
 
   // Ejemplos de cambios: solo de secciones que este diseño tiene o que se
   // pueden agregar. Nada de música ni de vestimenta si el diseño no las trae.
+  const deNombre = ` de ${nombres}`;
   const ejemplos = [
     elegir([
-      colores ? `Crea una cuenta regresiva con los tonos ${colores} más marcados.` : `Haz la cuenta regresiva más llamativa con el mismo estilo.`,
-      colores ? `Una cuenta regresiva donde el ${colores} brille más.` : `Rediseña la cuenta regresiva con más detalle.`
+      colores ? `Crea una cuenta regresiva${deNombre} con los tonos ${colores} más marcados.` : `Haz la cuenta regresiva${deNombre} más llamativa con el mismo estilo.`,
+      colores ? `Una cuenta regresiva${deNombre} donde el ${colores} brille más.` : `Rediseña la cuenta regresiva${deNombre} con más detalle.`
     ]),
-    colores ? `Haz el botón de confirmación en ${colores}.` : 'Haz el botón de confirmación más elegante.',
+    colores ? `Haz el botón de confirmación${deNombre} en ${colores}.` : `Haz el botón de confirmación${deNombre} más elegante.`,
     elegir(
       t.tipo === 'estilo'
         ? [`Agrega una galería ${t.f} con el mismo diseño.`, `Una galería de fotos estilo ${t.m}.`]
         : t.tipo === 'tema'
           ? [`Agrega una galería ${t.corto}.`, `Una galería que siga el ${t.de}.`]
-          : [`Agrega una galería de fotos más grande.`, `Galería de fotos con el mismo diseño.`]
+          : [`Agrega una galería de fotos${deNombre} más grande.`, `Galería de fotos${deNombre} con el mismo diseño.`]
     ),
     ...(tiene('vestimenta')
       ? [elegir([
-        colores ? `Cambia el código de vestimenta a otro tono ${colores}.` : `Actualiza el código de vestimenta con otro tono de la paleta.`,
-        colores ? `Ajusta la vestimenta a los tonos ${colores}.` : `Renueva el código de vestimenta con este estilo.`
+        colores ? `Cambia el código de vestimenta${deNombre} a otro tono ${colores}.` : `Actualiza el código de vestimenta${deNombre} con otro tono de la paleta.`,
+        colores ? `Ajusta la vestimenta${deNombre} a los tonos ${colores}.` : `Renueva el código de vestimenta${deNombre} con este estilo.`
       ])]
       : []),
-    colores ? `Agrega la mesa de regalos en ${colores}.` : 'Agrega la mesa de regalos con el mismo diseño.'
+    colores ? `Agrega la mesa de regalos${deNombre} en ${colores}.` : `Agrega la mesa de regalos${deNombre} con el mismo diseño.`
   ];
 
   // Lo que dice la foto del héroe (su texto alternativo y los datos para
@@ -688,14 +777,15 @@ const TEMA_EN = {
   bosque: 'enchanted-forest', estrellada: 'starry-night', invierno: 'winter', carnaval: 'carnival',
   tropical: 'tropical', vinedo: 'vineyard', prisma: 'prism', acuarela: 'watercolor', boho: 'boho',
   galaxia: 'galaxy', gatsby: 'gatsby', gotico: 'gothic', cenicienta: 'fairytale', cerezos: 'cherry-blossom',
-  'bajo-el-mar': 'under-the-sea', aurum: 'aurum', neon: 'neon', orbita: 'orbit'
+  'bajo-el-mar': 'under-the-sea', aurum: 'aurum', neon: 'neon', orbita: 'orbit',
+  'mariposas-noche': 'butterfly-garden'
 };
 const COLOR_EN = {
   negro: 'black', dorado: 'gold', blanco: 'white', rosa: 'pink', purpura: 'purple', púrpura: 'purple',
   gris: 'gray', azul: 'blue', rojo: 'red', verde: 'green', beige: 'beige', plateado: 'silver',
   champagne: 'champagne', coral: 'coral', amarillo: 'yellow', naranja: 'orange', lavanda: 'lavender',
   celeste: 'sky-blue', turquesa: 'turquoise', fucsia: 'fuchsia', vino: 'wine', marfil: 'ivory',
-  marino: 'navy', terracota: 'terracotta', bronce: 'bronze', cobre: 'copper'
+  marino: 'navy', terracota: 'terracotta', bronce: 'bronze', cobre: 'copper', oliva: 'olive'
 };
 /** La dirección en inglés del diseño: /<evento-en>/<tema-en>-<evento>-invitation-<colores-en>. */
 export function slugEnDesdePerfil(p) {
@@ -771,7 +861,8 @@ const PALABRAS_DE_BODA = /nuestra boda|nuestro matrimonio|los novios|el novio|la
 const PALABRAS_DE_XV = /mis xv años|mis quince años|mis quince|quinceañera|chambelanes?|quince años|fiesta de quince/g;
 const OTROS_DISENOS = [
   { clave: 'paris', re: /par[ií]s/, nombre: 'Luces de París' },
-  { clave: 'metamorfosis', re: /mariposas/, nombre: 'Mariposas' },
+  { clave: 'metamorfosis', re: /mariposas/, nombre: 'Mariposas', salvo: ['mariposas-noche'] },
+  { clave: 'mariposas-noche', re: /jard[ií]n de mariposas/, nombre: 'Jardín de mariposas', salvo: ['metamorfosis'] },
   { clave: 'bosque', re: /bosque encantado/, nombre: 'Bosque encantado' },
   { clave: 'estrellada', re: /noche estrellada/, nombre: 'Noche estrellada' },
   { clave: 'cerezos', re: /cerezos/, nombre: 'Cerezos en flor' },
@@ -798,7 +889,7 @@ export function avisosDeDemo(html, perfil) {
   // La demo se muestra a clientes de habla hispana: una portada en inglés no sirve.
   const ingles = hallar(/our wedding|save the date|the wedding of|\bbride\b|\bgroom\b|dear family and friends|join us (?:to|for) celebrate|we're getting married/gi);
   if (ingles.length) avisos.push({ tipo: 'ingles', palabras: ingles, mensaje: `La demo trae textos en inglés: ${ingles.map((x) => `«${x}»`).join(', ')}.` });
-  const otros = OTROS_DISENOS.filter((d) => d.clave !== tema && d.re.test(texto)).map((d) => d.nombre);
+  const otros = OTROS_DISENOS.filter((d) => d.clave !== tema && !(d.salvo || []).includes(tema) && d.re.test(texto)).map((d) => d.nombre);
   if (otros.length) avisos.push({ tipo: 'otro-diseno', disenos: otros, mensaje: `La demo menciona otro diseño: ${otros.map((n) => `«${n}»`).join(', ')}.` });
   return avisos;
 }
@@ -812,6 +903,8 @@ export const perfilAlDia = (guardado, huella) => !!(guardado && guardado.event &
 
 // Lo que delata una frase de muestra: nombres o datos inventados, fechas, direcciones.
 const esDeMuestra = (t) => /\bnombre\b|\bapellido\b|\bcp\b|\d|ubicaci[oó]n del evento|direcci[oó]n/.test(t);
+// Frases de relleno del rack que no dicen nada propio del diseño.
+const esRelleno = (t) => /^(?:texto gen[eé]rico|texto de ejemplo|indicaci[oó]n breve|informaci[oó]n breve|notas [uú]tiles|notas para disfrutar|datos [uú]tiles para llegar|peque[ñn]as notas|algunas notas|si deseas tener un detalle|queremos preparar|tu presencia har[aá]|tu respuesta nos ayuda)/i.test(t);
 // Texto en inglés (la demo se muestra a clientes de habla hispana).
 const EN_INGLES = /our wedding|save the date|the wedding of|\bbride\b|\bgroom\b|dear family and friends|join us (?:to|for) celebrate|we're getting married|\b(?:the|and|with|you|your|love|day|night|party|please)\b/;
 
@@ -827,11 +920,11 @@ export function frasesParaCitar(p) {
   const todas = [...frasesDelDiseno(p), ...((p && p.voz) || [])];
   const buenas = todas.filter((f) => {
     const texto = ` ${norm(f).toLowerCase()} `;
-    if ((String(f).match(/[A-Za-zÁÉÍÓÚáéíóúñÑüÜ]+/g) || []).length < 5 || esDeMuestra(norm(f).toLowerCase())) return false;
+    if ((String(f).match(/[A-Za-zÁÉÍÓÚáéíóúñÑüÜ]+/g) || []).length < 5 || esDeMuestra(norm(f).toLowerCase()) || esRelleno(norm(f))) return false;
     if (EN_INGLES.test(texto)) return false;
     if (ev && ev !== 'boda' && texto.match(PALABRAS_DE_BODA)) return false;
     if (ev && ev !== 'xv-anos' && texto.match(PALABRAS_DE_XV)) return false;
-    return !OTROS_DISENOS.some((d) => d.clave !== tema && d.re.test(texto));
+    return !OTROS_DISENOS.some((d) => d.clave !== tema && !(d.salvo || []).includes(tema) && d.re.test(texto));
   });
-  return [...new Set(buenas)].slice(0, 4);
+  return [...new Set(buenas)].slice(0, 6);
 }

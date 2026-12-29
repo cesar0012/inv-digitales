@@ -59,6 +59,30 @@ export const DEMO_PALETTES = [
   { id: 'rosa18', label: 'Rosa 18', vars: { '--primary-color': '#d16a8a', '--secondary-color': '#eda7bc', '--accent-color': '#fbe3ec', '--bg-color': '#fdf3f6', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(209,106,138,.24)', '--text-color': '#4d3038' } },
   { id: 'negooro60', label: 'Negro y Oro 60', vars: { '--primary-color': '#d4af5f', '--secondary-color': '#a8873f', '--accent-color': '#f0d998', '--bg-color': '#12100c', '--surface-color': '#1d1812', '--surface-border-color': 'rgba(212,175,95,.4)', '--text-color': '#f0e8d8' } },
   { id: 'confeti25', label: 'Confeti Dorado 25', vars: { '--primary-color': '#e8b341', '--secondary-color': '#d98e4a', '--accent-color': '#fff3cf', '--bg-color': '#2a1a33', '--surface-color': '#3a2447', '--surface-border-color': 'rgba(232,179,65,.4)', '--text-color': '#fbf4e4' } },
+  { id: 'prisma', label: 'Prisma', vars: { '--primary-color': '#2f2f2f', '--secondary-color': '#8c8c8c', '--accent-color': '#555555', '--bg-color': '#f2f2f2', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(47,47,47,.22)', '--text-color': '#1f1f1f' } },
+  { id: 'orbita', label: 'Órbita', vars: { '--primary-color': '#2f2f2f', '--secondary-color': '#8c8c8c', '--accent-color': '#555555', '--bg-color': '#f2f2f2', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(47,47,47,.22)', '--text-color': '#1f1f1f' } },
+  { id: 'metamorfosis', label: 'Mariposas', vars: { '--primary-color': '#f2a9cf', '--secondary-color': '#8fd0f5', '--accent-color': '#e5c07e', '--bg-color': '#1a0e26', '--surface-color': '#2a1b3d', '--surface-border-color': 'rgba(242,169,207,.34)', '--text-color': '#faf2fb' } },
+  { id: 'paris', label: 'Luces de París', vars: { '--primary-color': '#f0c4c0', '--secondary-color': '#8a6e78', '--accent-color': '#d4af6a', '--bg-color': '#0d0b10', '--surface-color': '#1d1a24', '--surface-border-color': 'rgba(240,196,192,.28)', '--text-color': '#f8eee8' } },
+  { id: 'vaquera', label: 'Vaquera', vars: { '--primary-color': '#c99a3e', '--secondary-color': '#7a4a2a', '--accent-color': '#a3302a', '--bg-color': '#24140c', '--surface-color': '#332015', '--surface-border-color': 'rgba(201,154,62,.35)', '--text-color': '#f4e7cf' } },
+  { id: 'elegancia', label: 'Elegancia clásica', vars: { '--primary-color': '#b76e79', '--secondary-color': '#8a837f', '--accent-color': '#e4c6ba', '--bg-color': '#ffffff', '--surface-color': '#f7f3f0', '--surface-border-color': 'rgba(183,110,121,.25)', '--text-color': '#2b2b2b' } },
+  { id: 'tropical', label: 'Tropical', vars: { '--primary-color': '#1BB3AE', '--secondary-color': '#138A6B', '--accent-color': '#FF7A63', '--bg-color': '#FBF4E8', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(27,179,174,.25)', '--text-color': '#1D5A5E' } },
+  { id: 'gatsby', label: 'Gatsby', vars: { '--primary-color': '#d4af37', '--secondary-color': '#f1d98a', '--accent-color': '#0e7a57', '--bg-color': '#07080a', '--surface-color': '#14161a', '--surface-border-color': 'rgba(212,175,55,.35)', '--text-color': '#f4ecd8' } },
+  { id: 'rustico', label: 'Rústica', vars: { '--primary-color': '#8B9E7C', '--secondary-color': '#9A7350', '--accent-color': '#EDBC68', '--bg-color': '#F3EDE1', '--surface-color': '#fffaf2', '--surface-border-color': 'rgba(139,158,124,.28)', '--text-color': '#3A2B1F' } },
+  { id: 'boho', label: 'Boho', vars: { '--primary-color': '#C2653F', '--secondary-color': '#D7A49A', '--accent-color': '#D29E32', '--bg-color': '#F3E7D7', '--surface-color': '#fffaf2', '--surface-border-color': 'rgba(194,101,63,.26)', '--text-color': '#4A2B1F' } },
+  { id: 'cerezos', label: 'Cerezos en flor', vars: { '--primary-color': '#E7B3BD', '--secondary-color': '#8E6E60', '--accent-color': '#AEB3BC', '--bg-color': '#FAF5F0', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(142,110,96,.24)', '--text-color': '#5A4640' } },
+  { id: 'vinedo', label: 'Viñedo', vars: { '--primary-color': '#6E1F2F', '--secondary-color': '#6B6E3A', '--accent-color': '#A8834A', '--bg-color': '#F3E9D2', '--surface-color': '#fffaf0', '--surface-border-color': 'rgba(110,31,47,.25)', '--text-color': '#2E1B1C' } },
+  { id: 'bosque', label: 'Bosque encantado', vars: { '--primary-color': '#2F7A5A', '--secondary-color': '#7D9A58', '--accent-color': '#C9A447', '--bg-color': '#F3F5EA', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(47,122,90,.26)', '--text-color': '#24483B' } },
+  { id: 'estrellada', label: 'Noche estrellada', vars: { '--primary-color': '#c4ccda', '--secondary-color': '#1d3170', '--accent-color': '#eef3ff', '--bg-color': '#0a1535', '--surface-color': '#12204a', '--surface-border-color': 'rgba(196,204,218,.32)', '--text-color': '#f3f6fd' } },
+  { id: 'galaxia', label: 'Galaxia', vars: { '--primary-color': '#d9b86c', '--secondary-color': '#6c4fa3', '--accent-color': '#c7cedb', '--bg-color': '#0b1030', '--surface-color': '#151c44', '--surface-border-color': 'rgba(217,184,108,.32)', '--text-color': '#efeaf8' } },
+  { id: 'gotico', label: 'Gótica', vars: { '--primary-color': '#7d0f1f', '--secondary-color': '#1f0b10', '--accent-color': '#a3a1aa', '--bg-color': '#0d0809', '--surface-color': '#1a0f12', '--surface-border-color': 'rgba(125,15,31,.45)', '--text-color': '#eee5dd' } },
+  { id: 'mariposas-noche', label: 'Jardín de mariposas', vars: { '--primary-color': '#D6237A', '--secondary-color': '#B79BE4', '--accent-color': '#F6BCD3', '--bg-color': '#FFF4F8', '--surface-color': '#FFFFFF', '--surface-border-color': 'rgba(214,35,122,.24)', '--text-color': '#4B1D40' } },
+  { id: 'acuarela', label: 'Acuarela', vars: { '--primary-color': '#eba48d', '--secondary-color': '#b8a6d9', '--accent-color': '#c49a45', '--bg-color': '#fbf6f0', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(184,166,217,.28)', '--text-color': '#4a3d4f' } },
+  { id: 'bajo-el-mar', label: 'Bajo el mar', vars: { '--primary-color': '#4fd1c5', '--secondary-color': '#1a5f8f', '--accent-color': '#ff8a70', '--bg-color': '#04182b', '--surface-color': '#0a2842', '--surface-border-color': 'rgba(79,209,197,.32)', '--text-color': '#f4eee6' } },
+  { id: 'invierno', label: 'Invierno', vars: { '--primary-color': '#8ecdee', '--secondary-color': '#3c7eae', '--accent-color': '#b9c4cf', '--bg-color': '#eef5fb', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(60,126,174,.24)', '--text-color': '#163450' } },
+  { id: 'aurum', label: 'Aurum', vars: { '--primary-color': '#d2aa58', '--secondary-color': '#7a5c2a', '--accent-color': '#f2e3b4', '--bg-color': '#0b0a0d', '--surface-color': '#17161a', '--surface-border-color': 'rgba(210,170,88,.35)', '--text-color': '#f3eee4' } },
+  { id: 'carnaval', label: 'Carnaval', vars: { '--primary-color': '#9b1028', '--secondary-color': '#4b1a6e', '--accent-color': '#b8862e', '--bg-color': '#14060f', '--surface-color': '#24101c', '--surface-border-color': 'rgba(184,134,46,.34)', '--text-color': '#f3e4c8' } },
+  { id: 'charra', label: 'Charra', vars: { '--primary-color': '#B3122E', '--secondary-color': '#C3C8CE', '--accent-color': '#C9A44C', '--bg-color': '#0F2A1D', '--surface-color': '#173b2a', '--surface-border-color': 'rgba(201,164,76,.34)', '--text-color': '#F6F1E7' } },
+  { id: 'neon', label: 'Neón', vars: { '--primary-color': '#ff2bd6', '--secondary-color': '#19f0ff', '--accent-color': '#f4ff2b', '--bg-color': '#07060c', '--surface-color': '#12101a', '--surface-border-color': 'rgba(255,43,214,.38)', '--text-color': '#fbf4ff' } },
   { id: 'premium', label: 'Vuelo · Paisajes del Cielo', vars: { '--primary-color': '#f4a259', '--secondary-color': '#8fbfdd', '--accent-color': '#e07a5f', '--bg-color': '#16233b', '--surface-color': '#1e2f4d', '--surface-border-color': 'rgba(244,162,89,.35)', '--text-color': '#f6f1e7' } },
   { id: 'neutra', label: 'Neutra (marfil y oro)', vars: { '--primary-color': '#a08a5a', '--secondary-color': '#8a8a8a', '--accent-color': '#efe9dc', '--bg-color': '#faf8f3', '--surface-color': '#ffffff', '--surface-border-color': 'rgba(160,138,90,.25)', '--text-color': '#33302a' } }
 ];
@@ -81,11 +105,13 @@ const sha1 = (s) => createHash('sha1').update(s).digest('hex');
 export function detectDemoSet(files) {
   // 1) Nombre de archivo: ".../set-04-monolavanda/06-detalles.html" o similar
   for (const f of files) {
-    const m = (f.originalname || '').match(/set-(\d+)-([a-z0-9]+)/i);
+    const name = f.originalname || '';
+    const m = name.match(/set-(\d+)-([a-z0-9-]+)/i);
     if (m) {
       const p = DEMO_PALETTES.find((x) => x.id === m[2].toLowerCase());
       if (p) return { paletteId: p.id, source: 'filename' };
     }
+    if (/(?:^|[\\/])premium[\\/]/i.test(name)) return { paletteId: 'premium', source: 'filename' };
   }
   // 2) Hash del contenido contra knowledge_base_modules (module_id sf-<key>-<tipo>)
   try {
@@ -116,7 +142,9 @@ const TIPO_ORDER = [
 ];
 
 function moduleOrderKey(originalname) {
-  const name = (originalname || '').toLowerCase();
+  // Solo el nombre del archivo: la carpeta puede traer "set-25-prisma/" y ese
+  // número no es el orden del módulo.
+  const name = (originalname || '').toLowerCase().split(/[\\/]/).pop();
   // El RSVP cierra la invitación (sugerencia del equipo de revisión).
   if (name.includes('confirmacion')) return { n: 90, kind: 'tipo' };
   const num = name.match(/(\d{1,2})[-_.]/);
@@ -209,7 +237,7 @@ ${body}
 // ---------------------------------------------------------------------------
 // Proceso principal
 // ---------------------------------------------------------------------------
-export async function buildDemoSet({ files, paletteId, provider }) {
+export async function buildDemoSet({ files, paletteId, provider, eventType }) {
   const t0 = Date.now();
   if (!Array.isArray(files) || !files.length) throw new Error('No se recibieron módulos');
 
@@ -245,6 +273,7 @@ export async function buildDemoSet({ files, paletteId, provider }) {
   const img = await processHtmlWithFreeImages(doc, {
     provider: prov,
     agentic: false,
+    eventType,
     pexelsKey: cfg.pexelsKey,
     pollinationsToken: cfg.pollinationsToken
   });
@@ -363,12 +392,12 @@ export function groupsFromServerFolder(relDir) {
 }
 
 /** Ensambla un demo por grupo, secuencialmente (amable con el proveedor). */
-export async function buildDemoSetBatch({ groups, paletteId, provider }) {
+export async function buildDemoSetBatch({ groups, paletteId, provider, eventType }) {
   const results = [];
   for (const g of groups) {
     const t0 = Date.now();
     try {
-      const r = await buildDemoSet({ files: g.files, paletteId, provider });
+      const r = await buildDemoSet({ files: g.files, paletteId, provider, eventType });
       results.push({
         ok: true,
         folder: g.folder,
