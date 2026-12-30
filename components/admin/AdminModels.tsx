@@ -8,13 +8,19 @@ import { NO_SESSION_URL, esDestinoSinSesionProhibido, destinoSinSesionSeguro } f
 type Section = 'html' | 'images' | 'general';
 
 const GEMINI_MODELS = [
-  // Generación HTML — modelos actuales (los de imágenes NO se tocan aquí).
-  { id: 'gemini-3.8-flash', name: 'Gemini Flash 3.8', provider: 'Google' },
-  { id: 'gemini-3.8-pro', name: 'Gemini 3.8 Pro', provider: 'Google' },
-  { id: 'gemini-3.8-flash-lite', name: 'Gemini Flash 3.8 Lite', provider: 'Google' },
-  { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', provider: 'Google' },
-  { id: 'gemini-3-flash-preview', name: 'Gemini 3 Flash', provider: 'Google' },
-  { id: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite', provider: 'Google' },
+  // Generación HTML y visión — cartelera actual (Gemini 4 / Gemini 3).
+  // Los modelos de imágenes se eligen en la pestaña "Imágenes IA".
+  { id: 'gemini-helium', name: 'Gemini Helium (recomendado)', provider: 'Google · Gemini 4' },
+  { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', provider: 'Google · Gemini 4' },
+  { id: 'gemini-4-neon', name: 'Gemini 4 Neon', provider: 'Google · Gemini 4' },
+  { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', provider: 'Google · Gemini 4' },
+  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'Google · Gemini 3' },
+  { id: 'gemini-3.8-pro', name: 'Gemini 3.8 Pro', provider: 'Google · Gemini 3' },
+  { id: 'gemini-3.8-flash-lite', name: 'Gemini 3.8 Flash Lite', provider: 'Google · Gemini 3' },
+  { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', provider: 'Google · Gemini 3' },
+  { id: 'gemini-3-flash-preview', name: 'Gemini 3 Flash', provider: 'Google · Gemini 3' },
+  { id: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite', provider: 'Google · Gemini 3' },
+  { id: 'gemini-flash-latest', name: 'Gemini Flash (alias estable)', provider: 'Google · alias' },
 ];
 
 export const AdminModels: React.FC = () => {
@@ -23,7 +29,7 @@ export const AdminModels: React.FC = () => {
   
   // HTML Config - solo Gemini
   const [htmlGoogleApiKey, setHtmlGoogleApiKey] = useState('');
-  const [htmlGoogleModel, setHtmlGoogleModel] = useState('gemini-3.1-pro-preview');
+  const [htmlGoogleModel, setHtmlGoogleModel] = useState('gemini-helium');
   
   // Image Config
   const [imageModel, setImageModel] = useState<AIModel['id']>('gemini-3.1-flash-image-preview');
@@ -71,7 +77,7 @@ const loadConfig = async () => {
       const config = await getAdminConfig();
       setHtmlGoogleApiKey(config.html_google_api_key || '');
       setHasGoogleApiKey(config.has_google_api_key || false);
-      setHtmlGoogleModel(config.html_google_model || 'gemini-3.1-pro-preview');
+      setHtmlGoogleModel(config.html_google_model || 'gemini-helium');
       setImageModel(config.image_model);
       setImageApiKey(config.image_api_key);
       setImageProvider(config.image_provider || 'gemini');
@@ -223,7 +229,7 @@ const handleSave = async () => {
         html_provider: 'gemini',
         html_base_url: 'https://generativelanguage.googleapis.com',
         html_api_key: '',
-        html_model: 'gemini-3.1-pro-preview',
+        html_model: 'gemini-helium',
         html_google_api_key: googleApiKey,
         html_google_model: finalModel,
         use_agent_orchestrator: useAgentOrchestrator,
@@ -253,11 +259,14 @@ const handleSave = async () => {
       <div className="bg-purple-50 border border-purple-200 rounded-xl p-4">
         <p className="text-sm text-purple-700 flex items-center gap-2">
           <Bot className="w-4 h-4" />
-          Proveedor activo: <strong>Google Gemini</strong>
+          Proveedor activo: <strong>Google Gemini</strong> · Generación <strong>desde cero</strong> activa
+        </p>
+        <p className="text-xs text-purple-600 mt-1">
+          Las invitaciones de los usuarios se diseñan desde cero con el modelo elegido (Helium por defecto y fallback automático) y la imagen de concepto opcional se analiza con visión. El rack modular y las plantillas RAG quedan solo para catálogo/admin.
         </p>
       </div>
 
-      {/* Agent Orchestrator Toggle */}
+      {/* Agent Orchestrator Toggle (flujos heredados: catálogo/admin) */}
       <div className="bg-gradient-to-r from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-4">
         <label className="flex items-center justify-between cursor-pointer">
           <div className="flex items-center gap-3">
@@ -265,8 +274,8 @@ const handleSave = async () => {
               <Bot className="w-5 h-5 text-indigo-600" />
             </div>
             <div>
-              <p className="font-medium text-gray-800">Sistema de Agentes IA</p>
-              <p className="text-xs text-gray-500">Usa el orquestador de agentes para generar invitaciones más diversas y personalizadas</p>
+              <p className="font-medium text-gray-800">Sistema de Agentes IA (heredado · solo catálogo/admin)</p>
+              <p className="text-xs text-gray-500">Flujo anterior del rack; ya no se usa al generar invitaciones de usuarios.</p>
             </div>
           </div>
           <div className="relative">
@@ -289,8 +298,8 @@ const handleSave = async () => {
               <Settings className="w-5 h-5 text-emerald-600" />
             </div>
             <div>
-              <p className="font-medium text-gray-800">Plantillas RAG</p>
-              <p className="text-xs text-gray-500">Usa templates HTML existentes como base para adaptar y amplificar invitaciones automáticamente</p>
+              <p className="font-medium text-gray-800">Plantillas RAG (heredado · solo catálogo/admin)</p>
+              <p className="text-xs text-gray-500">Flujo anterior de templates; la generación de usuarios ya no adapta plantillas del catálogo.</p>
             </div>
           </div>
           <div className="relative">

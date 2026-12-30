@@ -388,7 +388,11 @@ function writePortada(root, ctx) {
   const labels = ctx.pack.labels || {};
   const novia = firstByKey(root, /^portada-(?:nombre-)?(novia|1|uno)$/, { leaf: true });
   const novio = firstByKey(root, /^portada-(?:nombre-)?(novio|2|dos)$/, { leaf: true });
-  if (novia && novio) {
+  const conservarDemo = !!ctx.keepDemo && !names.length;
+  if (conservarDemo) {
+    // En la vista previa desde cero el usuario todavía no escribió nombres:
+    // se queda el contenido demo completo de la portada.
+  } else if (novia && novio) {
     setText(novia, names[0] || '');
     if (names[1]) setText(novio, names[1]);
     else {
@@ -406,7 +410,7 @@ function writePortada(root, ctx) {
     if (target) setText(target, joinNames(names));
   }
   const fechaEl = firstByKey(root, /^portada-fecha$/);
-  if (fechaEl) {
+  if (fechaEl && (ctx.data.fecha || !ctx.keepDemo)) {
     const long = formatDateLong(ctx.data.fecha);
     const time = fechaEl.tagName === 'TIME' ? fechaEl : fechaEl.querySelector('time');
     if (time && ctx.isoDateTime) time.setAttribute('datetime', ctx.isoDateTime);
@@ -422,7 +426,7 @@ function writePortada(root, ctx) {
   if (lugarEl) {
     const first = (ctx.data.ubicaciones || [])[0];
     if (first) setText(lugarEl, first.lugar);
-    else remove(lugarEl);
+    else if (!ctx.keepDemo) remove(lugarEl);
   }
 }
 
@@ -435,7 +439,7 @@ function writeCountdown(root, ctx) {
     });
   }
   const fechaEl = firstByKey(root, /^countdown-(fecha|event-date)$/, { leaf: true });
-  if (fechaEl) setText(fechaEl, formatDateLong(ctx.data.fecha) + (ctx.data.hora ? ` · ${formatTime(ctx.data.hora)}` : ''));
+  if (fechaEl && (ctx.data.fecha || !ctx.keepDemo)) setText(fechaEl, formatDateLong(ctx.data.fecha) + (ctx.data.hora ? ` · ${formatTime(ctx.data.hora)}` : ''));
 }
 
 const PADRES_SLOT = /^padres-(?:(?:[a-z0-9]+-)*(?:nombre|nombres|padre|madre|papa|mama)(?:-[a-z0-9]+)*|[a-z]-\d+)$/;
@@ -779,10 +783,15 @@ function writeUbicacion(root, ctx, item) {
 function writeVestimenta(root, ctx) {
   const code = norm(ctx.data.codigo_vestimenta);
   const nota = norm(ctx.data.vestimenta_nota);
-  if (!code) return false;
+  if (!code && !(ctx.keepDemo && nota)) return false;
   const codeEl = firstByKey(root, /^vestimenta-codigo$/, { leaf: true });
   const textEl = firstByKey(root, /^vestimenta-texto$/, { leaf: true });
   const notaEl = firstByKey(root, /^vestimenta-nota$/, { leaf: true });
+  if (!code && nota) {
+    if (textEl) setText(textEl, nota);
+    else if (notaEl) setText(notaEl, nota);
+    return true;
+  }
   const templateCode = codeEl ? norm(codeEl.textContent) : '';
   if (codeEl) {
     setText(codeEl, code);
@@ -951,6 +960,14 @@ function writeConfirmacion(root, ctx) {
   const texto = firstByKey(root, /^confirmacion-texto$/, { leaf: true });
   const extra = ctx.data.solo_adultos && labels.adultsOnly ? ` ${labels.adultsOnly}.` : '';
   if (texto) setText(texto, (labels.rsvpInfo || '') + extra);
+  // Desde cero: sin fecha límite capturada se conserva la fecha demo del HTML
+  // (la invitación base ya está completa); no se borra la frase.
+  if (ctx.keepDemo && !ctx.data.fecha_limite) {
+    root.querySelectorAll('a[href]').forEach((a) => {
+      if (/wa\.me|whatsapp|mailto:|tel:|#/.test(a.getAttribute('href') || '')) remove(a);
+    });
+    return true;
+  }
   const plazo = ctx.data.fecha_limite ? template(labels.rsvpDeadline || 'Confirma antes del {fecha}', { fecha: formatDateShort(ctx.data.fecha_limite) }) : '';
   const limite = firstByKey(root, /^confirmacion-fecha-limite$/, { leaf: true });
   if (limite) {

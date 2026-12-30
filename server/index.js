@@ -17,6 +17,7 @@ import { analyzeTemplate, validateTemplate, REQUIRED_TAGS } from './ragValidator
 import { DEFAULT_PUBLIC_URL } from './ssr/catalogo-ssr.js';
 import { leerDatosWeb, traeDatosWeb, llenarDatosWeb } from './ssr/sitePlans.js';
 import { moduleMetadataUnicos } from './composer/ids.js';
+import { DEFAULT_TEXT_MODEL, DEFAULT_IMAGE_MODEL } from './modelCatalog.js';
 import { aplicarPaletaVestimentaADocumento, parsearPaleta } from '../shared/vestimentaPaleta.js';
 import { startBatch, getBatchStatus, requestStop } from './moduleGeneratorBatch.js';
 import demoSetRoutes from './demoSetRoutes.js'; // Demo de sets sin IA (proceso independiente)
@@ -3472,9 +3473,9 @@ app.get('/api/admin/config', adminMiddleware, (req, res) => {
       html_model: 'gpt-4o',
       html_google_api_key: '',
       has_google_api_key: false,
-      html_google_model: 'gemini-flash-latest',
+      html_google_model: DEFAULT_TEXT_MODEL,
       image_provider: 'gemini',
-      image_model: 'gemini-3.1-flash-image-preview',
+      image_model: DEFAULT_IMAGE_MODEL,
       image_api_key: '',
       login_page_url: NO_SESSION_URL,
 use_agent_orchestrator: true,
@@ -3493,9 +3494,9 @@ use_rag_templates: true,
     html_model: config.html_model || 'gpt-4o',
     html_google_api_key: '', // No exponer
     has_google_api_key: !!config.html_google_api_key,
-    html_google_model: config.html_google_model || 'gemini-flash-latest',
+    html_google_model: config.html_google_model || DEFAULT_TEXT_MODEL,
     image_provider: config.image_provider || 'gemini',
-    image_model: config.image_model || 'gemini-3.1-flash-image-preview',
+    image_model: config.image_model || DEFAULT_IMAGE_MODEL,
     image_api_key: '', // No exponer
     // Nunca una página de administración: ver noSessionRedirect.js
     login_page_url: destinoSinSesionSeguro(config.login_page_url, getPublicUrl()),
@@ -5276,7 +5277,7 @@ const processGeminiImages = async (html, imageApiKey, imageModel, imageProvider 
     const prompt = `IMPORTANT: Create a beautiful photograph with a COMPLETE BACKGROUND (no transparent backgrounds, no floating elements, no stickers, no isolated objects). The image must have a full scene that can be used as-is. Description: ${promptText}`;
     console.log('Generando imagen:', prompt.substring(0, 60) + '...');
     
-    const effectiveModel = imageModel && imageModel.includes('flash') ? imageModel : 'gemini-3.1-flash-image-preview';
+    const effectiveModel = (imageModel && String(imageModel).trim()) || 'gemini-3.1-flash-image-preview';
     const result = await generateImageWithNanoBanana(
       prompt,
       imageApiKey,
@@ -5366,9 +5367,11 @@ app.post('/api/iterate-module', authMiddleware, async (req, res) => {
     let promptText = '';
     if (mode === 'add') {
       promptText = `You are generating ONE HTML module for a digital invitation.
-Generate ONLY the module's HTML (a single <section> or <div> wrapper). Do NOT include <html>, <head>, <body>, or <script> tags.
-Use Tailwind CSS classes. Include data-gemini-id="[modulename]-[element]" attributes on all editable elements (text, images, iframes).
-Match the event context and use Tailwind only. Return raw HTML only, no markdown.
+Generate ONLY the module's HTML (a single <section> or <div> wrapper). Do NOT include <html>, <head>, or <body>.
+The invitation uses hand-written CSS (not Tailwind): include a scoped <style> inside your module with a unique class prefix, matching the current invitation's fonts, spacing, ornaments and CSS variables (var(--primary-color), var(--secondary-color), var(--font-base), var(--font-heading), etc.). If the current invitation sample uses Tailwind classes, you may use the same classes instead.
+You may include a small inline <script> IIFE only if the module truly needs interactivity; keep it valid and self-contained.
+Include data-gemini-id="[modulename]-[element]" attributes on all editable elements (text, images, iframes); do not reuse ids from the existing invitation.
+Match the event context. Return raw HTML only, no markdown.
 
 Event type: ${evt}
 Theme: ${theme}
@@ -5380,9 +5383,9 @@ Module to generate: ${iterationDescription}`;
     } else {
       promptText = `You are modifying ONE HTML module of a digital invitation.
 Apply the requested changes to the module HTML below.
-CRITICAL: Keep ALL existing data-gemini-id attributes EXACTLY intact. Do not remove, rename, or add new data-gemini-id attributes.
-Use Tailwind CSS only. You may change classes, inline styles, colors, and layout. Do NOT change font-family values.
-Return ONLY the modified module HTML, no markdown, no <html>/<head>/<body> tags.
+CRITICAL: Keep ALL existing data-gemini-id and memory_key attributes EXACTLY intact. Do not remove, rename, or add new data-gemini-id attributes.
+Keep the invitation's styling approach: if the module uses a <style> block, update/extend it (scoped with the same prefix); if it uses Tailwind classes, keep Tailwind. You may change CSS, inline styles, colors and layout, but preserve CSS variables (var(--primary-color), var(--secondary-color)) and do NOT change font-family values.
+Return ONLY the modified module HTML (including its <style> and any <script> if present), no markdown, no <html>/<head>/<body> tags.
 
 Changes requested: ${iterationDescription}
 
@@ -5430,33 +5433,18 @@ Prefer the same CSS variables / color tokens the sample uses (for example var(--
       promptText += `\n\n===== LANGUAGE (MANDATORY) =====\nThe invitation is written in ENGLISH. Write every visible text of the module (titles, labels, button texts, sample names, image alt texts) in natural English. The "Changes requested" or "Module to generate" description may be written in Spanish: it is only the instruction; the module itself goes in English.\n===== END LANGUAGE =====`;
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: promptText }] }],
-        generationConfig: {
-          temperature: 0.7,
-          topP: 0.9,
-          topK: 40,
-          maxOutputTokens: 65536
-        }
-      })
+    const { callGeminiWithFallback } = await import('./fromScratchService.js');
+    const { TEXT_MODEL_FALLBACKS, DEFAULT_TEXT_MODEL } = await import('./modelCatalog.js');
+    const iterResult = await callGeminiWithFallback({
+      apiKey,
+      configuredModel: model || DEFAULT_TEXT_MODEL,
+      fallbacks: TEXT_MODEL_FALLBACKS,
+      promptText,
+      temperature: 0.7,
+      maxOutputTokens: 65536,
+      label: 'iteración'
     });
-
-    if (!response.ok) {
-      const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.error?.message || `Gemini HTTP ${response.status}`);
-    }
-
-    const data = await response.json();
-    const allParts = data.candidates?.[0]?.content?.parts || [];
-    const contentParts = allParts.filter((p) => p?.text && !p?.thought);
-    const generatedText = contentParts.map((p) => p.text).join('\n');
+    const generatedText = iterResult.text;
 
     if (!generatedText || generatedText.trim().length < 20) {
       throw new Error('Gemini devolvió una respuesta vacía.');
@@ -5523,7 +5511,7 @@ Prefer the same CSS variables / color tokens the sample uses (for example var(--
 
 app.post('/api/generate-html', authMiddleware, async (req, res) => {
   try {
-    const { prompt, attachments, editorConfig, imageFiles, promptInstruction, purchaseId } = req.body;
+    const { prompt, attachments, editorConfig, imageFiles, purchaseId } = req.body;
     const userId = ensureUserInDB(req.user);
 
     if (!purchaseId) {
@@ -5547,13 +5535,6 @@ app.post('/api/generate-html', authMiddleware, async (req, res) => {
     const hasRsvp = planConfigRow?.has_rsvp === 1;
     console.log('📋 Plan RSVP:', hasRsvp ? 'HABILITADO' : 'DESHABILITADO', '| plan_slug:', plan.plan_slug);
 
-    let rsvpInstruction = '';
-    if (hasRsvp) {
-      rsvpInstruction = `\n\n===== RSVP / CONFIRMACION MODULE (MANDATORY) =====\nYou MUST include a "confirmacion" (RSVP) module in this invitation. This module MUST be purely INFORMATIONAL — do NOT include any form, button, or interactive element for confirming attendance. The module MUST contain a message similar to: "Si estás invitado a este evento, por favor revisa tu correo, SMS o WhatsApp donde recibirás un enlace único que te permitirá confirmar tu asistencia." Style it as a distinct section with data-gemini-id="confirmacion-texto" on the main text element. Use data-gemini-id prefix "confirmacion-" for all elements in this section. ===== END RSVP MODULE =====`;
-    } else {
-      rsvpInstruction = `\n\n===== RSVP / CONFIRMACION MODULE (FORBIDDEN) =====\nYou MUST NOT include any "confirmacion", RSVP, or attendance confirmation module/section in this invitation. Do NOT add any section about confirming attendance. ===== END RSVP FORBIDDEN =====`;
-    }
-    
     // Obtener configuración actual
     const configStmt = db.prepare('SELECT * FROM admin_config WHERE id = 1');
     const config = configStmt.get();
@@ -5570,56 +5551,6 @@ app.post('/api/generate-html', authMiddleware, async (req, res) => {
     console.log('html_google_model:', config.html_google_model);
     console.log('==========================');
     
-    let htmlResult = '';
-    const useModularRAG = config.use_modular_rag === 1;
-    const useAgentOrchestrator = config.use_agent_orchestrator === 1;
-    const useRagTemplates = config.use_rag_templates === 1;
-    console.log('\ud83e\udde9 Modular RAG:', useModularRAG ? 'ACTIVADO' : 'DESACTIVADO');
-    console.log('\ud83e\ud916 Agent Orchestrator:', useAgentOrchestrator ? 'ACTIVADO' : 'DESACTIVADO');
-    console.log('\ud83d\udcc4 RAG Templates:', useRagTemplates ? 'ACTIVADO' : 'DESACTIVADO');
-
-    // ===== RAG VISUAL (rack de imágenes) — método ALTERNO del administrador =====
-    // Solo actúa si el admin lo activó Y el modelo pasó el test de visión.
-    // Si la imagen de referencia no se resuelve o la generación falla, se cae
-    // al flujo modular/orchestrator existente SIN interrumpir al usuario.
-    if (config.visual_rack_enabled === 1 && config.visual_rack_vision_verified === 1) {
-      try {
-        const reference = await visualRack.resolveVisualReference({
-          referenceId: editorConfig?.visualReferenceId || null,
-          attachments: Array.isArray(attachments) ? attachments : []
-        });
-        if (reference) {
-          console.log('\ud83d\udcf7 [VISUAL] RAG Visual ACTIVO: generando desde imagen de referencia...');
-          const visualResult = await visualRack.generateVisualInvitation({
-            config,
-            editorConfig: editorConfig || {},
-            prompt,
-            reference,
-            userId,
-            hasRsvp
-          });
-          if (visualResult?.html) {
-            htmlResult = visualResult.html;
-          }
-        } else {
-          console.log('\u26a0\ufe0f [VISUAL] Sin imagen de referencia disponible; usando flujo modular.');
-        }
-      } catch (visualError) {
-        console.error('\u26a0\ufe0f [VISUAL] RAG Visual fall\u00f3, cayendo al flujo modular:', visualError.message);
-        htmlResult = '';
-      }
-    }
-
-    // DEBUG: Ver qué API key se usa realmente
-    console.log('===== DEBUG API KEY =====');
-    console.log('Config from DB:', config.html_google_api_key ? 'API key configurada' : 'NO HAY');
-    console.log('======================');
-
-    // ===== PROVEEDORES DE IMÁGENES GRATUITOS (proceso independiente) =====
-    // Si el admin activó un proveedor gratuito, la orquestación corre en modo
-    // loremflickr (Nano Banana NUNCA se invoca) y las imágenes las resuelve
-    // freeImageService tras la generación. Con 'none' este bloque es un no-op
-    // y el flujo original queda byte a byte igual.
     const freeImageCfg = config.free_image_provider && config.free_image_provider !== 'none' ? {
       provider: config.free_image_provider,
       agentic: config.free_image_agentic !== 0,
@@ -5627,128 +5558,42 @@ app.post('/api/generate-html', authMiddleware, async (req, res) => {
       pollinationsToken: config.free_image_pollinations_token || ''
     } : null;
 
-    if (config.html_google_api_key) {
-	const geminiOptions = {
-        eventType: editorConfig?.eventType,
-        theme: editorConfig?.theme,
-        primaryColor: editorConfig?.primaryColor,
-        secondaryColor: editorConfig?.secondaryColor,
-        visualStyle: editorConfig?.visualStyle,
-        mood: editorConfig?.mood,
-        eventDate: editorConfig?.eventDate,
-        eventTime: editorConfig?.eventTime,
-        eventDetails: editorConfig?.eventDetails,
-        // Tipografía: SIEMPRE desde la configuración del admin (Google Fonts
-        // global para textos y títulos). El usuario final ya no la elige en
-        // el generador; podrá cambiarla después desde el editor.
-        ...(config.default_font_base ? { fontBase: config.default_font_base } : {}),
-        ...(config.default_font_heading ? { fontHeading: config.default_font_heading } : {}),
-        imageFiles: imageFiles || [],
-        promptInstruction: (promptInstruction || '') + rsvpInstruction,
-        imageApiKey: config.image_api_key || '',
-        imageModel: config.image_model || 'gemini-3.1-flash-image-preview',
-        // Con proveedor gratuito activo la orquestación corre en modo loremflickr:
-        // resolvePlaceholders/ensureRequiredImages devuelven sin tocar Nano Banana
-        // y los placeholders quedan como URLs loremflickr para freeImageService.
-        imageProvider: freeImageCfg ? 'loremflickr' : (config.image_provider || 'gemini'),
-        userId: userId, // Pasar userId para tracking de uso RAG
-        useRagTemplates: useRagTemplates,
-        hasRsvp: hasRsvp
-      };
-
-      const attachmentsForGemini = Array.isArray(attachments) ? attachments : [];
-
-      // Flujo de generación con prioridad: RAG Visual (si produjo HTML) > Modular RAG > Agent Orchestrator > generateWithGemini directo
-      // - RAG Visual: ya se ejecutó arriba si el admin lo activó; si falló, htmlResult viene vacío.
-      // - Modular RAG: orquestación modular (select/adapt/assemble de módulos) - runModularOrchestration
-      //   tiene fallback interno a runOrchestration si no encuentra módulos en la KB.
-      // - Agent Orchestrator: orquestación tradicional.
-      // - generateWithGemini: generación directa sin orquestación.
-      if (!htmlResult && useModularRAG) {
-        try {
-          console.log('\ud83e\udde9 [MODULAR] Iniciando runModularOrchestration...');
-          const { runModularOrchestration } = await import('./agentOrchestrator.js');
-          htmlResult = await runModularOrchestration(
-            prompt,
-            config.html_google_api_key,
-            config.html_google_model || 'gemini-flash-latest',
-            geminiOptions,
-            attachmentsForGemini
-          );
-        } catch (modularError) {
-          console.error('\u26a0\ufe0f Modular Orchestrator fall\u00f3:', modularError.message);
-          if (useAgentOrchestrator) {
-            try {
-              console.log('\ud83e\ud916 [FALLBACK] Intentando Agent Orchestrator tradicional...');
-              const { runOrchestration } = await import('./agentOrchestrator.js');
-              htmlResult = await runOrchestration(
-                prompt,
-                config.html_google_api_key,
-                config.html_google_model || 'gemini-flash-latest',
-                geminiOptions,
-                attachmentsForGemini
-              );
-            } catch (orchestratorError) {
-              console.error('\u26a0\ufe0f Agent Orchestrator tambi\u00e9n fall\u00f3, usando generateWithGemini:', orchestratorError.message);
-              const { generateWithGemini } = await import('./geminiService.js');
-              htmlResult = await generateWithGemini(
-                prompt,
-                config.html_google_api_key,
-                config.html_google_model || 'gemini-flash-latest',
-                geminiOptions,
-                attachmentsForGemini
-              );
-            }
-          } else {
-            console.log('\ud83d\udcbb [FALLBACK] Sin Agent Orchestrator, usando generateWithGemini directo...');
-            const { generateWithGemini } = await import('./geminiService.js');
-            htmlResult = await generateWithGemini(
-              prompt,
-              config.html_google_api_key,
-              config.html_google_model || 'gemini-flash-latest',
-              geminiOptions,
-              attachmentsForGemini
-            );
-          }
-        }
-      } else if (useAgentOrchestrator) {
-        try {
-          const { runOrchestration } = await import('./agentOrchestrator.js');
-          htmlResult = await runOrchestration(
-            prompt,
-            config.html_google_api_key,
-            config.html_google_model || 'gemini-flash-latest',
-            geminiOptions,
-            attachmentsForGemini
-          );
-        } catch (orchestratorError) {
-          console.error('\u26a0\ufe0f Agent Orchestrator fall\u00f3, usando fallback:', orchestratorError.message);
-          const { generateWithGemini } = await import('./geminiService.js');
-          htmlResult = await generateWithGemini(
-            prompt,
-            config.html_google_api_key,
-            config.html_google_model || 'gemini-flash-latest',
-            geminiOptions,
-            attachmentsForGemini
-          );
-        }
+    // GENERACIÓN DESDE CERO (sin rack modular): el flujo del usuario ya no
+    // consulta knowledge_base_modules, plantillas RAG ni el catálogo. El rack
+    // modular/RAG visual queda aislado para catálogo y administración.
+    let htmlResult = '';
+    const promptTexto = String(prompt || '');
+    const esModificacion = /Current HTML code:/i.test(promptTexto);
+    try {
+      if (esModificacion) {
+        const { modifyExistingInvitation } = await import('./fromScratchService.js');
+        htmlResult = await modifyExistingInvitation({
+          prompt: promptTexto,
+          apiKey: config.html_google_api_key || '',
+          configuredModel: config.html_google_model || '',
+          editorConfig: editorConfig || {}
+        });
       } else {
-        const { generateWithGemini } = await import('./geminiService.js');
-        htmlResult = await generateWithGemini(
-          prompt,
-          config.html_google_api_key,
-          config.html_google_model || 'gemini-flash-latest',
-          geminiOptions,
-          attachmentsForGemini
-        );
+        const { generateInvitationFromScratch } = await import('./fromScratchService.js');
+        const result = await generateInvitationFromScratch({
+          prompt: promptTexto,
+          editorConfig: editorConfig || {},
+          attachments: Array.isArray(attachments) ? attachments : [],
+          config,
+          hasRsvp,
+          imageFiles: imageFiles || []
+        });
+        htmlResult = result.html;
+        if (result.meta?.model) console.log('✨ [FROM-SCRATCH] Modelo usado:', result.meta.model, '| semilla:', result.meta.seed);
       }
-    } else if (!htmlResult) {
-      // Sin key de Google y sin HTML del RAG Visual: no hay forma de generar.
-      db.prepare('UPDATE user_plans SET generation_used = generation_used - 1 WHERE user_id = ? AND purchase_id = ?').run(userId, purchaseId);
-      res.status(500).json({ error: 'No hay API key de Google configurada. Configúrala en el panel de admin.' });
-      return;
+    } catch (genError) {
+      console.error('❌ [FROM-SCRATCH] generación falló:', genError.message);
+      if (genError.details) console.error('   errores de validación:', genError.details.slice(0, 6));
+      throw genError;
     }
-    
+
+    if (!htmlResult) throw new Error('La generación no devolvió HTML.');
+
 // ===== Proceso agéntico de imágenes gratuitas (alternativa a Nano Banana) =====
     // Solo se activa si el admin seleccionó un proveedor gratuito. Sustituye
     // las URLs loremflickr por imágenes del proveedor (base64, autocontenidas),

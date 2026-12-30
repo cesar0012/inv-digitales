@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'path';
 import { mkdirSync } from 'fs';
 import { NO_SESSION_URL, esDestinoSinSesionProhibido } from './noSessionRedirect.js';
 import { CAMPOS_WEB, llenarDatosWeb } from './ssr/sitePlans.js';
+import { DEFAULT_TEXT_MODEL, LEGACY_DEFAULT_TEXT_MODELS } from './modelCatalog.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -59,7 +60,7 @@ db.exec(`
     html_api_key TEXT DEFAULT '',
     html_model TEXT DEFAULT 'gpt-4o',
     html_google_api_key TEXT DEFAULT '',
-    html_google_model TEXT DEFAULT 'gemini-3.1-pro-preview',
+    html_google_model TEXT DEFAULT 'gemini-helium',
     image_provider TEXT DEFAULT 'gemini',
     image_model TEXT DEFAULT 'gemini-3.1-flash-image-preview',
     image_api_key TEXT DEFAULT '',
@@ -403,10 +404,15 @@ try {
 }
 
 try {
-  const result = db.prepare("UPDATE admin_config SET html_google_model = 'gemini-3.1-pro-preview' WHERE html_google_model IS NULL OR TRIM(html_google_model) = '' OR html_google_model = 'gemini-3.1-flash-preview'").run();
+  // Los defaults anteriores (3.1 Pro, flash-latest, 2.0 flash) pasan a Helium.
+  // Un modelo elegido a mano por el admin se conserva.
+  const legacy = ['', ...LEGACY_DEFAULT_TEXT_MODELS];
+  const placeholders = legacy.map(() => '?').join(',');
+  const result = db.prepare(`UPDATE admin_config SET html_google_model = ? WHERE html_google_model IS NULL OR TRIM(html_google_model) = '' OR html_google_model IN (${placeholders})`).run(DEFAULT_TEXT_MODEL, ...legacy);
   if (result.changes > 0) {
-    console.log(`✅ Migración html_google_model: ${result.changes} fila(s) corregida(s) a 'gemini-3.1-pro-preview'`);
+    console.log(`✅ Migración html_google_model: ${result.changes} fila(s) actualizada(s) a '${DEFAULT_TEXT_MODEL}'`);
   }
+  db.prepare("UPDATE admin_config SET html_google_model = ? WHERE html_google_model = 'gemini-3.1-flash-preview'").run(DEFAULT_TEXT_MODEL);
 } catch (e) {
   console.warn('Migración html_google_model falló:', e.message);
 }

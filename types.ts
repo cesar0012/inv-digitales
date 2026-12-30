@@ -100,6 +100,10 @@ export interface EditorConfig {
   fontHeading?: string;
   /** RAG Visual: id de la imagen de referencia elegida en el rack visual. */
   visualReferenceId?: number | null;
+  /** Idioma de trabajo ('en' ⇒ la respuesta final se entrega en inglés). */
+  language?: string;
+  /** Paleta personalizada del código de vestimenta (1–8 colores). */
+  vestimentaPaleta?: string[];
 }
 
 export interface InvitationFile {

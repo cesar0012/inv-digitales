@@ -28,6 +28,7 @@
  *      vuelve a pedir, aunque la página cambie en otros datos.
  * ============================================================================
  */
+import { resolveModelChain, esErrorDeModeloNoDisponible, TEXT_MODEL_FALLBACKS } from './modelCatalog.js';
 import { readFileSync, existsSync, writeFileSync, mkdirSync, renameSync } from 'fs';
 import { join } from 'path';
 
@@ -276,7 +277,6 @@ const AVISO_LOTE = {
 };
 
 async function traducirLote(textos, { geminiKey, geminiModel }, tipo) {
-  const model = geminiModel && geminiModel !== 'gemini-3.1-flash-preview' ? geminiModel : 'gemini-flash-latest';
   const payload = {
     contents: [{
       role: 'user',
@@ -290,20 +290,32 @@ async function traducirLote(textos, { geminiKey, geminiModel }, tipo) {
     }],
     generationConfig: { temperature: 0.15, maxOutputTokens: 8192 }
   };
-
-  const res = await fetchWithTimeout(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey }, body: JSON.stringify(payload) }
-  );
-  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
-  const data = await res.json();
-  const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-  const inicio = text.indexOf('[');
-  const fin = text.lastIndexOf(']');
-  if (inicio === -1 || fin === -1) throw new Error('Respuesta sin array JSON');
-  const arr = JSON.parse(text.slice(inicio, fin + 1));
-  if (!Array.isArray(arr) || arr.length !== textos.length) throw new Error('Arreglo desalineado');
-  return arr;
+  // El modelo configurado (Helium por defecto) puede no estar habilitado en la
+  // API key: se intenta la cadena de fallback antes de dar el lote por fallido.
+  const chain = resolveModelChain(geminiModel && geminiModel !== 'gemini-3.1-flash-preview' ? geminiModel : '', TEXT_MODEL_FALLBACKS);
+  let lastError = null;
+  for (const model of chain) {
+    const res = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey }, body: JSON.stringify(payload) }
+    );
+    if (!res.ok) {
+      let msg = '';
+      try { msg = (await res.json())?.error?.message || ''; } catch { /* sin cuerpo */ }
+      lastError = new Error(`Gemini HTTP ${res.status}${msg ? `: ${msg.slice(0, 160)}` : ''}`);
+      if (esErrorDeModeloNoDisponible(res.status, msg) && model !== chain[chain.length - 1]) continue;
+      throw lastError;
+    }
+    const data = await res.json();
+    const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+    const inicio = text.indexOf('[');
+    const fin = text.lastIndexOf(']');
+    if (inicio === -1 || fin === -1) throw new Error('Respuesta sin array JSON');
+    const arr = JSON.parse(text.slice(inicio, fin + 1));
+    if (!Array.isArray(arr) || arr.length !== textos.length) throw new Error('Arreglo desalineado');
+    return arr;
+  }
+  throw lastError || new Error('No se pudo traducir el lote');
 }
 
 // ---------------------------------------------------------------------------

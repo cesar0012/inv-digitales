@@ -230,6 +230,10 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
   const [eventType, setEventType] = useState(saved?.eventType || '');
   const [pack, setPack] = useState<EventPack | null>(null);
   const [brief, setBrief] = useState(saved?.brief || '');
+  /** Imagen de concepto opcional: inspiración visual para el motor de visión. */
+  const [concepto, setConcepto] = useState<string | null>(null);
+  const [conceptoLoading, setConceptoLoading] = useState(false);
+  const conceptoInputRef = useRef<HTMLInputElement | null>(null);
   const [data, setData] = useState<EventFormData>(saved?.data || {});
   const [colors, setColors] = useState(saved?.colors || { custom: false, primary: '#d16a8a', secondary: '#eda7bc' });
   const [vestimenta, setVestimenta] = useState(() => paletaVestimentaInicial(saved?.vestimenta));
@@ -343,7 +347,7 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     const ctrl = new AbortController();
     const vigilante = setTimeout(() => ctrl.abort(), lang === 'en' ? 90000 : 25000);
     try {
-      const r = await fillProvidedInvitation({ html: base!, eventType, data, preferences, purchaseId, language: lang }, token, ctrl.signal);
+      const r = await fillProvidedInvitation({ html: base!, eventType, data, preferences, purchaseId, language: lang, fromScratch: true, preview: true }, token, ctrl.signal);
       // Si mientras tanto cambió el diseño o se salió del paso, ya no sirve.
       if (baseVistaRef.current !== base) return;
       setPreview({ html: r.html, missing: r.missing, report: r.report, traduccion: r.traduccion ?? null });
@@ -418,12 +422,27 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
     setStep('event');
     setEventType('');
     setBrief('');
+    setConcepto(null);
     setBaseHtml(null);
     setData({});
     setPreview(null);
     setGenError(null);
     genPromiseRef.current = null;
     genResultRef.current = null;
+  };
+
+  /** Sube una imagen de concepto opcional (se comprime en el navegador). */
+  const subirConcepto = async (file: File) => {
+    if (!/^image\//.test(file.type)) return;
+    setConceptoLoading(true);
+    try {
+      const dataUri = await optimizarImagen(file);
+      setConcepto(dataUri);
+    } catch {
+      setError(tx('No se pudo procesar la imagen de concepto. Intenta con otra.', 'The concept image could not be processed. Try another one.'));
+    } finally {
+      setConceptoLoading(false);
+    }
   };
 
   /**
@@ -456,12 +475,16 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       secondaryColor: colors.custom ? colors.secondary : '',
       visualStyle: '',
       mood: '',
+      language: lang,
       ...(vestimenta.personalizar ? { vestimentaPaleta: vestimenta.colores.slice(0, VESTIMENTA_MAX) } : {})
     };
+    const attachmentsConcepto = concepto
+      ? [{ type: 'image' as const, content: concepto, mimeType: 'image/jpeg' }]
+      : [];
 
     genPromiseRef.current = (async () => {
       try {
-        const html = await generateWebProject(prompt, imageSource, [], editorConfig, undefined, purchaseId || undefined);
+        const html = await generateWebProject(prompt, imageSource, attachmentsConcepto, editorConfig, undefined, purchaseId || undefined);
         if (!html || html.length < 200) throw new Error(tx('La generación devolvió una invitación vacía.', 'The design came back empty.'));
         genResultRef.current = html;
         setBaseHtml(html); // dispara el preview automáticamente
@@ -538,10 +561,10 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
       if (!html) {
         throw new Error(genError || tx('El diseño no pudo generarse. Vuelve a "Tu estilo" e intenta de nuevo.', 'The design could not be generated. Go back to "Your style" and try again.'));
       }
-      let r = await fillProvidedInvitation({ html, eventType, data, preferences, purchaseId, language: lang }, token);
+      let r = await fillProvidedInvitation({ html, eventType, data, preferences, purchaseId, language: lang, fromScratch: true, preview: false }, token);
       // La invitación final no puede quedarse con una foto sin poner: si
       // alguna no volvió en su sitio, se pide entera, sin el recorte de fotos.
-      if (!r.completa) r = await fillProvidedInvitation({ html, eventType, data, preferences, purchaseId, language: lang }, token, undefined, { ligero: false });
+      if (!r.completa) r = await fillProvidedInvitation({ html, eventType, data, preferences, purchaseId, language: lang, fromScratch: true, preview: false }, token, undefined, { ligero: false });
       save(key, null);
       onCreated({
         html: r.html,
@@ -782,6 +805,34 @@ export const EventWizard: React.FC<Props> = ({ token, purchaseId, generationAvai
                 {sugerenciasDeEstilo(eventType, lang).map((s) => (
                   <button key={s} type="button" onClick={() => setBrief(s)} className="px-3 py-1.5 text-xs bg-pink-50 border border-pink-200 rounded-full text-pink-700 hover:bg-pink-100 transition-colors">{s}</button>
                 ))}
+              </div>
+              {/* Imagen de concepto opcional: un modelo de visión la analiza para
+                  guiar la dirección de arte de la invitación. */}
+              <div className="rounded-2xl border border-dashed border-pink-200 bg-pink-50/40 p-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-gray-700 flex items-center gap-2"><ImagePlus className="w-4 h-4 text-pink-600" /> {tx('Imagen de concepto (opcional)', 'Concept image (optional)')}</p>
+                    <p className="text-[11px] text-gray-500 leading-snug">{tx('Si tienes una imagen que te inspire (paleta, estilo, composición), súbela y la tomaremos como referencia visual.', 'If you have an inspiring image (palette, style, composition), upload it and we will use it as visual reference.')}</p>
+                  </div>
+                  {concepto && (
+                    <button type="button" onClick={() => setConcepto(null)} className="p-2 rounded-lg text-red-400 hover:bg-red-50 transition-colors" aria-label={tx('Quitar imagen de concepto', 'Remove concept image')} title={tx('Quitar imagen', 'Remove image')}><Trash2 className="w-4 h-4" /></button>
+                  )}
+                </div>
+                {concepto ? (
+                  <div className="flex items-center gap-3">
+                    <img src={concepto} alt={tx('Imagen de concepto', 'Concept image')} className="w-20 h-20 object-cover rounded-xl border border-pink-200 shadow-sm" />
+                    <button type="button" onClick={() => conceptoInputRef.current?.click()} className="text-xs text-pink-600 underline hover:text-pink-700">{tx('Cambiar imagen', 'Change image')}</button>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => conceptoInputRef.current?.click()} disabled={conceptoLoading} className="self-start flex items-center gap-2 px-4 py-2 rounded-xl border-2 border-dashed border-pink-300 text-pink-600 hover:bg-pink-50 text-sm font-medium transition-colors disabled:opacity-40">
+                    {conceptoLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />} {conceptoLoading ? tx('Procesando…', 'Processing…') : tx('Subir imagen', 'Upload image')}
+                  </button>
+                )}
+                <input ref={conceptoInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) subirConcepto(file);
+                  e.target.value = '';
+                }} />
               </div>
               {generationAvailable !== null && <p className="text-xs text-gray-500">{lang === 'en' ? 'Available credits:' : 'Créditos disponibles:'} {generationAvailable}</p>}
             </div>

@@ -33,7 +33,7 @@ export const generateWebProject = async (
   prompt: string,
   imageSource: ImageSource,
   attachments: Attachment[] = [],
-  editorConfig?: { eventType: string; theme: string; primaryColor: string; secondaryColor: string; visualStyle?: string; mood?: string; vestimentaPaleta?: string[] },
+  editorConfig?: { eventType: string; theme: string; primaryColor: string; secondaryColor: string; visualStyle?: string; mood?: string; vestimentaPaleta?: string[]; language?: string } ,
   imageFiles?: { folder: string; filename: string }[],
   purchaseId?: string
 ): Promise<string> => {

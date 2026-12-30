@@ -302,8 +302,13 @@ ${imageList}
 };
 
 export const AI_MODELS: AIModel[] = [
-  { id: 'gemini-3.1-flash-image-preview', name: 'Gemini 3.1 Flash Image', provider: 'Google AI Platform' },
-  { id: 'gemini-3-pro-image-preview', name: 'Gemini 3 Pro Image', provider: 'Google AI Platform' },
+  { id: 'gemini-nano-banana-3', name: 'Nano Banana 3', provider: 'Google AI Platform' },
+  { id: 'gemini-nano-banana-2.1', name: 'Nano Banana 2.1', provider: 'Google AI Platform' },
+  { id: 'gemini-3.1-flash-image', name: 'Gemini 3.1 Flash Image', provider: 'Google AI Platform' },
+  { id: 'gemini-3.1-flash-lite-image', name: 'Gemini 3.1 Flash Lite Image', provider: 'Google AI Platform' },
+  { id: 'gemini-3-pro-image', name: 'Gemini 3 Pro Image', provider: 'Google AI Platform' },
+  { id: 'gemini-3.1-flash-image-preview', name: 'Gemini 3.1 Flash Image (preview)', provider: 'Google AI Platform' },
+  { id: 'gemini-3-pro-image-preview', name: 'Gemini 3 Pro Image (preview)', provider: 'Google AI Platform' },
   { id: 'nano-banana-1', name: 'Nano Banana 1', provider: 'Google AI Platform' }
 ];
 

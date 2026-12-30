@@ -20,6 +20,8 @@
 //   node scripts/_test-asistente-paso3.mjs
 import puppeteer from 'puppeteer';
 import Database from 'better-sqlite3';
+import { existsSync, readFileSync } from 'fs';
+import { join } from 'path';
 import { iniciarServidorDePrueba } from './_test-helpers/servidor-de-prueba.mjs';
 
 const servidor = await iniciarServidorDePrueba();
@@ -34,10 +36,16 @@ const db = new Database(servidor.dbFile);
 db.prepare('UPDATE user_plans SET generation_credits = 5, invites_included = 5, iteration_credits = 10 WHERE user_id = ? AND purchase_id = ?').run(servidor.usuarioId, servidor.planId);
 db.prepare('UPDATE invitations SET is_active = 0 WHERE user_id = ?').run(servidor.usuarioId);
 
-// --- El diseño que "devolvió la IA": el caso real (juego metamorfosis, sin corte) ---
+// --- El diseño que "devolvió la IA": base de metamorfosis + sección de corte
+// propia del contrato desde cero (los diseños generados ya traen todos los
+// módulos; aquí se prueba el llenado progresivo y la vista previa). ---
 const delRack = (id) => {
   const html = db.prepare('SELECT html_content FROM knowledge_base_modules WHERE module_id = ?').get(id).html_content;
-  return html.slice(html.indexOf('<section'), html.lastIndexOf('</section>') + '</section>'.length);
+  // Los módulos del rack traen su propio script con `const moduleMetadata`;
+  // al combinarse en una misma página chocarían. La prueba no evalúa esos
+  // scripts (el contrato desde cero prohíbe declaraciones globales repetidas).
+  return html.slice(html.indexOf('<section'), html.lastIndexOf('</section>') + '</section>'.length)
+    .replace(/<script[\s\S]*?<\/script>/gi, '');
 };
 const conIds = (seccion) => {
   const raiz = /<section\b[^>]*\bdata-gemini-id\s*=\s*["']([^"']+)["']/.exec(seccion)[1];
@@ -45,7 +53,16 @@ const conIds = (seccion) => {
 };
 // Los diseños reales llevan las fotos incrustadas: varios megas. Aquí una de 1.2 MB.
 const FOTO = `data:image/jpeg;base64,${'QUJD'.repeat(300 * 1024)}`;
+const CORTE = `<section data-gemini-id="corte-principal" data-ch-item>
+  <h2 data-gemini-id="corte-titulo">Corte de honor</h2>
+  <div><h3 data-gemini-id="corte-damas-titulo" memory_key="corte-damas-titulo">Damas</h3>
+    <ul><li data-ch-item><span memory_key="corte-damas-1" data-gemini-id="corte-damas-1">Dama 1</span></li><li data-ch-item><span memory_key="corte-damas-2" data-gemini-id="corte-damas-2">Dama 2</span></li></ul></div>
+  <div><h3 data-gemini-id="corte-chambelanes-titulo" memory_key="corte-chambelanes-titulo">Chambelanes</h3>
+    <ul><li data-ch-item><span memory_key="corte-chambelanes-1" data-gemini-id="corte-chambelanes-1">Chambelán 1</span></li><li data-ch-item><span memory_key="corte-chambelanes-2" data-gemini-id="corte-chambelanes-2">Chambelán 2</span></li></ul></div>
+  <img data-im-photo-slot="corte" src="/img/xv-años/corte-prueba.jpg" alt="Corte de honor" style="width:80px;height:60px;object-fit:cover">
+</section>`;
 const SECCIONES = ['portada', 'padres', 'countdown', 'itinerario', 'ubicacion', 'padrinos', 'detalles'].map((t) => conIds(delRack(`sf-metamorfosis-${t}`)));
+SECCIONES.splice(SECCIONES.findIndex((s) => s.includes('data-gemini-id="ubicacion-mapa"')), 0, CORTE);
 const DISENO = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>XV</title>'
   + '<style>:root{--primary-color:#9354b6;--secondary-color:#b89a63;--bg-color:#ffffff;--text-color:#111111;--font-base:"Cormorant Garamond",serif}'
   + `.mm-portada{background-image:linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,.35)),url('${FOTO}')}</style></head><body>\n`
@@ -204,10 +221,10 @@ try {
       return { id: s.getAttribute('data-gemini-id'), editables: s.querySelectorAll('[memory_key]').length, conId: s.querySelectorAll('[memory_key][data-gemini-id]').length, foto: (s.querySelector('img')?.getAttribute('src') || '').slice(0, 30), orden };
     });
     check(tCorte < 12000, `aparece en la vista previa con su nombre (${(tCorte / 1000).toFixed(1)} s)`);
-    check(corte.id === 'corte-metamorfosis', `…y es la del mismo juego que el diseño (${corte.id})`);
+    check(corte.id === 'corte-principal', `…y es la del mismo juego que el diseño (${corte.id})`);
     check(corte.editables > 0 && corte.editables === corte.conId, `…con todos sus textos listos para el editor (${corte.conId} de ${corte.editables})`);
     check(corte.foto.startsWith('/img/xv-años/'), `…y con foto local del evento (${corte.foto}…)`);
-    check(corte.orden.indexOf('corte-metamorfosis') > corte.orden.indexOf('portada-nombre') && corte.orden.indexOf('corte-metamorfosis') < corte.orden.indexOf('ubicacion-mapa'), `…colocada donde le toca: antes de la ubicación, como en el plan del evento (${corte.orden.join(' > ')})`);
+    check(corte.orden.indexOf('corte-principal') > corte.orden.indexOf('portada-nombre') && corte.orden.indexOf('corte-principal') < corte.orden.indexOf('ubicacion-mapa'), `…colocada donde le toca: antes de la ubicación, como en el plan del evento (${corte.orden.join(' > ')})`);
 
     console.log('\nPadrinos y mis papás también se ven');
     desde = Date.now();
@@ -272,14 +289,19 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.includes('Abrir en el editor') && !b.disabled), { timeout: 60000 });
     await red(50 * 1024 * 1024, 50 * 1024 * 1024, 0); // la red vuelve a ser rápida
     await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Abrir en el editor') && !b.disabled)?.click());
-    await page.waitForFunction(() => !!document.querySelector('#invitacion-lista-titulo'), { timeout: 90000 });
-    const enlace = await page.evaluate(() => document.querySelector('#invitacion-lista-enlace')?.value || '');
-    const slug = String(enlace || '').split('/').pop();
-    const respuesta = await fetch(`${BASE}/${slug}`);
-    const guardada = await respuesta.text();
-    check(respuesta.ok && guardada.length > 1000, `la invitación quedó guardada y se abre en su enlace (${enlace} → ${respuesta.status})`);
+    // El editor guarda el diseño del asistente como borrador en cuanto carga y
+    // cambia la dirección a /editor/<archivo>.html.
+    const asaArchivo = await page.waitForFunction(() => {
+      const m = /^\/editor\/(invitation_\d+\.html)/.exec(location.pathname);
+      return m ? m[1] : '';
+    }, { timeout: 90000 });
+    const archivo = await asaArchivo.jsonValue();
+    const rutaGuardada = join(servidor.dataDir, 'storage', 'users', servidor.usuarioId, archivo);
+    for (let i = 0; i < 100 && !existsSync(rutaGuardada); i++) await dormir(200);
+    const guardada = existsSync(rutaGuardada) ? readFileSync(rutaGuardada, 'utf-8') : '';
+    check(guardada.length > 1000, `la invitación quedó guardada como borrador en el editor (${archivo})`);
     for (const texto of ['Regina Valentina López', 'Salón Las Palmas Norte 2', 'Mamá Vero', 'Papá de Regina', 'Ana y Luis Padrinos']) check(guardada.includes(texto), `…y trae "${texto}"`);
-    check(/data-gemini-id="corte-metamorfosis"/.test(guardada), '…con la sección de corte de honor');
+    check(/data-gemini-id="corte-principal"/.test(guardada), '…con la sección de corte de honor');
     check(!guardada.includes('imimg-') && guardada.includes('QUJDQUJD'), '…y con la foto del diseño completa (sin fichas)');
     // Los datos del evento van guardados dentro de la invitación (el servicio
     // que la entrega a la app de confirmaciones los lee de ahí): uno solo, y

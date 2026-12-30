@@ -72,6 +72,8 @@ export interface ComposeReport {
   placeholderImages: number;
   /** Secciones que el diseño no traía y se agregaron desde el rack, con el módulo del que salieron. */
   agregadas?: { type: string; id: string }[];
+  /** Secciones pregeneradas que aún no tienen datos del usuario (ocultas en la vista previa). */
+  pending?: { type: string; id: string }[];
 }
 
 export interface ComposePayload {
@@ -137,7 +139,13 @@ export const previewInvitation = async (payload: ComposePayload, token: string, 
 
 /** Flujo combinado: rellena una base ya generada por el proceso agéntico con
  *  los datos del pack (vista previa en vivo / cierre del wizard). Gratis. */
-export type FillProvidedPayload = Omit<ComposePayload, 'designId'> & { html: string };
+export type FillProvidedPayload = Omit<ComposePayload, 'designId'> & {
+  html: string;
+  /** La base se generó desde cero: no usar rack ni eliminar secciones por falta de datos. */
+  fromScratch?: boolean;
+  /** true = vista previa del asistente: oculta secciones pendientes sin borrarlas. */
+  preview?: boolean;
+};
 
 /**
  * Las fotos del diseño van incrustadas en el HTML y pesan varios megas. En

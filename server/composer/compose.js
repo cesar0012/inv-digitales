@@ -18,6 +18,7 @@
 
 import { resolvePack, validateEventData, moduleConditionMet } from '../eventKnowledge/index.js';
 import { adaptarVocabularioEvento } from '../eventDataSchema.js';
+import { moduleHasUserData } from '../fromScratchContract.js';
 import { getDesign, designsForEvent } from './library.js';
 import { fillModule, joinNames, norm, parseSection } from './fill.js';
 import { unificarDataGeminiId } from './ids.js';
@@ -193,7 +194,7 @@ function typeOfSection(sec) {
 
 const esSeccion = (nodo) => String(nodo.tagName).toUpperCase() === 'SECTION';
 
-export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferences = {}, hasRsvp = false }) {
+export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferences = {}, hasRsvp = false, fromScratch = false, preview = false }) {
   const pack = resolvePack(eventType);
   const { data, missing } = validateEventData(pack, rawData);
   const full = /^<!DOCTYPE/i.test(html) || /<html[\s>]/i.test(html) ? html : `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"></head><body>${html}</body></html>`;
@@ -209,9 +210,21 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
   }
   const body = document.body || document.documentElement;
 
+  // Secciones de módulo de primer nivel. Los diseños desde cero pueden venir
+  // envueltos en un único <main> o contenedor (el contrato lo permite): se
+  // llenan y se insertan en el contenedor real de cada sección, no solo si
+  // son hijas directas de <body>.
+  const seccionesDeModulo = () => Array.from(body.querySelectorAll('section[data-gemini-id]'))
+    .filter((sec) => !(sec.parentElement && sec.parentElement.closest('section[data-gemini-id]')));
+  const contenedorDeSecciones = () => {
+    const secs = seccionesDeModulo();
+    const padre = secs[0] && secs[0].parentNode;
+    return padre && secs.every((s) => s.parentNode === padre) ? padre : body;
+  };
+
   const isoDateTime = data.fecha ? `${data.fecha}T${data.hora || '12:00'}:00` : null;
-  const ctx = { pack, data, isoDateTime, adapting: false };
-  const report = { modules: [], skipped: [], warnings: [], agregadas: [] };
+  const ctx = { pack, data, isoDateTime, adapting: false, keepDemo: fromScratch };
+  const report = { modules: [], skipped: [], warnings: [], agregadas: [], pending: [] };
   const planByType = new Map(pack.modules.map((s) => [s.type, s]));
   const ordenPlan = new Map(pack.modules.map((s, i) => [s.type, i]));
   const llenos = new Map();       // nº de secciones llenadas por tipo
@@ -220,9 +233,10 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
   const cubierto = new Set();     // tipos que el propio diseño muestra en otra sección (ver writeDetalles)
   const plantillas = new Map();   // por tipo: { html, claves } de la sección más completa, SIN llenar (molde para clonar)
   const ultimoNodo = new Map();   // último nodo insertado por tipo (ancla para clonar)
+  const seccionesIniciales = seccionesDeModulo();
   // De qué juego del rack salieron los módulos del diseño: las secciones que
   // falten se toman de ahí para que combine con lo que ya hay.
-  const seccionesDiseno = Array.from(body.children).filter(esSeccion).map((sec) => ({
+  const seccionesDiseno = seccionesIniciales.map((sec) => ({
     gid: sec.getAttribute('data-gemini-id') || '', clases: (sec.getAttribute('class') || '').split(/\s+/).filter(Boolean)
   }));
   const juego = juegoDelDiseno(seccionesDiseno);
@@ -233,52 +247,103 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     const r = fillModule({ section: sectionHtml, id, type }, ctx, extra);
     return r.ok ? { html: r.html, warnings: r.warnings, cubre: r.cubre || [] } : null;
   };
-  // Inserta los nodos de htmlStr ANTES de ref (o al final si ref es null) y
+  // Inserta los nodos de htmlStr ANTES de ref (o al final del contenedor) y
   // devuelve el último nodo insertado.
-  const insertarEn = (htmlStr, ref) => {
+  const insertarEn = (htmlStr, ref, contenedor) => {
     const wrap = document.createElement('div');
     wrap.innerHTML = htmlStr;
     const nodes = Array.from(wrap.childNodes).filter((n) => n.nodeType === 1 || (n.nodeType === 3 && (n.textContent || '').trim()));
     if (!nodes.length) return null;
-    if (ref && ref.parentNode === body) { for (const nd of nodes) body.insertBefore(nd, ref); }
-    else { body.append(...nodes); }
+    const cont = (ref && ref.parentNode) || contenedor || body;
+    if (ref && ref.parentNode === cont) { for (const nd of nodes) cont.insertBefore(nd, ref); }
+    else { cont.append(...nodes); }
     return nodes[nodes.length - 1];
   };
 
-  // Solo secciones hijas directas del body (los módulos van como hermanas).
-  for (const sec of Array.from(body.children)) {
+  // Se recorren las secciones de módulo de primer nivel, sin importar si el
+  // diseño las puso directas en <body> o dentro de un <main> / contenedor.
+  for (const sec of seccionesIniciales) {
     if (!esSeccion(sec)) continue;
     const type = typeOfSection(sec);
     if (!type) continue; // sección sin tipo conocido: intacta
     const step = planByType.get(type);
-    if (step && !moduleConditionMet(step.when, data, { hasRsvp })) {
+
+    if (fromScratch) {
+      // Regla única de RSVP: sin plan no existe la sección de confirmación.
+      if (type === 'confirmacion' && !hasRsvp) {
+        report.skipped.push({ type, reason: skipReason('rsvp') });
+        sec.remove();
+        continue;
+      }
+      // Secciones pregeneradas: si el usuario todavía no captura datos de su
+      // grupo, la sección no se borra ni se reemplaza. En la vista previa se
+      // oculta hasta que empiece a llenarla; al final queda completa con su
+      // contenido demo.
+      if (type !== 'confirmacion' && !moduleHasUserData(type, data, { hasRsvp })) {
+        if (preview) sec.setAttribute('data-im-pending', 'true');
+        report.pending.push({ type, id: sec.getAttribute('data-gemini-id') || type });
+        continue;
+      }
+    } else if (step && !moduleConditionMet(step.when, data, { hasRsvp })) {
       report.skipped.push({ type, reason: skipReason(step.when) });
       sec.remove();
       continue;
     }
+
     const n = (llenos.get(type) || 0) + 1;
     let extra = {};
     if (step && step.repeatPer) {
       const item = (data[step.repeatPer] || [])[n - 1];
-      if (!item) { report.skipped.push({ type, reason: SKIP_REASONS.data }); sec.remove(); continue; }
+      if (!item) {
+        if (fromScratch) {
+          if (preview) sec.setAttribute('data-im-pending', 'true');
+          report.pending.push({ type, id: sec.getAttribute('data-gemini-id') || type });
+          continue;
+        }
+        report.skipped.push({ type, reason: SKIP_REASONS.data });
+        sec.remove();
+        continue;
+      }
       extra = { item, instance: n };
     }
     const id = sec.getAttribute('data-gemini-id') || type;
+    const contenedorSec = sec.parentNode || body;
     const siguiente = sec.nextSibling; // hueco exacto de la sección
     const plantilla = sec.outerHTML;
     const claves = sec.querySelectorAll('[memory_key]').length;
-    sec.remove();
-    const done = llenar(plantilla, type, id, extra);
-    // A section that ended up empty (all of it was sample content) is not a
-    // design without room for the data: the two are told apart in the report.
-    if (!done) {
-      if (!step) { report.skipped.push({ type, reason: SKIP_REASONS.emptySection }); continue; }
-      // Sin espacio para los datos (o de alambre): más abajo se repone con un
-      // módulo del rack en este mismo hueco; si no se puede, se avisa.
-      if (!fallidas.has(type)) { fallidas.set(type, claves); anclas.set(type, siguiente); }
-      continue;
+    let last = null;
+    let done = null;
+
+    if (fromScratch) {
+      // No se toca el nodo original hasta saber que el llenado funcionó: si
+      // el writer no reconoce algún slot, la sección se conserva con su
+      // contenido demo (nunca se pierde ni se sustituye por un módulo del rack).
+      done = llenar(plantilla, type, id, extra);
+      if (!done) {
+        report.warnings.push({ type, kind: 'slots no reconocidos; se conserva el contenido base' });
+        continue;
+      }
+      const wrap = document.createElement('div');
+      wrap.innerHTML = done.html;
+      const node = wrap.firstElementChild;
+      if (!node) continue;
+      sec.replaceWith(node);
+      last = node;
+    } else {
+      sec.remove();
+      done = llenar(plantilla, type, id, extra);
+      // A section that ended up empty (all of it was sample content) is not a
+      // design without room for the data: the two are told apart in the report.
+      if (!done) {
+        if (!step) { report.skipped.push({ type, reason: SKIP_REASONS.emptySection }); continue; }
+        // Sin espacio para los datos (o de alambre): más abajo se repone con un
+        // módulo del rack en este mismo hueco; si no se puede, se avisa.
+        if (!fallidas.has(type)) { fallidas.set(type, claves); anclas.set(type, siguiente); }
+        continue;
+      }
+      last = insertarEn(done.html, siguiente && siguiente.parentNode === contenedorSec ? siguiente : null, contenedorSec);
     }
-    const last = insertarEn(done.html, siguiente && siguiente.parentNode === body ? siguiente : null);
+
     llenos.set(type, n);
     for (const t of done.cubre) cubierto.add(t);
     // El molde de las copias es la sección del tipo con más textos editables
@@ -297,8 +362,8 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
   const anclaPorOrden = (type) => {
     const rango = ordenPlan.get(type) ?? ordenPlan.size;
     let despues = null;
-    for (const sec of Array.from(body.children)) {
-      const t = esSeccion(sec) ? typeOfSection(sec) : null;
+    for (const sec of seccionesDeModulo()) {
+      const t = typeOfSection(sec);
       if (!t || t === type || !ordenPlan.has(t)) continue;
       if (ordenPlan.get(t) > rango) return sec;
       despues = sec;
@@ -316,7 +381,9 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
       const done = llenar(seccion, step.type, cand.raiz || step.type, item ? { item, instance: 1 } : {});
       if (!done) continue;
       const ancla = anclas.get(step.type);
-      const last = insertarEn(done.html, ancla && ancla.parentNode === body ? ancla : anclaPorOrden(step.type));
+      const ref = ancla && ancla.parentNode ? ancla : anclaPorOrden(step.type);
+      const cont = (ref && ref.parentNode) || contenedorDeSecciones();
+      const last = insertarEn(done.html, ref, cont);
       plantillas.set(step.type, { html: seccion, claves: (seccion.match(/memory_key=/g) || []).length });
       if (last) ultimoNodo.set(step.type, last);
       llenos.set(step.type, 1);
@@ -328,14 +395,17 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     return false;
   };
 
-  // Lo que el cliente llenó siempre se ve: si al diseño le falta la sección,
-  // se agrega del rack. Solo queda avisado cuando no hay módulo que la cubra.
-  for (const step of pack.modules) {
-    if (step.when === 'always' || llenos.has(step.type) || cubierto.has(step.type)) continue;
-    if (!moduleConditionMet(step.when, data, { hasRsvp })) continue;
-    if (agregarDelRack(step)) continue;
-    const fallida = fallidas.get(step.type);
-    report.skipped.push({ type: step.type, reason: fallida === undefined ? SKIP_REASONS.missingModule : (fallida ? SKIP_REASONS.noSlots : SKIP_REASONS.missingModule) });
+  // Lo que el cliente llenó siempre se ve: en el flujo antiguo (catálogo/rack)
+  // si al diseño le falta la sección se agrega del rack. En generación desde
+  // cero NUNCA se consulta el rack: todas las secciones ya vienen generadas.
+  if (!fromScratch) {
+    for (const step of pack.modules) {
+      if (step.when === 'always' || llenos.has(step.type) || cubierto.has(step.type)) continue;
+      if (!moduleConditionMet(step.when, data, { hasRsvp })) continue;
+      if (agregarDelRack(step)) continue;
+      const fallida = fallidas.get(step.type);
+      report.skipped.push({ type: step.type, reason: fallida === undefined ? SKIP_REASONS.missingModule : (fallida ? SKIP_REASONS.noSlots : SKIP_REASONS.missingModule) });
+    }
   }
 
   // Ítems repetidos sin sección propia (2ª ubicación, 3er par de padrinos…):
@@ -352,7 +422,9 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
     for (let i = 0; i < extraItems.length; i++) {
       const done = llenar(plantillas.get(step.type).html, step.type, step.type, { item: extraItems[i], instance: base + i + 1 });
       if (!done) continue;
-      const last = insertarEn(done.html, ancla && ancla.parentNode === body ? ancla.nextSibling : null);
+      const cont = (ancla && ancla.parentNode) || contenedorDeSecciones();
+      const ref = ancla && ancla.parentNode ? ancla.nextSibling : null;
+      const last = insertarEn(done.html, ref, cont);
       if (last) { ancla = last; ultimoNodo.set(step.type, last); }
       report.modules.push({ type: step.type, id: step.type, borrowedFrom: null, instance: base + i + 1 });
       for (const w of done.warnings) report.warnings.push({ type: step.type, ...w });
@@ -394,6 +466,15 @@ export function fillProvidedHtml({ html, eventType, data: rawData = {}, preferen
   // dónde mostrarlo todo, y el servicio que lo entrega lo lee de aquí.
   finalHtml = conDatosDelEvento(finalHtml, data, { confirmaciones: hasRsvp, festejados: pack.honorees === 2 ? [data.persona1, data.persona2] : [data.nombre] });
   finalHtml = aplicarRsvpComun(finalHtml);
+  // Vista previa desde cero: las secciones pendientes están en el HTML pero
+  // ocultas hasta que el usuario escriba datos en su grupo. Al finalizar no se
+  // oculta nada: la invitación queda completa con todos los módulos.
+  if (fromScratch && preview && finalHtml.includes('data-im-pending="true"')) {
+    const ocultar = '<style data-im-pending-style>[data-im-pending="true"]{display:none!important}</style>';
+    finalHtml = /<\/head>/i.test(finalHtml)
+      ? finalHtml.replace(/<\/head>/i, `${ocultar}\n</head>`)
+      : finalHtml.replace(/(<body[^>]*>)/i, `$1${ocultar}`);
+  }
   const placeholderImages = (finalHtml.match(/loremflickr\.com/g) || []).length;
   return { html: finalHtml, pack: pack.id, data, missing, report: { ...report, placeholderImages } };
 }

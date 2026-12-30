@@ -37,21 +37,37 @@ export interface FotoSlot {
  * corte…) se ajustan a lo que la persona fue llenando: si puso un padrino,
  * aparece UNA foto de padrino. Las demás secciones no se limitan.
  */
+const filasConDatos = (valor: unknown): number => (Array.isArray(valor)
+  ? valor.filter((fila) => fila && typeof fila === 'object'
+    && Object.values(fila as Record<string, unknown>).some((v) => (typeof v === 'boolean' ? v : String(v ?? '').trim() !== ''))).length
+  : 0);
+
 export const limiteDeFotos = (tipo: string, data: Record<string, unknown>): number => {
   const raiz = tipo.toLowerCase();
   if (raiz === 'portada') return 1;
   if (!esSeccionDePersonas(raiz)) return Infinity;
-  for (const [clave, valor] of Object.entries(data || {})) {
-    const c = clave.toLowerCase();
-    if (!Array.isArray(valor) || !/padrino|madrina|chambelan|dama|corte/.test(c)) continue;
-    // Solo cuentan las filas con algún dato; si el grupo está vacío, ninguna.
-    return valor.filter((fila) => fila && typeof fila === 'object'
-      && Object.values(fila as Record<string, unknown>).some((v) => String(v ?? '').trim() !== '')).length;
+  const d = data || {};
+  // El límite de fotos de una sección de personas es el número de personas
+  // capturadas. Antes se devolvía solo el primer arreglo encontrado: con
+  // damas + chambelanes, o con papás de ambos lados, el límite quedaba corto.
+  if (raiz === 'padres') {
+    if (Array.isArray(d.padres)) return filasConDatos(d.padres);
+    return filasConDatos(d.padres_novia) + filasConDatos(d.padres_novio);
   }
-  return Infinity; // el evento no tiene ese grupo de personas
+  if (raiz === 'padrinos') return filasConDatos(d.padrinos);
+  if (raiz === 'corte') return filasConDatos(d.damas) + filasConDatos(d.chambelanes);
+  let total = 0;
+  let encontrado = false;
+  for (const [clave, valor] of Object.entries(d)) {
+    const c = clave.toLowerCase();
+    if (!Array.isArray(valor) || !/padrino|madrina|chambelan|dama|corte|persona|acompan/.test(c)) continue;
+    encontrado = true;
+    total += filasConDatos(valor);
+  }
+  return encontrado ? total : Infinity; // el evento no tiene ese grupo de personas
 };
 
-const esSeccionDePersonas = (raiz: string) => /padrino|madrina|chambelan|dama|corte|familia|papa|mama|festejad|novi/.test(raiz);
+const esSeccionDePersonas = (raiz: string) => /padre|madre|padrino|madrina|chambelan|dama|corte|familia|papa|mama|festejad|novi|anfitrion|acompan/.test(raiz);
 
 /**
  * Los espacios que se le muestran a la persona, en orden: se aplican los
@@ -118,7 +134,9 @@ const recorrerLugares = (html: string, lang: string): { lugares: LugarDeFoto[]; 
       const tipo = (sec.getAttribute('data-gemini-id') || '').split('-')[0];
       sec.querySelectorAll('img').forEach((img) => {
         const src = img.getAttribute('src') || '';
-        if (SRC_REEMPLAZABLE.test(src)) {
+        const esFoto = img.hasAttribute('data-im-photo-slot')
+          || (SRC_REEMPLAZABLE.test(src) && !/^data:image\/svg\+xml/i.test(src));
+        if (esFoto) {
           lugares.push({ tipo, etiqueta: etiqueta(tipo), url: src.slice(0, 60), fondo: false, poner: (foto) => img.setAttribute('src', foto) });
         }
       });

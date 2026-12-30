@@ -149,7 +149,9 @@ export function createComposeRouter({ authMiddleware, ensureUserInDB }) {
         eventType: clean.eventType,
         data: clean.data,
         preferences: clean.preferences,
-        hasRsvp: plan ? plan.hasRsvp : false
+        hasRsvp: plan ? plan.hasRsvp : false,
+        fromScratch: body.fromScratch === true || body.fromScratch === 1 || body.fromScratch === 'true',
+        preview: body.preview === true || body.preview === 1 || body.preview === 'true'
       });
       let htmlFinal = result.html;
       // BILINGÜE: lenguaje 'en' ⇒ la invitación final del usuario va en inglés
@@ -189,7 +191,8 @@ export function createComposeRouter({ authMiddleware, ensureUserInDB }) {
           skipped: result.report?.skipped || [],
           warnings: result.report?.warnings || [],
           placeholderImages: result.report?.placeholderImages || 0,
-          agregadas: result.report?.agregadas || []
+          agregadas: result.report?.agregadas || [],
+          pending: result.report?.pending || []
         },
         eventType: result.pack,
         traduccion
