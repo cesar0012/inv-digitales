@@ -91,7 +91,7 @@ export const stabilizeImages = async (html: string, imageConfig?: ImageConfig): 
 
   // Get API key from config or use provided config
   let apiKey = imageConfig?.apiKey || '';
-  let model = imageConfig?.model || 'gemini-3.1-flash-image-preview';
+  let model = imageConfig?.model || 'gemini-nano-banana-3';
   
   // If no API key provided, try to get it from admin config
   if (!apiKey) {

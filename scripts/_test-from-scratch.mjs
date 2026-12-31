@@ -20,6 +20,7 @@ import {
 } from '../server/fromScratchService.js';
 import { fillProvidedHtml } from '../server/composer/compose.js';
 import { extraerPerfilDiseno } from '../server/ssr/designProfile.js';
+import { generateImageWithNanoBanana } from '../server/nanoBananaService.js';
 
 let fallos = 0;
 const check = (ok, nombre, extra = '') => {
@@ -28,6 +29,34 @@ const check = (ok, nombre, extra = '') => {
 };
 
 const IMG = (slot, alt = 'Foto') => `<img src="https://loremflickr.com/800/900/celebration,portrait" path="placeholder" memory_source="library" memory_type="image" memory_usage="custom" data-im-photo-slot="${slot}" data-asset-type="retrato" alt="${alt}" loading="lazy">`;
+
+// Fondos generados compartidos por varios módulos (como en el contrato real:
+// 6 imágenes Nano Banana únicas para las 11 secciones).
+const BG_KEYS = {
+  portada: 'portada-hero', padres: 'orlas-ceremonia', padrinos: 'orlas-ceremonia', corte: 'orlas-ceremonia',
+  countdown: 'ambiente-celebracion', ubicacion: 'ambiente-celebracion', itinerario: 'ambiente-celebracion',
+  vestimenta: 'detalles-vestimenta', regalos: 'detalles-vestimenta',
+  galeria: 'galeria-atmosfera', confirmacion: 'cierre-rsvp'
+};
+const BG_PROMPTS = {
+  'portada-hero': 'Escena editorial cinematográfica con la Torre Eiffel iluminada en dorado al atardecer, celosía de hierro, paleta #8e6e60 y #d7a49a, luz cálida, profundidad y grano, sin texto',
+  'orlas-ceremonia': 'Arquitectura ornamental con arcos botánicos, flores y luz cálida en paleta de la invitación, profundidad por capas y grano fino, sin texto',
+  'ambiente-celebracion': 'Atmósfera de celebración elegante al anochecer con faroles, luces bokeh y arquitectura clásica en paleta de la invitación, sin texto',
+  'detalles-vestimenta': 'Bodegón editorial con telas, joyería, flores y detalles de regalo en paleta de la invitación, luz suave y grano fino, sin texto',
+  'galeria-atmosfera': 'Fondo envolvente de jardín romántico con luces suaves y flores desenfocadas en paleta de la invitación, profundidad y grano, sin texto',
+  'cierre-rsvp': 'Cierre editorial elegante con faroles, pétalos y luz cálida en paleta de la invitación, profundidad atmosférica, sin texto'
+};
+const BG_PROMPT_DEFAULT = 'Fondo editorial cinematográfico con arquitectura ornamental, luz cálida, paleta de la invitación, profundidad y grano fino, sin texto';
+
+/** Agrega a cada sección el fondo generado Nano Banana que exige el contrato. */
+function decorarFondos(html) {
+  return html.replace(/<section data-gemini-id="([a-z]+)-principal"[^>]*>/g, (tag, type) => {
+    const key = BG_KEYS[type] || `${type}-fondo`;
+    const prompt = BG_PROMPTS[key] || BG_PROMPT_DEFAULT;
+    const attrs = tag.replace(/^<section\s+/, '').replace(/>$/, '');
+    return `<section ${attrs} path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected" data-image-key="${key}" data-image-prompt="${prompt}"><style>.fi-${type}{background-image:url('https://loremflickr.com/1920/1080/${type},elegant');}</style>`;
+  });
+}
 
 /** Fixture completa y válida según el contrato (sin contar IA). */
 function fixture({ confirmacion = true, omit = '', padresBoda = false } = {}) {
@@ -101,7 +130,7 @@ function fixture({ confirmacion = true, omit = '', padresBoda = false } = {}) {
     <p memory_key="confirmacion-texto" data-gemini-id="confirmacion-texto">Si estás invitado, recibirás un mensaje con un enlace personal para confirmar tu asistencia.</p>
     <p memory_key="confirmacion-fecha-limite" data-gemini-id="confirmacion-fecha-limite">Confirma antes del 28 de mayo de 2027</p>
   </section>`);
-  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Invitación · Sofía Ramírez</title><style>:root{--primary-color:#7a3b4d;--secondary-color:#d9a5b3;--accent-color:#d8b36a;--bg-color:#fbf6f2;--surface-color:#f3e7e9;--text-color:#2b1c21;--font-base:'Lora',serif;--font-heading:'Playfair Display',serif} body{margin:0;font-family:var(--font-base)} section{padding:2rem}</style></head><body>${sec.join('\n')}</body></html>`;
+  return decorarFondos(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Invitación · Sofía Ramírez</title><style>:root{--primary-color:#7a3b4d;--secondary-color:#d9a5b3;--accent-color:#d8b36a;--bg-color:#fbf6f2;--surface-color:#f3e7e9;--text-color:#2b1c21;--font-base:'Lora',serif;--font-heading:'Playfair Display',serif} body{margin:0;font-family:var(--font-base)} section{padding:2rem}</style></head><body>${sec.join('\n')}</body></html>`);
 }
 
 function sectionTypes(html) {
@@ -134,6 +163,13 @@ const conConfSinPlan = fixture({ confirmacion: true });
 check(!validateInvitationHtml(conConfSinPlan, { eventType: 'XV Años', hasRsvp: false }).ok, 'rechaza confirmación si el plan no tiene RSVP');
 const textoRsvpSinPlan = sinRsvp.replace('</body>', '<p>Por favor confirma tu asistencia</p></body>');
 check(!validateInvitationHtml(textoRsvpSinPlan, { eventType: 'XV Años', hasRsvp: false }).ok, 'rechaza texto de RSVP suelto si el plan no incluye RSVP');
+const sinFondo = valida.replace('memory_source="generated"', 'memory_source="library"');
+check(!validateInvitationHtml(sinFondo, { eventType: 'XV Años', hasRsvp: true }).ok, 'exige fondo generado Nano Banana en cada sección');
+const sinMarcadorCss = valida.replace(/<style>\.fi-portada\{[^<]*<\/style>/, '<style>.fi-portada{color:red}</style>');
+check(!validateInvitationHtml(sinMarcadorCss, { eventType: 'XV Años', hasRsvp: true }).ok, 'exige marcador loremflickr de fondo en el primer <style> de la sección');
+const unSoloFondo = valida.replace(/data-image-key="[^"]+"/g, 'data-image-key="unico"');
+const vUnico = validateInvitationHtml(unSoloFondo, { eventType: 'XV Años', hasRsvp: true });
+check(!vUnico.ok && vUnico.errors.some((e) => /al menos 3/.test(e)), 'exige al menos 3 imágenes generadas distintas (data-image-key)', vUnico.errors.join(' | '));
 
 console.log('\n2. Normalización (countdown, metadata, IDs, RSVP)');
 const crudo = fixture().replace(/<script[\s\S]*?<\/script>/g, '').replace(/data-countdown-unit="seconds"/, 'data-countdown-unit-removed="seconds"');
@@ -143,6 +179,19 @@ check(/invitation-editor-metadata/.test(norm) && /"generatedBy":"from-scratch"/.
 const nSin = normalizeGeneratedHtml(fixture({ confirmacion: true }), { editorConfig: {}, demo, art: null, hasRsvp: false });
 check(!sectionTypes(nSin).includes('confirmacion'), 'quita confirmación si el plan no tiene RSVP');
 check(validateInvitationHtml(nSin, { eventType: 'XV Años', hasRsvp: false }).ok, 'HTML normalizado sin RSVP sigue siendo válido');
+
+// La normalización también rescata fondos generados que el modelo omitió:
+// así el validador no rompe la generación y Nano Banana siempre recibe fondos.
+const artTorre = buildArtDirection({ eventType: 'XV Años', brief: 'Torre Eiffel en París', colors: {} });
+const sinFondos = valida
+  .replace(/ path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected" data-image-key="[^"]*" data-image-prompt="[^"]*"/g, '')
+  .replace(/<style>\.fi-[a-z]+\{[^<]*\}<\/style>/g, '');
+check(!validateInvitationHtml(sinFondos, { eventType: 'XV Años', hasRsvp: true }).ok, 'HTML sin fondos generados se rechaza si no se normaliza');
+const normFondos = normalizeGeneratedHtml(sinFondos, { editorConfig: { eventType: 'XV Años' }, demo, art: artTorre, hasRsvp: true });
+const vNormFondos = validateInvitationHtml(normFondos, { eventType: 'XV Años', hasRsvp: true });
+check(vNormFondos.ok, 'la normalización completa los fondos generados faltantes en todas las secciones', vNormFondos.errors.join(' | '));
+check(/data-image-key="portada-hero"/.test(normFondos) && /data-image-prompt="[^"]*Torre Eiffel/.test(normFondos), 'los prompts de fondo recuperados usan la estructura firma del brief');
+check((normFondos.match(/url\('https:\/\/loremflickr\.com\/1920/g) || []).length >= 10, 'cada sección recupera su marcador CSS de fondo generado');
 
 console.log('\n3. Llenado progresivo sin rack');
 const vacio = { padre: '', madre: '' };
@@ -213,6 +262,8 @@ const a1 = buildArtDirection({ eventType: 'XV Años', brief: 'elegante floral', 
 const a2 = buildArtDirection({ eventType: 'XV Años', brief: 'elegante floral', colors: {} });
 check(a1.paleta.primary === '#123456' && a1.paleta.secondary === '#abcdef', 'respeta los colores del cliente');
 check(a1.semilla !== a2.semilla, 'cada generación tiene semilla distinta');
+const aEiffel = buildArtDirection({ eventType: 'XV Años', brief: 'Quiero una invitación inspirada en la Torre Eiffel en París', colors: {} });
+check(aEiffel.motivo_detectado === 'Torre Eiffel / París' && /Torre Eiffel/.test(aEiffel.estructura_firma) && /Torre Eiffel/.test(aEiffel.prompt_visual_base), 'detecta el motivo del brief y lo convierte en estructura firma + prompt visual', JSON.stringify({ motivo: aEiffel.motivo_detectado, firma: aEiffel.estructura_firma }));
 
 console.log('\n6. Visión, Helium y fallback (Gemini simulado)');
 const fetchReal = globalThis.fetch;
@@ -291,7 +342,7 @@ let nLlam = 0;
 mockGemini((model, body, n) => {
   nLlam++;
   if (n <= 2) return respuestaGemini(fixture({ omit: 'regalos' }));
-  return respuestaGemini(`<style>.regalos-reparado{color:red}</style><section data-gemini-id="regalos-principal"><h2 data-gemini-id="regalos-titulo">Mesa de regalos</h2><article data-ch-item><p memory_key="regalos-nombre-1" data-gemini-id="regalos-nombre-1">Mesa de regalos</p><p memory_key="regalos-detalle-1" data-gemini-id="regalos-detalle-1">Liverpool · Evento 12345678</p></article><article data-ch-item><p memory_key="regalos-nombre-2" data-gemini-id="regalos-nombre-2">Lluvia de sobres</p><p memory_key="regalos-detalle-2" data-gemini-id="regalos-detalle-2">Sobres en la recepción</p></article></section>`);
+  return respuestaGemini(`<style>.regalos-reparado-antes{outline:0}</style><section data-gemini-id="regalos-principal" path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected" data-image-key="detalles-vestimenta" data-image-prompt="${BG_PROMPTS['detalles-vestimenta']}"><style>.regalos-reparado{color:red;background-image:url('https://loremflickr.com/1920/1080/regalos')}</style><h2 data-gemini-id="regalos-titulo">Mesa de regalos</h2><article data-ch-item><p memory_key="regalos-nombre-1" data-gemini-id="regalos-nombre-1">Mesa de regalos</p><p memory_key="regalos-detalle-1" data-gemini-id="regalos-detalle-1">Liverpool · Evento 12345678</p></article><article data-ch-item><p memory_key="regalos-nombre-2" data-gemini-id="regalos-nombre-2">Lluvia de sobres</p><p memory_key="regalos-detalle-2" data-gemini-id="regalos-detalle-2">Sobres en la recepción</p></article></section>`);
 });
 const genRep = await generateInvitationFromScratch({
   prompt: 'XV elegante',
@@ -299,8 +350,117 @@ const genRep = await generateInvitationFromScratch({
   config: { html_google_api_key: 'llave-prueba', html_google_model: 'gemini-helium', image_provider: 'loremflickr' },
   hasRsvp: true
 });
-check(nLlam === 3 && validateInvitationHtml(genRep.html, { eventType: 'XV Años', hasRsvp: true }).ok && sectionTypes(genRep.html).includes('regalos'), 'repara el módulo faltante y entrega la invitación válida', `llamadas=${nLlam}`);
+check(nLlam === 4 && validateInvitationHtml(genRep.html, { eventType: 'XV Años', hasRsvp: true }).ok && sectionTypes(genRep.html).includes('regalos'), 'repara el módulo faltante y entrega la invitación válida', `llamadas=${nLlam}`);
 check(genRep.html.includes('.regalos-reparado'), 'conserva el <style> que devuelve la reparación antes de la sección');
+
+// 6e. Crítica de diseño + refinamiento (segunda pasada de calidad)
+let nCrit = 0;
+let refinadoLlamado = false;
+globalThis.fetch = async (url, opts = {}) => {
+  const m = /models\/([^:]+):generateContent/.exec(String(url));
+  if (!m) return fetchReal(url, opts);
+  nCrit++;
+  const body = JSON.parse(opts.body);
+  const prompt = body.contents?.[0]?.parts?.[0]?.text || '';
+  if (prompt.includes('CRÍTICA DE DISEÑO (DIRECTOR DE ARTE)')) {
+    return respuestaGemini(JSON.stringify({
+      puntuacion: 62,
+      fortalezas: ['buena paleta'],
+      debilidades: ['faltan estructuras emblemáticas'],
+      mejoras: ['Construye una Torre Eiffel en SVG multicapa', 'Agrega 5 ornamentos por sección'],
+      estructura_firma_sugerida: 'Torre Eiffel calada en SVG con halo dorado'
+    }));
+  }
+  if (prompt.includes('FASE DE REFINAMIENTO')) {
+    refinadoLlamado = true;
+    return respuestaGemini(fixture().replace('</body>', '<div data-refinado="true" aria-hidden="true"></div></body>'));
+  }
+  return respuestaGemini(fixture());
+};
+const genRef = await generateInvitationFromScratch({
+  prompt: 'XV inspirada en la Torre Eiffel en París',
+  editorConfig: { eventType: 'XV Años', theme: '' },
+  config: { html_google_api_key: 'llave-prueba', html_google_model: 'gemini-helium', image_provider: 'loremflickr' },
+  hasRsvp: true
+});
+check(refinadoLlamado && nCrit >= 3 && genRef.meta.refined === true && genRef.meta.criticScore === 62, 'la crítica del director de arte dispara una pasada de refinamiento', `llamadas=${nCrit}, refined=${genRef.meta.refined}, score=${genRef.meta.criticScore}`);
+check(/data-refinado="true"/.test(genRef.html) && validateInvitationHtml(genRef.html, { eventType: 'XV Años', hasRsvp: true }).ok, 'adopta el refinamiento cuando sigue siendo válido');
+check(genRef.meta.artDirection.motivo_detectado === 'Torre Eiffel / París' && genRef.meta.artDirection.estructura_firma.includes('Torre Eiffel'), 'la dirección de arte convierte el motivo del brief en estructura firma');
+
+// 6e-bis. Si el refinamiento rompe el contrato, se descarta y se conserva el HTML válido.
+globalThis.fetch = async (url, opts = {}) => {
+  const m = /models\/([^:]+):generateContent/.exec(String(url));
+  if (!m) return fetchReal(url, opts);
+  const body = JSON.parse(opts.body);
+  const prompt = body.contents?.[0]?.parts?.[0]?.text || '';
+  if (prompt.includes('CRÍTICA DE DISEÑO (DIRECTOR DE ARTE)')) {
+    return respuestaGemini(JSON.stringify({ puntuacion: 50, mejoras: ['Mejora la estructura'], estructura_firma_sugerida: 'Arco monumental' }));
+  }
+  if (prompt.includes('FASE DE REFINAMIENTO')) return respuestaGemini(fixture({ omit: 'regalos' }));
+  return respuestaGemini(fixture());
+};
+const genRefBad = await generateInvitationFromScratch({
+  prompt: 'XV con refinamiento defectuoso',
+  editorConfig: { eventType: 'XV Años', theme: '' },
+  config: { html_google_api_key: 'llave-prueba', html_google_model: 'gemini-helium', image_provider: 'loremflickr' },
+  hasRsvp: true
+});
+check(genRefBad.meta.refined === false && sectionTypes(genRefBad.html).includes('regalos') && validateInvitationHtml(genRefBad.html, { eventType: 'XV Años', hasRsvp: true }).ok, 'descarta un refinamiento inválido y conserva la versión validada');
+
+// 6f. Nano Banana: imágenes generadas con prompt dirigido, compartidas por clave y sin duplicar base64.
+{
+  let imgCalls = 0;
+  const promptsImg = [];
+  const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  globalThis.fetch = async (url, opts = {}) => {
+    const m = /models\/([^:]+):generateContent/.exec(String(url));
+    if (!m) return fetchReal(url, opts);
+    const body = JSON.parse(opts.body);
+    const prompt = body.contents?.[0]?.parts?.[0]?.text || '';
+    if (m[1] === 'gemini-nano-banana-3') {
+      imgCalls++;
+      promptsImg.push(prompt);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ inlineData: { data: pngB64, mimeType: 'image/png' } }] }, finishReason: 'STOP' }]
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return respuestaGemini(fixture());
+  };
+  const genImg = await generateInvitationFromScratch({
+    prompt: 'XV inspirada en la Torre Eiffel',
+    editorConfig: { eventType: 'XV Años', theme: '' },
+    // Aunque exista un proveedor gratuito de respaldo, con API key de Google
+    // los fondos generados se hacen con Nano Banana.
+    config: { html_google_api_key: 'llave-prueba', html_google_model: 'gemini-helium', image_provider: 'gemini', image_api_key: 'img-key', image_model: 'gemini-nano-banana-3', free_image_provider: 'pollinations' },
+    hasRsvp: true
+  });
+  const { document: dImg } = parseHTML(genImg.html);
+  const padresStyle = dImg.querySelector('section[data-gemini-id="padres-principal"] style')?.textContent || '';
+  const padrinosStyle = dImg.querySelector('section[data-gemini-id="padrinos-principal"] style')?.textContent || '';
+  check(imgCalls === 6, 'Nano Banana genera una sola imagen por data-image-key compartida (6 únicas para 11 secciones)', `llamadas=${imgCalls}`);
+  check(promptsImg.some((p) => p.includes('Torre Eiffel')), 'usa data-image-prompt art-directed en lugar del template genérico');
+  check(genImg.html.includes('data-im-generated-images') && padresStyle.includes('var(--im-gen-orlas-ceremonia)') && padrinosStyle.includes('var(--im-gen-orlas-ceremonia)'), 'módulos que comparten clave usan la misma variable CSS de imagen generada');
+  check((genImg.html.match(/--im-gen-orlas-ceremonia\s*:\s*url\(/g) || []).length === 1, 'el data URI compartido se guarda una sola vez (sin duplicar base64 por módulo)');
+  check(!/url\(['"]https:\/\/loremflickr\.com\/1920/i.test(genImg.html), 'los marcadores CSS de fondo se sustituyen por las imágenes Nano Banana');
+  check(/^<!DOCTYPE html>/i.test(genImg.html) && /<!--\s*INVITATION_DATA:/.test(genImg.html), 'tras Nano Banana conserva doctype y metadata INVITATION_DATA');
+}
+
+// 6f-bis. Fallback de modelo de imagen si Nano Banana 3 no está habilitado.
+{
+  const seen = [];
+  globalThis.fetch = async (url) => {
+    const m = /models\/([^:]+):generateContent/.exec(String(url));
+    seen.push(m?.[1] || '');
+    if (m?.[1] === 'gemini-nano-banana-3') {
+      return new Response(JSON.stringify({ error: { message: 'models/gemini-nano-banana-3 is not found' } }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ inlineData: { data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB', mimeType: 'image/png' } }] }, finishReason: 'STOP' }]
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const imgFallback = await generateImageWithNanoBanana('fondo editorial sin texto', 'img-key', 'gemini-nano-banana-3');
+  check(imgFallback.success && imgFallback.model === 'gemini-nano-banana-2.1' && seen[0] === 'gemini-nano-banana-3', 'Nano Banana hace fallback al siguiente modelo de imagen si el configurado no está disponible', JSON.stringify(seen));
+}
 
 // 6d. Modelo fuera de la cadena: error claro y sin HTML inválido
 capturados = [];

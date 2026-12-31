@@ -6,11 +6,15 @@
  *   2. Dirección de arte única por generación (semilla nueva, sin catálogo).
  *   3. Una llamada a Gemini (Helium por defecto, con fallback) que escribe la
  *      invitación completa desde cero siguiendo el contrato de módulos.
- *   4. Normalización determinista (IDs, countdown, RSVP, metadata).
+ *   4. Normalización determinista (IDs, countdown, RSVP, metadata y contrato
+ *      de fondos generados Nano Banana con claves compartibles).
  *   5. Validación bloqueante; si falta algo se pide una regeneración/reparación
  *      dirigida SIN consultar el rack.
+ *   5b. Crítica de diseño + refinamiento (segunda pasada de calidad; si el
+ *      refinamiento rompe el contrato se conserva la versión validada).
  *   6. Resolución de imágenes con el pipeline existente (biblioteca local /
- *      proveedor gratuito / Nano Banana), nunca con módulos del rack.
+ *      proveedor gratuito / Nano Banana, con prompts dirigidos y una imagen
+ *      compartida por clave), nunca con módulos del rack.
  *
  * El rack modular (knowledge_base_modules, RAG templates, catálogo) no se
  * consulta en ningún punto de este archivo.
@@ -20,6 +24,7 @@ import { parseHTML } from 'linkedom';
 import {
   DEFAULT_TEXT_MODEL,
   DEFAULT_VISION_MODEL,
+  DEFAULT_IMAGE_MODEL,
   TEXT_MODEL_FALLBACKS,
   VISION_MODEL_FALLBACKS,
   resolveModelChain,
@@ -34,7 +39,10 @@ import {
 } from './fromScratchContract.js';
 import {
   FROM_SCRATCH_SYSTEM_PROMPT,
-  buildFromScratchUserPrompt
+  CRITIC_SYSTEM_PROMPT,
+  buildFromScratchUserPrompt,
+  buildCriticPrompt,
+  buildRefinementPrompt
 } from './fromScratchPrompt.js';
 import { resolvePlaceholders } from './agentOrchestrator.js';
 import { unificarDataGeminiId } from './composer/ids.js';
@@ -258,6 +266,170 @@ const PALETTE_PRESETS = [
   { primary: '#6f4e37', secondary: '#d8b08c', accent: '#f0dcc8', bg: '#fbf5ef', surface: '#efe1d3', text: '#2a1e17', keywords: ['café', 'chocolate', 'tierra', 'otoño', 'madera', 'clásic', 'vintage'] }
 ];
 
+/**
+ * Motivos/estructuras reconocibles que el brief o la imagen de concepto pueden
+ * pedir. Cada uno define la ESTRUCTURA FIRMA que el modelo debe construir en
+ * SVG/CSS y el prompt visual base para las imágenes Nano Banana. Si el brief
+ * menciona "Torre Eiffel", "castillo", "mariposas", etc., esto lo vuelve
+ * obligatorio y concreto en lugar de dejar que el modelo caiga en una card genérica.
+ */
+const MOTIF_LIBRARY = [
+  {
+    id: 'eiffel-paris',
+    re: /eiffel|par[ií]s|parisino|torre\s+eiffel|francia|champs|montmartre|louvre|pont\s+neuf/i,
+    label: 'Torre Eiffel / París',
+    estructura: 'Torre Eiffel protagonista construida como modelo 3D wireframe con proyección en perspectiva (canvas 2D dentro de un IIFE o SVG multicapa) con celosía de hierro, arcos, niveles, remate, antena, luces cálidas y destellos; iluminación dorada con halo y reflejo, integrada tras el título de la portada y repetida como sello/divisor en las secciones.',
+    firma: 'romance parisino con la Torre Eiffel como estructura central iluminada',
+    prompt: 'Escena editorial cinematográfica de la Torre Eiffel iluminada en dorado al atardecer parisino, celosía de hierro nítida, cielo y niebla en paleta {palette}, faroles y luces bokeh, profundidad atmosférica, grano fino de película, composición con espacio negativo para tipografía',
+    motivos: ['Torre Eiffel', 'faroles parisinos', 'arquitectura haussmanniana', 'flores y encaje']
+  },
+  {
+    id: 'castillo-cuento',
+    re: /castillo|cuento|princesa|medieval|reino|fortaleza|palacio\s+de\s+cuento|torre\s+del\s+castillo/i,
+    label: 'Castillo de cuento',
+    estructura: 'Castillo de cuento con torres, almenas, puente y ventanas iluminadas construido en SVG multicapa con profundidad, nébla y luz cálida; enmarcado por enredaderas o estrellas y usado como silueta/emblema en secciones.',
+    firma: 'castillo de cuento iluminado como estructura principal',
+    prompt: 'Castillo de cuento de hadas con torres y almenas iluminadas, niebla suave y luz cálida en paleta {palette}, jardín nocturno, estrellas y luciérnagas, ilustración editorial de gran formato con profundidad y grano, espacio negativo para texto',
+    motivos: ['castillo', 'torres', 'estrellas', 'enredaderas']
+  },
+  {
+    id: 'arco-botanico',
+    re: /floral|flores|jard[ií]n|bot[aá]nic|rosas|peon[ií]as|primavera|boda\s+en\s+el\s+jard[ií]n|enramada|follaje|hojas/i,
+    label: 'Arco botánico',
+    estructura: 'Arco botánico monumental en SVG con ramas, hojas, rosas/peonías y luz filtrándose entre pétalos; marco orgánico asimétrico que abraza la portada y se descompone en guirnaldas, esquinas y divisores para el resto de módulos.',
+    firma: 'arco botánico exuberante con luz entre pétalos como marco protagonista',
+    prompt: 'Arco floral monumental de rosas, peonías y follaje exuberante en paleta {palette}, luz dorada filtrándose entre los pétalos, jardín romántico con bokeh y profundidad, fotografía/ilustración editorial con grano fino, espacio negativo central para tipografía',
+    motivos: ['arco de flores', 'rosas y peonías', 'hojas y ramas', 'luz entre pétalos']
+  },
+  {
+    id: 'mar-sirena',
+    re: /bajo\s+el\s+mar|sirena|oc[eé]ano|playa|marino|burbujas|conchas|olas|tropical|palmera|isla|acu[aá]tic/i,
+    label: 'Mar / sirena',
+    estructura: 'Olas y corales en capas SVG con profundidad submarina, perlas, burbujas y rayos de luz; una figura de sirena/cola o portal de conchas como estructura central, con ondas que fluyen entre secciones.',
+    firma: 'portal marino con olas, coral y luz submarina',
+    prompt: 'Escena submarina editorial con olas translúcidas, coral, perlas y rayos de luz atravesando el agua en paleta {palette}, burbujas brillantes, profundidad cinematográfica y grano, espacio negativo para texto',
+    motivos: ['olas en capas', 'coral y perlas', 'burbujas', 'rayos de luz submarina']
+  },
+  {
+    id: 'celestial',
+    re: /galaxia|estrell|constelaci|luna|planet|astronom|cosmos|cielo\s+nocturno|celestial|eclipse|cometa/i,
+    label: 'Bóveda celestial',
+    estructura: 'Bóveda celestial en SVG con constelaciones, órbitas, luna/planetas, polvo de estrellas y anillos dorados; un domo o portal astronómico como estructura central con destellos y partículas animadas.',
+    firma: 'bóveda celestial con constelaciones y órbitas luminosas',
+    prompt: 'Bóveda celestial cinematográfica con constelaciones finas, órbitas doradas, luna creciente y polvo de estrellas en paleta {palette}, nebulosa profunda, brillos y bokeh, ilustración editorial con grano y espacio negativo para texto',
+    motivos: ['constelaciones', 'luna', 'órbitas', 'destellos estelares']
+  },
+  {
+    id: 'art-deco',
+    re: /art\s*d[eé]co|gatsby|años\s+veinte|años\s+20|flapper|charleston|burlesque|geometr[ií]a\s+dorada/i,
+    label: 'Portal art déco',
+    estructura: 'Portal art déco simétrico con arcos escalonados, abanicos geométricos, líneas doradas y vitrales; marcos repetidos, monograma central y textura de folio metálico con sombras duras y glamurosas.',
+    firma: 'portal art déco geométrico con arcos dorados y vitrales',
+    prompt: 'Portal art déco monumental con arcos escalonados, abanicos geométricos y líneas doradas sobre fondo profundo en paleta {palette}, vitrales luminosos, terciopelo y mármol, fotografía editorial glamurosa con reflejos y grano, espacio negativo para texto',
+    motivos: ['arcos escalonados', 'abanicos geométricos', 'líneas doradas', 'vitrales']
+  },
+  {
+    id: 'mariposas',
+    re: /mariposa|mariposas|metamorfosis|alas/i,
+    label: 'Mariposas / metamorfosis',
+    estructura: 'Nube de mariposas en SVG con alas multicapa, patrones y trayectorias curvas que guían la mirada; una mariposa gigante/alas envolventes como marco de la portada y micro mariposas como viñetas y divisores.',
+    firma: 'mariposas multicapa envolviendo la portada en trayectoria luminosa',
+    prompt: 'Nube de mariposas luminosas con alas multicapa y patrones iridiscentes en paleta {palette}, pétalos y luz dorada, fondo onírico con bokeh y profundidad, ilustración editorial con grano fino, espacio negativo para texto',
+    motivos: ['mariposas multicapa', 'alas iridiscentes', 'pétalos', 'luces bokeh']
+  },
+  {
+    id: 'bosque-encantado',
+    re: /bosque|encantado|hada|hadas|luci[eé]rnaga|musgo|helecho|forest|árboles|arboleda/i,
+    label: 'Bosque encantado',
+    estructura: 'Bosque encantado en SVG por capas (troncos, helechos, luciérnagas, niebla y rayos de luz); un portal de raíces o árbol antiguo como estructura central con profundidad y luces flotantes.',
+    firma: 'portal de raíces y árbol antiguo entre luciérnagas',
+    prompt: 'Bosque encantado editorial con árboles antiguos, raíces, helechos y luciérnagas doradas en paleta {palette}, niebla azulada y rayos de luz entre las hojas, profundidad por capas, ilustración con grano fino y espacio negativo para texto',
+    motivos: ['árbol antiguo', 'luciérnagas', 'helechos', 'niebla entre árboles']
+  },
+  {
+    id: 'invierno',
+    re: /invierno|nieve|hielo|copos|nevado|escarcha|navidad/i,
+    label: 'Palacio de hielo',
+    estructura: 'Palacio/cristales de hielo en SVG con copos de nieve geométricos, prismas translúcidos, escarcha y luz fría; estructura central de arcos de hielo con brillos y sombras azuladas.',
+    firma: 'palacio de cristales de hielo con copos geométricos',
+    prompt: 'Palacio de hielo y cristales translúcidos con copos de nieve geométricos y luz fría en paleta {palette}, escarcha brillante, bokeh invernal y profundidad, ilustración editorial con grano, espacio negativo para texto',
+    motivos: ['copos de nieve', 'cristales de hielo', 'arcos gélidos', 'brillos']
+  },
+  {
+    id: 'vaquero',
+    re: /vaquer|rancho|oeste|tejan|caballo|charra|charro|mariachi|m[eé]xic/i,
+    label: 'Rancho / fiesta mexicana',
+    estructura: 'Herradura, lazo, sombrero y papel picado en SVG con texturas de cuero/madera y luz cálida; arco de madera o portal de hacienda como estructura central con flores y tela otomí.',
+    firma: 'portal de hacienda con herradura, papel picado y luz cálida',
+    prompt: 'Hacienda al atardecer con arco de madera, herradura y papel picado, flores y telas en paleta {palette}, luz cálida dorada, polvo en el aire y profundidad, fotografía editorial con grano y espacio negativo para texto',
+    motivos: ['herradura', 'papel picado', 'flores', 'madera y cuero']
+  }
+];
+
+/** Firma visual por arquetipo cuando el brief no pide un motivo concreto. */
+const ARCHETYPE_SIGNATURES = {
+  'editorial-asimétrico': {
+    estructura: 'Monograma escultórico gigante y recortado en SVG que se superpone a la fotografía, con líneas editoriales finas y un marco arquitectónico asimétrico que cruza la retícula.',
+    firma: 'monograma escultórico editorial superpuesto a la fotografía',
+    prompt: 'Bodegón editorial de gran formato con arquitectura minimalista, texturas de papel y tela en paleta {palette}, luz lateral dramática, sombras alargadas y grano fino, espacio negativo generoso para tipografía',
+    motivos: ['monograma escultórico', 'retícula editorial', 'texturas de papel']
+  },
+  'collage-artesanal': {
+    estructura: 'Collage por capas con marcos tipo polaroid, cinta washi, recortes de papel y fotografías superpuestas con sombras realistas; un sello o etiqueta cosida como firma central.',
+    firma: 'collage artesanal con recortes, cinta y polaroids superpuestas',
+    prompt: 'Bodegón artesanal sobre papel crema con recortes, cinta washi, pétalos secos y telas en paleta {palette}, luz natural suave, sombras de papel y grano analógico, espacio negativo para texto',
+    motivos: ['polaroids', 'cinta washi', 'papel rasgado', 'sello cosido']
+  },
+  'cinemático-pantalla': {
+    estructura: 'Portada cinematográfica con marco de cine (letterbox), haces de luz volumétricos y un portal/ventanal monumental en SVG; transiciones por cortina y títulos con escala de cartel de cine.',
+    firma: 'portal cinematográfico con haces de luz y marco de cine',
+    prompt: 'Escena cinematográfica de gran formato con haces de luz volumétricos, niebla y arquitectura monumental en paleta {palette}, lente anamórfica, bokeh y grano de película, espacio negativo para título',
+    motivos: ['haces de luz', 'marco de cine', 'niebla', 'títulos de cartel']
+  },
+  'botánico-etéreo': {
+    estructura: 'Arco orgánico de ramas y flores en SVG con curvas asimétricas que envuelven el contenido; pétalos flotando y sombras suaves de hojas proyectadas sobre el fondo.',
+    firma: 'marco orgánico de ramas y pétalos flotantes',
+    prompt: 'Composición botánica etérea con ramas, hojas y flores en paleta {palette}, luz suave de mañana, sombras de hojas y pétalos flotando, profundidad y grano fino, espacio negativo para texto',
+    motivos: ['ramas curvas', 'pétalos flotantes', 'sombras de hojas']
+  },
+  'art-déco-geométrico': {
+    estructura: 'Marco art déco simétrico con arcos escalonados, abanicos y líneas de foil dorado; monograma central dentro de un sol radiante geométrico.',
+    firma: 'sol radiante art déco con arcos escalonados y foil dorado',
+    prompt: 'Arquitectura art déco simétrica con arcos escalonados, abanicos geométricos y foil dorado en paleta {palette}, mármol negro y terciopelo, iluminación glamurosa y grano, espacio negativo para texto',
+    motivos: ['arcos escalonados', 'abanico geométrico', 'foil dorado', 'sol radiante']
+  },
+  'brutalista-poético': {
+    estructura: 'Bloques tipográficos desproporcionados, marcos crudos y un collage geométrico en SVG con líneas que se salen de la retícula; contraste fuerte y composición inesperada.',
+    firma: 'collage tipográfico brutalista con geometría cruda y contraste',
+    prompt: 'Composición gráfica audaz con bloques de color, texturas de hormigón y papel en paleta {palette}, luz dura y sombras marcadas, estética editorial experimental, espacio negativo para tipografía',
+    motivos: ['bloques geométricos', 'textura de papel', 'líneas crudas']
+  },
+  'storybook-capas': {
+    estructura: 'Teatro de papel/diorama por capas en SVG con profundidad, siluetas de escenario, nubes y astros; marcos de cuento que se abren al hacer scroll.',
+    firma: 'diorama de cuento por capas con escenario y astros',
+    prompt: 'Diorama de cuento por capas con siluetas de escenario, nubes y astros en paleta {palette}, luz mágica cálida, profundidad de teatro de papel y grano fino, espacio negativo para texto',
+    motivos: ['diorama por capas', 'siluetas de escenario', 'nubes y astros']
+  },
+  'minimal-lujo': {
+    estructura: 'Una línea escultórica de foil que dibuja un motivo/emblema minimalista en SVG, con una fotografía protagonista a sangre, mucho aire y detalles de precisión quirúrgica.',
+    firma: 'línea escultórica de foil y fotografía protagonista con aire de lujo',
+    prompt: 'Fotografía editorial minimalista de lujo con una textura protagonista (seda, mármol o agua) en paleta {palette}, luz suave y sombras precisas, mucho espacio negativo, grano fino, sin texto',
+    motivos: ['línea de foil', 'textura de seda/mármol', 'aire generoso']
+  },
+  'vitral-nocturno': {
+    estructura: 'Vitral nocturno en SVG con paneles translúcidos, luz de color filtrándose y partículas flotantes; un rosetón o portal luminoso como estructura central.',
+    firma: 'rosetón de vitral nocturno con luz de color y partículas',
+    prompt: 'Vitral monumental nocturno con paneles translúcidos y luz de color en paleta {palette}, partículas flotantes y niebla, atmósfera misteriosa y luminosa, grano fino y profundidad, espacio negativo para texto',
+    motivos: ['vitral', 'rosetón', 'luz de color', 'partículas']
+  },
+  'retro-poster': {
+    estructura: 'Póster retro con tipografía display, tramas de medios tonos, sellos y bloques de color; marcos gráficos fuertes y un sello central como pieza de colección.',
+    firma: 'póster retro con tramas, sellos y bloques gráficos fuertes',
+    prompt: 'Ilustración de póster retro con tramas de medios tonos, texturas de impresión y bloques de color en paleta {palette}, luz cálida de época, composición gráfica fuerte y grano, espacio negativo para texto',
+    motivos: ['trama de medios tonos', 'sello retro', 'bloques de color']
+  }
+};
+
 function hashSeed(str) {
   let h = 2166136261;
   for (const ch of String(str)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
@@ -290,6 +462,38 @@ export function buildArtDirection({ eventType = '', brief = '', colors = {}, con
   const primary = hex(colors.primary) || guideColors[0] || hex(colors.vestimentaPaleta?.[0]) || preset.primary;
   const secondary = hex(colors.secondary) || guideColors[1] || hex(colors.vestimentaPaleta?.[1]) || preset.secondary;
   const accent = hex(colors.vestimentaPaleta?.[2]) || guideColors[2] || preset.accent;
+  const bg = conceptGuide?.formalidad === 'minimalista' ? '#ffffff' : preset.bg;
+  const palette = {
+    primary, secondary, accent,
+    bg,
+    surface: preset.surface,
+    text: preset.text
+  };
+
+  // Detectar motivos/estructuras del brief o de la imagen de concepto. Si hay
+  // más de uno, el primero detectado en el brief manda como estructura firma.
+  const conceptText = conceptGuide
+    ? [conceptGuide.layout, conceptGuide.mood, ...(conceptGuide.motivos || []), ...(conceptGuide.elementos_destacados || [])].filter(Boolean).join(' ')
+    : '';
+  const searchText = `${brief || ''} ${conceptText}`;
+  const detectedMotifs = MOTIF_LIBRARY.filter((m) => m.re.test(searchText));
+  const brandMotif = detectedMotifs[0] || null;
+  const archetypeSignature = ARCHETYPE_SIGNATURES[archetype.key] || ARCHETYPE_SIGNATURES['editorial-asimétrico'];
+  const paletteHex = [primary, secondary, accent, palette.bg, palette.text].filter(Boolean).join(', ');
+  const paletteCore = [primary, secondary, accent].filter(Boolean).join(', ');
+  const estructuraFirma = (brandMotif?.estructura || archetypeSignature.estructura).replace(/\{palette\}/g, paletteCore);
+  const firmaVisual = brandMotif?.firma || archetypeSignature.firma;
+  const motivosConcretos = Array.from(new Set([
+    ...(brandMotif?.motivos || []),
+    ...(conceptGuide?.motivos || []),
+    ...(conceptGuide?.elementos_destacados || []),
+    ...(archetypeSignature.motivos || [])
+  ].map((m) => String(m || '').trim()).filter(Boolean))).slice(0, 8);
+  const promptBaseTemplate = brandMotif?.prompt || archetypeSignature.prompt || 'Escena editorial atmosférica inspirada en {motifs} en paleta {palette}, luz cinematográfica, profundidad por capas y grano fino';
+  const promptVisualBase = promptBaseTemplate
+    .replace(/\{palette\}/g, paletteHex)
+    .replace(/\{motifs\}/g, motivosConcretos.slice(0, 4).join(', '));
+
   return {
     semilla: seed,
     arquetipo: archetype.key,
@@ -301,13 +505,15 @@ export function buildArtDirection({ eventType = '', brief = '', colors = {}, con
     ornamento: conceptGuide?.motivos?.length ? conceptGuide.motivos.join(', ') : ornament,
     tratamiento_fotografico: photoTreatment,
     movimiento: motion,
-    paleta: {
-      primary, secondary, accent,
-      bg: conceptGuide?.formalidad === 'minimalista' ? '#ffffff' : preset.bg,
-      surface: preset.surface,
-      text: preset.text
-    },
-    direccion_unica: `Semilla ${seed}: ${archetype.layout} Tipografía ${typography.join(' + ')}. Ornamento: ${ornament}. Movimiento: ${motion}. Fotos: ${photoTreatment}. Esta combinación no debe repetirse en otra invitación.`
+    paleta: palette,
+    // Enriquecimiento para calidad: estructura protagonista + motivos concretos
+    // + prompt base de las imágenes Nano Banana (sin texto).
+    motivo_detectado: brandMotif?.label || '',
+    firma_visual: firmaVisual,
+    estructura_firma: estructuraFirma,
+    motivos_concretos: motivosConcretos,
+    prompt_visual_base: `${promptVisualBase}. Sin texto, sin letras, sin logotipos, sin marcas de agua, sin personas identificables.`,
+    direccion_unica: `Semilla ${seed}: ${archetype.layout} Tipografía ${typography.join(' + ')}. Firma: ${firmaVisual}. Ornamento: ${ornament}. Movimiento: ${motion}. Fotos: ${photoTreatment}. Esta combinación no debe repetirse en otra invitación.`
   };
 }
 
@@ -467,6 +673,103 @@ function ensureEditorMetadata(document, { eventType, theme, primaryColor, second
   return metadata;
 }
 
+/** Claves y grupos de fondos generados por defecto (cuando el modelo omite el contrato). */
+const DEFAULT_BG_KEY_BY_MODULE = {
+  portada: 'portada-hero',
+  padres: 'orlas-ceremonia', padrinos: 'orlas-ceremonia', corte: 'orlas-ceremonia',
+  countdown: 'ambiente-celebracion', ubicacion: 'ambiente-celebracion', itinerario: 'ambiente-celebracion',
+  vestimenta: 'detalles-vestimenta', regalos: 'detalles-vestimenta',
+  galeria: 'galeria-atmosfera',
+  confirmacion: 'cierre-rsvp'
+};
+const DEFAULT_BG_GROUP_DESC = {
+  'portada-hero': 'Fondo protagonista para portada, escena amplia con espacio negativo para el título',
+  'orlas-ceremonia': 'Fondo ornamental para familiares y corte, con arquitectura y adornos que enmarcan el contenido',
+  'ambiente-celebracion': 'Fondo atmosférico de la celebración y el lugar, con luces y profundidad',
+  'detalles-vestimenta': 'Bodegón editorial de telas, joyería, flores y regalos con luz suave',
+  'galeria-atmosfera': 'Fondo envolvente para la galería de recuerdos, con luces y desenfoque suave',
+  'cierre-rsvp': 'Cierre editorial elegante con faroles, pétalos y luz cálida'
+};
+
+function fallbackBgPrompt(type, key, art) {
+  const desc = DEFAULT_BG_GROUP_DESC[key] || `Fondo editorial atmosférico para la sección ${type}`;
+  const base = String(art?.prompt_visual_base || '').replace(/\s+/g, ' ').trim();
+  const palette = art?.paleta
+    ? [art.paleta.primary, art.paleta.secondary, art.paleta.accent].filter(Boolean).join(', ')
+    : '';
+  const parts = [desc];
+  if (art?.motivo_detectado) parts.push(`Motivo: ${art.motivo_detectado}.`);
+  if (base) parts.push(base.replace(/[.]+$/g, '') + '.');
+  if (palette) parts.push(`Paleta ${palette}.`);
+  let prompt = parts.join(' ').replace(/\s+/g, ' ').trim();
+  if (!/sin texto/i.test(prompt)) {
+    prompt += ' Sin texto, sin letras, sin logotipos, sin marcas de agua, sin personas identificables.';
+  }
+  return prompt.slice(0, 900);
+}
+
+/**
+ * Garantiza determinísticamente el contrato de fondos generados Nano Banana
+ * en todas las secciones, aun si el modelo lo omitió o lo dejó incompleto:
+ * atributos en la raíz, primer <style> con marcador loremflickr y al menos 3
+ * claves distintas. Si el HTML ya fue resuelto (las secciones usan
+ * var(--im-gen-...) en vez del marcador), no vuelve a insertar marcadores.
+ */
+function ensureGeneratedBackgrounds(document, art) {
+  const isModuleSection = (sec) => {
+    const gid = sec.getAttribute('data-gemini-id') || '';
+    return MODULE_ORDER.includes(gid.split('-')[0].toLowerCase());
+  };
+  const sections = Array.from(document.querySelectorAll('section[data-gemini-id]')).filter(isModuleSection);
+  if (!sections.length) return;
+
+  const assignBackground = (sec, type, key, prompt) => {
+    const gid = sec.getAttribute('data-gemini-id') || `${type}-principal`;
+    sec.setAttribute('path', 'placeholder');
+    sec.setAttribute('memory_source', 'generated');
+    sec.setAttribute('memory_type', 'background');
+    sec.setAttribute('memory_usage', 'protected');
+    sec.setAttribute('data-image-key', key);
+    sec.setAttribute('data-image-prompt', prompt);
+    const firstStyle = sec.querySelector('style');
+    const css = firstStyle ? (firstStyle.textContent || '') : '';
+    const hasMarker = /background(?:-image)?\s*:[^;{}]*url\(['"]?https?:\/\/loremflickr\.com\/[^'")\s]+['"]?\)/i.test(css);
+    const hasResolvedVar = /var\(--im-gen-[a-z0-9_-]+\)/i.test(css);
+    if (!hasMarker && !hasResolvedVar) {
+      const rule = `section[data-gemini-id="${gid}"]{background-image:url('https://loremflickr.com/1920/1080/${type},elegant');}`;
+      if (firstStyle) firstStyle.textContent = `${rule}\n${css}`;
+      else {
+        const st = document.createElement('style');
+        st.textContent = rule;
+        sec.insertBefore(st, sec.firstChild || null);
+      }
+    }
+  };
+
+  let keys = new Set();
+  for (const sec of sections) {
+    const type = (sec.getAttribute('data-gemini-id') || '').split('-')[0].toLowerCase();
+    const keyRaw = (sec.getAttribute('data-image-key') || '').trim();
+    const key = /^[a-z0-9][a-z0-9_-]{1,63}$/i.test(keyRaw) ? keyRaw.toLowerCase() : (DEFAULT_BG_KEY_BY_MODULE[type] || `${type}-fondo`);
+    const promptRaw = (sec.getAttribute('data-image-prompt') || '').replace(/\s+/g, ' ').trim();
+    const prompt = promptRaw.length >= 24
+      ? promptRaw
+      : fallbackBgPrompt(type, key, art);
+    assignBackground(sec, type, key, prompt);
+    keys.add(key);
+  }
+
+  // Si el modelo compartió demasiado (menos de 3 imágenes distintas), se
+  // reasigna por grupos editoriales para garantizar variedad visual.
+  if (keys.size < 3 && sections.length >= 3) {
+    for (const sec of sections) {
+      const type = (sec.getAttribute('data-gemini-id') || '').split('-')[0].toLowerCase();
+      const key = DEFAULT_BG_KEY_BY_MODULE[type] || `${type}-fondo`;
+      assignBackground(sec, type, key, fallbackBgPrompt(type, key, art));
+    }
+  }
+}
+
 /** Normaliza el documento generado: IDs editables, countdown, RSVP y metadata. */
 export function normalizeGeneratedHtml(html, { editorConfig = {}, demo, art, hasRsvp = false, conceptGuide = null } = {}) {
   const full = cleanGeneratedHtml(html);
@@ -536,6 +839,9 @@ export function normalizeGeneratedHtml(html, { editorConfig = {}, demo, art, has
   }
   // Un data-gemini-id nunca puede repetirse en el documento.
   unificarDataGeminiId(document);
+
+  // Fondos generados Nano Banana: completa lo que falte en lugar de fallar.
+  ensureGeneratedBackgrounds(document, art);
 
   // Metadata del editor + título (para historial/SEO/editor).
   const meta = ensureEditorMetadata(document, {
@@ -614,6 +920,22 @@ function makeSeed() {
 
 function mergeErrors(validation) {
   return [...(validation.errors || [])];
+}
+
+/** Interpreta la crítica JSON del director de arte; null si no es utilizable. */
+function parseCritique(text) {
+  const obj = parseJsonLoose(text);
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const list = (v) => (Array.isArray(v) ? v : (typeof v === 'string' ? [v] : []))
+    .map((x) => String(x || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 8);
+  const mejoras = list(obj.mejoras ?? obj.improvements);
+  const fortalezas = list(obj.fortalezas ?? obj.strengths);
+  const debilidades = list(obj.debilidades ?? obj.weaknesses);
+  const signature = String(obj.estructura_firma_sugerida ?? obj.signature_suggestion ?? '').trim();
+  const scoreRaw = Number(obj.puntuacion ?? obj.score);
+  const puntuacion = Number.isFinite(scoreRaw) ? Math.max(0, Math.min(100, Math.round(scoreRaw))) : 0;
+  if (!mejoras.length && !signature && !puntuacion) return null;
+  return { puntuacion, fortalezas, debilidades, mejoras, estructura_firma_sugerida: signature };
 }
 
 /**
@@ -723,7 +1045,7 @@ export async function generateInvitationFromScratch({
           errors: [`Repara el módulo faltante: ${type}`],
           optic: 'section'
         });
-        const repairText = `Devuelve ÚNICAMENTE la sección <section data-gemini-id="${type}-principal">...</section> del módulo "${type}", completa y autocontenida (con su <style> propio), respetando TODOS los memory_key y el contrato del mensaje anterior. No incluyas <!DOCTYPE>, <html> ni explicaciones.`;
+        const repairText = `Devuelve ÚNICAMENTE la sección <section data-gemini-id="${type}-principal">...</section> del módulo "${type}", completa y autocontenida (con su primer <style> que incluya el marcador loremflickr del fondo generado Nano Banana, los atributos path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected" data-image-key y data-image-prompt, y todos sus memory_key), respetando TODOS los memory_key y el contrato del mensaje anterior. No incluyas <!DOCTYPE>, <html> ni explicaciones.`;
         const result = await callGeminiWithFallback({
           apiKey,
           configuredModel: configuredTextModel,
@@ -753,16 +1075,90 @@ export async function generateInvitationFromScratch({
     throw err;
   }
 
+  // 4b. Crítica de diseño + refinamiento: una segunda pasada con Helium (o el
+  // modelo configurado) eleva la estructura protagonista, la riqueza
+  // ornamental, la composición editorial y los prompts de las imágenes. Si la
+  // crítica no es JSON válido o el refinamiento rompe el contrato, se conserva
+  // la versión validada anterior (nunca se pierde una invitación válida).
+  let refined = false;
+  let criticScore = null;
+  try {
+    const criticPrompt = buildCriticPrompt({ html, art, brief, demo, hasRsvp });
+    const criticRes = await callGeminiWithFallback({
+      apiKey,
+      configuredModel: configuredTextModel,
+      fallbacks: TEXT_MODEL_FALLBACKS,
+      promptText: `${CRITIC_SYSTEM_PROMPT}\n\n${criticPrompt}`,
+      temperature: 0.3,
+      maxOutputTokens: 4096,
+      timeoutMs: 90000,
+      label: 'crítica de diseño'
+    });
+    const critique = parseCritique(criticRes.text);
+    if (critique) {
+      criticScore = critique.puntuacion;
+      log.log(`[FROM-SCRATCH] Crítica de diseño (${criticRes.model}): ${critique.puntuacion}/100 · ${critique.mejoras.length} mejora(s)`);
+      const shouldRefine = critique.mejoras.length >= 1 || critique.puntuacion < 95 || !!critique.estructura_firma_sugerida;
+      if (shouldRefine) {
+        const refinePrompt = buildRefinementPrompt({
+          prompt,
+          editorConfig,
+          art,
+          demo,
+          conceptGuide,
+          hasRsvp,
+          fontBase,
+          fontHeading,
+          html,
+          critique
+        });
+        const refineRes = await callGeminiWithFallback({
+          apiKey,
+          configuredModel: configuredTextModel,
+          fallbacks: TEXT_MODEL_FALLBACKS,
+          promptText: `${FROM_SCRATCH_SYSTEM_PROMPT}\n\n${refinePrompt}`,
+          temperature: 0.85,
+          maxOutputTokens: 65536,
+          label: 'refinamiento de diseño'
+        });
+        const refinedRaw = cleanGeneratedHtml(refineRes.text);
+        const refinedHtml = normalizeGeneratedHtml(refinedRaw, { editorConfig, demo, art, hasRsvp, conceptGuide });
+        const refinedValidation = validateInvitationHtml(refinedHtml, { eventType: demo.packLabel, hasRsvp });
+        if (refinedValidation.ok) {
+          html = refinedHtml;
+          validation = refinedValidation;
+          modelUsed = refineRes.model || modelUsed;
+          refined = true;
+          log.log(`[FROM-SCRATCH] Refinamiento aplicado (${refineRes.model}): ${html.length} chars · VÁLIDO`);
+        } else {
+          log.warn(`[FROM-SCRATCH] Refinamiento descartado (${refinedValidation.errors.length} error(es)): ${refinedValidation.errors.slice(0, 3).join(' | ')}`);
+        }
+      }
+    } else {
+      log.warn('[FROM-SCRATCH] Crítica sin JSON válido; se conserva la versión validada');
+    }
+  } catch (e) {
+    log.warn('[FROM-SCRATCH] Fase de crítica/refinamiento omitida:', e.message);
+  }
+
   // 5. Imágenes: mismo pipeline que el resto del sistema, pero sin rack.
+  // Los fondos generados de cada módulo van SIEMPRE a Nano Banana si hay API
+  // key de Google y el proveedor configurado es Gemini, incluso cuando existe
+  // un proveedor gratuito de respaldo (ese solo cubre lo que quede en
+  // loremflickr). Así la calidad artística de los fondos no se pierde.
   const freeImageProvider = config.free_image_provider && config.free_image_provider !== 'none';
-  const imageProvider = freeImageProvider ? 'loremflickr' : (config.image_provider || 'gemini');
+  const imageApiKey = config.image_api_key || config.html_google_api_key || '';
+  const wantsGemini = (config.image_provider || 'gemini') === 'gemini';
+  const imageProvider = wantsGemini && imageApiKey
+    ? 'gemini'
+    : (freeImageProvider ? 'loremflickr' : (config.image_provider || 'gemini'));
   try {
     const resolved = await resolvePlaceholders(
       html,
       editorConfig.eventType || demo.packLabel,
       editorConfig.theme || art.mood || '',
-      config.image_api_key || '',
-      config.image_model || 'gemini-3.1-flash-image-preview',
+      imageApiKey,
+      config.image_model || DEFAULT_IMAGE_MODEL,
       imageProvider
     );
     if (resolved && resolved !== html) {
@@ -785,6 +1181,8 @@ export async function generateInvitationFromScratch({
       conceptGuide,
       demo,
       attempts,
+      refined,
+      criticScore,
       validation: { types: validation.types, warnings: validation.warnings },
       seed
     }

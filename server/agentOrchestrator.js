@@ -3,6 +3,7 @@ import db from './database.js';
 import { CODER_SYSTEM_PROMPT, ADAPTER_SYSTEM_PROMPT } from './agents-prompt.js';
 import { parseHTML } from 'linkedom';
 import { unificarDataGeminiId } from './composer/ids.js';
+import { DEFAULT_IMAGE_MODEL } from './modelCatalog.js';
 
 const fetchNoSSL = async (url, options = {}) => {
   return new Promise((resolve, reject) => {
@@ -849,7 +850,7 @@ export const runOrchestration = async (prompt, apiKey, model = 'gemini-3.1-pro',
     userId = '',
     useRagTemplates = true,
     imageApiKey = '',
-    imageModel = 'gemini-3.1-flash-image-preview',
+    imageModel = DEFAULT_IMAGE_MODEL,
     imageProvider = 'gemini'
   } = options;
 
@@ -1123,7 +1124,7 @@ const extractHtmlFromResponse = (content) => {
 /**
  * Genera imagen con Nano Banana (import dinámico)
  */
-const generateImageWithNanoBanana = async (prompt, apiKey, model = 'gemini-3.1-flash-image-preview') => {
+const generateImageWithNanoBanana = async (prompt, apiKey, model = DEFAULT_IMAGE_MODEL) => {
   const { generateImageWithNanoBanana: nanoFn } = await import('./nanoBananaService.js');
   return await nanoFn(prompt, apiKey, model);
 };
@@ -1546,6 +1547,35 @@ const injectEditableIds = (html) => {
  * PROMPT_TEMPLATES por tipo de módulo y tags limpios del moduleMetadata).
  */
 const buildPlaceholderPrompt = (placeholder, theme) => {
+  // Los módulos generados desde cero traen su propia dirección de arte en
+  // data-image-prompt (escena, estructura protagonista, paleta, luz...). Si
+  // existe, se usa tal cual y solo se añade la atmósfera y la protección de
+  // texto/personas; el prompt genérico por tipo queda como fallback para los
+  // módulos antiguos del rack que no traen ese atributo.
+  const customPrompt = String(placeholder.getAttribute('data-image-prompt') || '')
+    .replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (customPrompt.length >= 20) {
+    let prompt = customPrompt;
+    const themeText = String(theme || '').trim();
+    if (themeText && !prompt.toLowerCase().includes(themeText.toLowerCase().slice(0, 14))) {
+      prompt += ` Atmósfera general: ${themeText}.`;
+    }
+    const missingGuards = [];
+    if (!/sin\s+texto/i.test(prompt)) missingGuards.push('sin texto');
+    if (!/sin\s+letras/i.test(prompt)) missingGuards.push('sin letras');
+    if (!/sin\s+logotipos?/i.test(prompt)) missingGuards.push('sin logotipos');
+    if (!/sin\s+marcas?\s+de\s+agua/i.test(prompt)) missingGuards.push('sin marcas de agua');
+    if (!/sin\s+personas/i.test(prompt)) missingGuards.push('sin personas identificables');
+    if (missingGuards.length) {
+      prompt += ` ${missingGuards.map((s) => s.charAt(0).toUpperCase() + s.slice(1)).join(', ')}.`;
+    }
+    if (!/16\s*:\s*9|horizontal|panor[aá]mic/i.test(prompt)) {
+      prompt += ' Formato horizontal panorámico 16:9, fondo ambiental completo sin marcos ni bordes.';
+    }
+    console.log(`[RESOLVER] 🎨 Nano Banana [fondo dirigido/key=${placeholder.getAttribute('data-image-key') || '-'}]: "${prompt.slice(0, 80)}..."`);
+    return prompt;
+  }
+
   // Nano Banana: prompt basado en theme + tipo de módulo (data-gemini-id).
   // El módulo aporta estructura, no temática visual. Los tags del módulo se filtran
   // para excluir términos que inducen a generar personas/parejas/novios o
@@ -1601,25 +1631,42 @@ const buildPlaceholderPrompt = (placeholder, theme) => {
 };
 
 /**
- * Aplica una imagen generada (base64) a un placeholder. Lógica idéntica a la
- * rama "generated" del flujo secuencial original.
+ * Aplica una imagen generada (base64) a un placeholder.
+ * Si se pasa `cssVar`, en vez de duplicar el base64 en cada sección se
+ * sustituye el marcador por `var(--im-gen-...)`; el data URI se declara una
+ * sola vez en el <style data-im-generated-images> global (varios módulos
+ * comparten la misma imagen Nano Banana sin inflar el HTML).
  * @returns {boolean} true si el documento fue modificado
  */
-const applyGeneratedImageToPlaceholder = (placeholder, base64) => {
+const applyGeneratedImageToPlaceholder = (placeholder, base64, { cssVar = '' } = {}) => {
+  const replacement = cssVar ? `var(${cssVar})` : `url('${base64}')`;
   if (placeholder.tagName === 'SECTION' || placeholder.tagName === 'DIV') {
+    let applied = false;
     // Buscar en <style> del módulo
     const style = placeholder.querySelector('style');
     if (style) {
       const loremMatch = style.textContent.match(/url\(['"]?(https?:\/\/loremflickr\.com\/[^'")\s]+)['"]?\)/i);
       if (loremMatch) {
-        style.textContent = style.textContent.replace(loremMatch[0], `url('${base64}')`);
-        console.log('[RESOLVER] ✅ Background reemplazado');
-        return true;
+        style.textContent = style.textContent.replace(loremMatch[0], replacement);
+        applied = true;
+        console.log(`[RESOLVER] ✅ Background reemplazado${cssVar ? ` con ${cssVar}` : ''}`);
       }
     }
+    // También fondos escritos en style inline (algunos modelos los usan).
+    const inlineStyle = placeholder.getAttribute('style');
+    if (inlineStyle) {
+      const loremInline = inlineStyle.match(/url\(['"]?(https?:\/\/loremflickr\.com\/[^'")\s]+)['"]?\)/i);
+      if (loremInline) {
+        placeholder.setAttribute('style', inlineStyle.replace(loremInline[0], replacement));
+        applied = true;
+        console.log(`[RESOLVER] ✅ Background inline reemplazado${cssVar ? ` con ${cssVar}` : ''}`);
+      }
+    }
+    if (applied) return true;
   } else if (placeholder.tagName === 'IMG') {
     const loremMatch = placeholder.getAttribute('src');
     if (loremMatch && loremMatch.includes('loremflickr.com')) {
+      // En un <img> no se puede usar var() de CSS: siempre va el data URI.
       placeholder.setAttribute('src', base64);
       console.log('[RESOLVER] ✅ IMG src reemplazado');
       return true;
@@ -1699,7 +1746,7 @@ const applyLibraryAssetToPlaceholder = (placeholder, resolvedUrl) => {
  *   (2) genera las imágenes en un pool de concurrencia limitada,
  *   (3) aplica los reemplazos secuencialmente sobre el DOM.
  */
-const resolvePlaceholders = async (html, eventType, theme, imageApiKey, imageModel, imageProvider = 'gemini') => {
+const resolvePlaceholders = async (html, eventType, theme, imageApiKey, imageModel = DEFAULT_IMAGE_MODEL, imageProvider = 'gemini') => {
   // Lorem Flickr: no invocar Nano Banana. Las URLs loremflickr.com embebidas en los
   // módulos se dejan intactas — el navegador las resuelve directamente.
   if (imageProvider === 'loremflickr') {
@@ -1732,7 +1779,13 @@ const resolvePlaceholders = async (html, eventType, theme, imageApiKey, imageMod
       }
 
       if (memorySource === 'generated') {
-        generatedJobs.push({ placeholder, prompt: buildPlaceholderPrompt(placeholder, theme) });
+        const imageKey = String(placeholder.getAttribute('data-image-key') || '').trim();
+        const customPrompt = String(placeholder.getAttribute('data-image-prompt') || '').trim();
+        const prompt = buildPlaceholderPrompt(placeholder, theme);
+        // Los módulos generados desde cero pueden compartir una misma imagen
+        // Nano Banana con data-image-key: se agrupan para generar UNA vez.
+        const dedupeKey = imageKey ? `key:${imageKey}` : (customPrompt.length >= 20 ? `prompt:${prompt}` : '');
+        generatedJobs.push({ placeholder, prompt, imageKey, customPrompt, dedupeKey });
       } else if (memorySource === 'library') {
         // Library: intenta resolver la URL de Lorem Flickr con una imagen real de /img/<folder>/.
         // Si no existe la carpeta o no hay imágenes, mantiene el placeholder original.
@@ -1758,25 +1811,75 @@ const resolvePlaceholders = async (html, eventType, theme, imageApiKey, imageMod
       libraryJobs.map((j) => resolveLibraryAsset(j.categoryFolder, j.libraryIndex, j.role))
     );
 
+    // Agrupar trabajos con la misma llave: varios módulos comparten fondo.
+    // Sin llave (módulos antiguos del rack) cada placeholder es independiente.
+    const generatedGroups = [];
+    const groupByKey = new Map();
+    for (const job of generatedJobs) {
+      if (job.dedupeKey && groupByKey.has(job.dedupeKey)) {
+        groupByKey.get(job.dedupeKey).targets.push(job);
+      } else {
+        const group = { prompt: job.prompt, imageKey: job.imageKey, targets: [job] };
+        if (job.dedupeKey) groupByKey.set(job.dedupeKey, group);
+        generatedGroups.push(group);
+      }
+    }
+    const sharedPlaceholders = generatedJobs.length - generatedGroups.length;
+
     // --- Fase 2: generación de imágenes en pool de concurrencia limitada ---
     let generatedImages = [];
-    if (generatedJobs.length > 0) {
+    if (generatedGroups.length > 0) {
       const perfImgStart = Date.now();
-      console.log(`[RESOLVER] 🎨 Generando ${generatedJobs.length} imagen(es) Nano Banana en paralelo (concurrencia ${IMAGE_CONCURRENCY})...`);
+      console.log(`[RESOLVER] 🎨 Generando ${generatedGroups.length} imagen(es) única(s) Nano Banana en paralelo (${generatedJobs.length} placeholder(s)${sharedPlaceholders ? `, ${sharedPlaceholders} comparten fondo` : ''}, concurrencia ${IMAGE_CONCURRENCY})...`);
       generatedImages = await runWithConcurrency(
-        generatedJobs.map((j) => () => generateImageWithNanoBanana(j.prompt, imageApiKey, imageModel)),
+        generatedGroups.map((g) => () => generateImageWithNanoBanana(g.prompt, imageApiKey, imageModel)),
         IMAGE_CONCURRENCY
       );
-      console.log(`[PERF] Imágenes: ${((Date.now() - perfImgStart) / 1000).toFixed(1)}s (${generatedJobs.length} placeholder(s), concurrencia ${IMAGE_CONCURRENCY})`);
+      console.log(`[PERF] Imágenes: ${((Date.now() - perfImgStart) / 1000).toFixed(1)}s (${generatedGroups.length} imagen(es) generada(s), concurrencia ${IMAGE_CONCURRENCY})`);
     }
 
-    // --- Fase 3: aplicar reemplazos secuencialmente (misma lógica original) ---
-    for (let i = 0; i < generatedJobs.length; i++) {
+    // --- Fase 3: aplicar reemplazos secuencialmente ---
+    // Las imágenes con data-image-key se guardan UNA sola vez en una hoja
+    // global de variables CSS y cada módulo usa var(--im-gen-...): así varios
+    // módulos comparten el mismo fondo Nano Banana sin inflar el HTML.
+    const varDefs = new Map();
+    const usedVarNames = new Set();
+    const keyToVar = new Map();
+    for (let i = 0; i < generatedGroups.length; i++) {
+      const group = generatedGroups[i];
       const imageData = generatedImages[i];
-      if (imageData && imageData.image) {
-        const base64 = `data:image/png;base64,${imageData.image}`;
-        if (applyGeneratedImageToPlaceholder(generatedJobs[i].placeholder, base64)) modified = true;
+      if (!imageData || !imageData.image) continue;
+      const mime = imageData.mimeType || 'image/png';
+      const base64 = `data:${mime};base64,${imageData.image}`;
+      if (group.imageKey) {
+        let cssVar = keyToVar.get(group.imageKey);
+        if (!cssVar) {
+          const baseVar = `--im-gen-${String(group.imageKey).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'img'}`;
+          cssVar = baseVar;
+          let suffix = 2;
+          while (usedVarNames.has(cssVar)) cssVar = `${baseVar}-${suffix++}`;
+          usedVarNames.add(cssVar);
+          keyToVar.set(group.imageKey, cssVar);
+          varDefs.set(cssVar, base64);
+        }
+        for (const target of group.targets) {
+          const applied = target.placeholder.tagName === 'IMG'
+            ? applyGeneratedImageToPlaceholder(target.placeholder, base64)
+            : applyGeneratedImageToPlaceholder(target.placeholder, base64, { cssVar });
+          if (applied) modified = true;
+        }
+      } else {
+        for (const target of group.targets) {
+          if (applyGeneratedImageToPlaceholder(target.placeholder, base64)) modified = true;
+        }
       }
+    }
+    if (varDefs.size > 0) {
+      const styleEl = document.createElement('style');
+      styleEl.setAttribute('data-im-generated-images', 'true');
+      styleEl.textContent = `:root{${Array.from(varDefs.entries()).map(([name, uri]) => `${name}:url('${uri}')`).join(';')}}`;
+      const head = document.head || document.documentElement;
+      if (head) head.appendChild(styleEl);
     }
     for (let i = 0; i < libraryJobs.length; i++) {
       const resolvedUrl = libraryUrls[i];
@@ -2886,7 +2989,7 @@ export const runModularOrchestration = async (prompt, apiKey, model = 'gemini-3.
     promptInstruction = '',
     userId = '',
     imageApiKey = '',
-    imageModel = 'gemini-3.1-flash-image-preview',
+    imageModel = DEFAULT_IMAGE_MODEL,
     hasRsvp = false,
     imageProvider = 'gemini'
   } = options;

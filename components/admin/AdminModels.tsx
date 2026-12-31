@@ -32,7 +32,7 @@ export const AdminModels: React.FC = () => {
   const [htmlGoogleModel, setHtmlGoogleModel] = useState('gemini-helium');
   
   // Image Config
-  const [imageModel, setImageModel] = useState<AIModel['id']>('gemini-3.1-flash-image-preview');
+  const [imageModel, setImageModel] = useState<AIModel['id']>('gemini-nano-banana-3');
   const [imageApiKey, setImageApiKey] = useState('');
   const [imageProvider, setImageProvider] = useState<string>('gemini');
   
@@ -78,7 +78,7 @@ const loadConfig = async () => {
       setHtmlGoogleApiKey(config.html_google_api_key || '');
       setHasGoogleApiKey(config.has_google_api_key || false);
       setHtmlGoogleModel(config.html_google_model || 'gemini-helium');
-      setImageModel(config.image_model);
+      setImageModel(config.image_model || 'gemini-nano-banana-3');
       setImageApiKey(config.image_api_key);
       setImageProvider(config.image_provider || 'gemini');
       setLoginPageUrl(destinoSinSesionSeguro(config.login_page_url));

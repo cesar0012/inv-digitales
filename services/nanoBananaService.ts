@@ -11,7 +11,7 @@ interface GenerateImageResponse {
 export const generateImageWithNanoBanana = async (
   prompt: string,
   apiKey: string,
-  model: AIModel['id'] = 'gemini-3.1-flash-image-preview'
+  model: AIModel['id'] = 'gemini-nano-banana-3'
 ): Promise<GenerateImageResponse> => {
   try {
     const url = `${GOOGLE_AI_BASE_URL}/publishers/google/models/${model}:streamGenerateContent?key=${apiKey}`;

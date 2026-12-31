@@ -239,7 +239,7 @@ export function createComposeRouter({ authMiddleware, ensureUserInDB }) {
         LEGACY_EVENT_NAMES[result.pack] || 'Otro',
         getDesign(result.design)?.label || '',
         config.image_api_key || '',
-        config.image_model || 'gemini-3.1-flash-image-preview',
+        config.image_model || 'gemini-nano-banana-3',
         provider
       );
       if (!/^<!DOCTYPE/i.test(html)) html = '<!DOCTYPE html>\n' + html;

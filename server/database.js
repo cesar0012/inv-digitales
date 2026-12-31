@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'path';
 import { mkdirSync } from 'fs';
 import { NO_SESSION_URL, esDestinoSinSesionProhibido } from './noSessionRedirect.js';
 import { CAMPOS_WEB, llenarDatosWeb } from './ssr/sitePlans.js';
-import { DEFAULT_TEXT_MODEL, LEGACY_DEFAULT_TEXT_MODELS } from './modelCatalog.js';
+import { DEFAULT_TEXT_MODEL, LEGACY_DEFAULT_TEXT_MODELS, DEFAULT_IMAGE_MODEL, LEGACY_DEFAULT_IMAGE_MODELS } from './modelCatalog.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -62,7 +62,7 @@ db.exec(`
     html_google_api_key TEXT DEFAULT '',
     html_google_model TEXT DEFAULT 'gemini-helium',
     image_provider TEXT DEFAULT 'gemini',
-    image_model TEXT DEFAULT 'gemini-3.1-flash-image-preview',
+    image_model TEXT DEFAULT '${DEFAULT_IMAGE_MODEL}',
     image_api_key TEXT DEFAULT '',
     login_page_url TEXT DEFAULT '${NO_SESSION_URL}',
     updated_at TEXT DEFAULT (datetime('now'))
@@ -415,6 +415,19 @@ try {
   db.prepare("UPDATE admin_config SET html_google_model = ? WHERE html_google_model = 'gemini-3.1-flash-preview'").run(DEFAULT_TEXT_MODEL);
 } catch (e) {
   console.warn('Migración html_google_model falló:', e.message);
+}
+
+try {
+  // Los defaults anteriores de imagen pasan a Nano Banana 3; una elección
+  // distinta hecha a mano por el admin se conserva.
+  const legacy = ['', ...LEGACY_DEFAULT_IMAGE_MODELS];
+  const placeholders = legacy.map(() => '?').join(',');
+  const result = db.prepare(`UPDATE admin_config SET image_model = ? WHERE image_model IS NULL OR TRIM(image_model) = '' OR image_model IN (${placeholders})`).run(DEFAULT_IMAGE_MODEL, ...legacy);
+  if (result.changes > 0) {
+    console.log(`✅ Migración image_model: ${result.changes} fila(s) actualizada(s) a '${DEFAULT_IMAGE_MODEL}'`);
+  }
+} catch (e) {
+  console.warn('Migración image_model falló:', e.message);
 }
 
 try {

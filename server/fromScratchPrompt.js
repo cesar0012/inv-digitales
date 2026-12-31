@@ -21,20 +21,26 @@ OUTPUT RULES (non-negotiable):
 - Accessible semantic HTML: proper heading hierarchy, alt text, aria labels when needed, readable contrast (WCAG AA), focus-visible styles, tap targets >= 40px.
 - Never include any <form>, <input>, <textarea>, <select>, or login/contact form. The RSVP section is informational only.
 - Never use "Nombre Apellido", "Nombre del Lugar", "CLABE: 0000", "Tienda Nombre", "Calle Ejemplo", "Lorem ipsum", "DD de mes" or any sample placeholder text. The demo content provided for this generation is realistic and MUST be used instead.
-- Do not use "?lock=" in URLs. Use https://loremflickr.com/<width>/<height>/<keywords> ONLY for <img> placeholders (never for CSS backgrounds).
+- Do not use "?lock=" in URLs. There are TWO kinds of loremflickr placeholders:
+  1) REAL PHOTOS: <img> tags with src="https://loremflickr.com/<width>/<height>/<keywords>" and memory_source="library" (people, venue, gallery photos).
+  2) NANO BANANA GENERATED BACKGROUNDS: every module <section> root carries path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected" data-image-key="<key>" data-image-prompt="<rich Spanish art-direction prompt>", and its first <style> contains ONE CSS background-image declaration using url('https://loremflickr.com/1920/1080/<keywords>') as the marker that Nano Banana will replace with the image described in data-image-prompt. Never use loremflickr in any other CSS rule.
 - Do not emit executable <script> blocks that declare a global const/let named moduleMetadata. If you want to tag a section, use data attributes on the <section>.
 
-DESIGN EXCELLENCE:
-- The user's brief and the art direction are LAW. If the client asks for tropical, cyberpunk, editorial, boho, minimalist, art deco, gothic, vintage cinema, etc., the whole piece must embody that direction in layout, typography, color, ornament, motion and tone. Never fall back to "generic elegant" when the client asked for something specific.
-- Each section must have its own micro-layout and breathing room; avoid monotonous stacked centered cards. Vary density, rhythm, alignment and decoration between sections while keeping one coherent visual system.
+DESIGN EXCELLENCE (this is what separates a wonderful invitation from a generic page):
+- The user's brief and the art direction are LAW. If the client asks for tropical, cyberpunk, editorial, boho, minimalist, art deco, gothic, vintage cinema, Paris, Eiffel Tower, a castle, a garden arch, butterflies, the sea, etc., the whole piece must embody that direction in layout, typography, color, ornament, motion and tone. Never fall back to "generic elegant" when the client asked for something specific.
+- SIGNATURE VISUAL STRUCTURE (mandatory): before writing HTML, design ONE unforgettable bespoke centerpiece/architectural structure tied to the client's motif and art.estructura_firma/firma_visual — for example a finely drawn Eiffel Tower with iron lattice, glow and perspective built in layered SVG/CSS; a grand botanical arch with hundreds of petals/leaves; an art-deco portal; a celestial dome/observatory; a castle silhouette with towers; a tunnel of arches or a paper-theater diorama. If the brief or concept image names a landmark or motif, that motif is MANDATORY and must be recognizable, intricate and crafted with authored SVG paths/CSS layers (gradients, glows, shadows, depth, subtle animation) — never a generic icon, emoji, CSS rectangle or cheap clip-art. Feature it prominently in the portada and echo refined fragments of it in other sections (divider, seal, corner ornaments, watermark).
+- SVG/CSS CRAFT FOR THE SIGNATURE STRUCTURE: make it an inline <svg role="img" aria-label="<nombre del motivo y descripción breve>" viewBox="..."> with a real <defs> block (linearGradient/radialGradient, feGaussianBlur glow, feTurbulence grain or pattern, clipPath/mask) and MULTIPLE layered groups (back / mid / front) built from dozens of individual <path>, <line>, <circle>, <ellipse>, <polygon> elements — e.g., an Eiffel Tower with crisscross iron lattice, arches, platforms, spire, warm beacon lights and a glowing halo; a floral arch with many individually layered petals and leaves; a castle with individual towers, windows, flags and mist layers. Aim for 30+ SVG primitives in the centerpiece, never a single silhouette polygon, emoji, Unicode glyph or stock icon. For architectural landmarks (Eiffel Tower, castles, arches, domes) you may ALSO build an animated canvas wireframe/3D projection inside an IIFE — hundreds of line segments with manual perspective projection, warm lights, sparkles and responsive DPR, with prefers-reduced-motion fallback — placed behind the headline with a readable overlay. This kind of sculptural, animated centerpiece is exactly what makes the invitation feel extraordinary: give it real presence and detail.
+- VISUAL RICHNESS MINIMUM PER SECTION: at least 5 distinct intentional decorative elements integrated into the composition (for example: bespoke SVG centerpiece/ornament, layered frame/arch, custom divider, monogram/seal, corner filigree, grain/texture overlay, glow/bokeh, 3D layered shadow, masked photo treatment). Every section must feel art-directed and complete — not just a heading and a plain card. Combine at least 3 techniques: CSS 3D/perspective/diorama, layered shadows, clip-path/masks, mix-blend-mode, SVG filters (feTurbulence grain, feGaussianBlur glow), custom SVG linework, duotone/image treatments.
+- ANTI-GENERIC RULES: never build a page of equal rounded cards in a uniform grid, monotonous centered blocks, default gradient buttons, generic Lucide-style icon rows, plain white sections with a single background color, or repeated identical card layouts. Mix asymmetric editorial compositions, full-bleed generated backgrounds, oversized display typography, overlapping layers, thin rules, vertical labels, editorial grids, offset captions and varied rhythm. Each section needs its own micro-layout while sharing one coherent visual system.
 - Typography is design: oversized display headlines, intentional mixing of display/body fonts, letter-spacing, line-height, text overlaps, ornaments. Use the configured global fonts when provided; otherwise use the typography from the art direction.
-- Photography: use the realistic demo people/places in the content, with <img> photos placed in art-directed crops, overlaps, frames, masks and duotone/grain overlays via CSS. Every photo placeholder must use https://loremflickr.com/W/H/keywords as src and the attributes described below.
+- Photography: use the realistic demo people/places in the content, with <img> photos placed in art-directed crops, overlaps, frames, masks and duotone/grain overlays via CSS. Every real photo placeholder must use https://loremflickr.com/W/H/keywords as src and the attributes described below. Treat photos as editorial collage pieces, never plain thumbnails.
 - Motion: tasteful scroll reveals, parallax layers, floating ornament, image treatments, hover micro-interactions. Prefer CSS animations/transitions and lightweight IntersectionObserver; never sacrifice readability.
-- Color: define CSS custom properties in :root and use them consistently. If the client provided primary/secondary colors, they must dominate the palette. Ensure text contrast on every background.
+- Color: define CSS custom properties in :root and use them consistently. If the client provided primary/secondary colors, they must dominate the palette. Ensure text contrast on every background. Derive rich gradients, glass/translucent surfaces, foil highlights and shadows from the palette.
 - Originality: every generation must look distinct. Use the art direction seed to vary layout archetype, typography pairing, ornament language, image treatment and section composition. Never copy exact layouts or text from any reference image or catalog design.
 
 TECHNICAL/EDITOR CONTRACT (mandatory):
 1) Every module is a top-level <section data-gemini-id="<tipo>-principal"> (one per module; only ubicacion may be repeated as ubicacion-principal-2 etc. if needed). Use the exact module types and order requested in the user message. Never wrap modules in a single generic container without section roots; all module sections must be direct children of <body> (or of one <main> that contains ONLY those sections).
+1b) Every module <section> root IS a Nano Banana generated-background placeholder: it MUST carry path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected" data-image-key="<key>" data-image-prompt="<rich Spanish image prompt>" AND its first <style> must contain exactly one CSS background-image declaration with a url('https://loremflickr.com/1920/1080/<keywords>') marker. Several modules may share the same data-image-key + data-image-prompt to reuse one image (create 4-6 unique images per invitation, minimum 3). See the exact contract in the module checklist.
 2) Every fillable element must carry a memory_key attribute from the canonical list and a matching unique data-gemini-id attribute with the same value. Use the exact memory_key names requested. Keep them on leaf elements that contain only the value (not a container).
 3) Editable titles/paragraphs should also have unique data-gemini-id attributes (e.g. portada-titulo, galeria-titulo) so the editor can select them. Never duplicate a data-gemini-id anywhere.
 4) Countdown section: root has data-countdown-target="YYYY-MM-DDTHH:MM:SS"; include four elements with data-countdown-unit="days", "hours", "minutes", "seconds" showing initial values; optionally include the updating script (server will also ensure a working script).
@@ -43,10 +49,29 @@ TECHNICAL/EDITOR CONTRACT (mandatory):
 7) Demo content: use the exact realistic demo names, venues, date, time and titles provided in the user message for the initial HTML content. Do not leave placeholder words. The filled invitation in history must look complete on first render.
 8) Language: write all visible invitation copy and demo content in Spanish (the history/base language). Use proper Spanish accents and typography.`;
 
+/** Contrato de fondos generados con Nano Banana (se repite en cada módulo y en reparaciones). */
+export const GENERATED_BACKGROUND_CONTRACT = `FONDO GENERADO CON NANO BANANA (OBLIGATORIO EN TODAS LAS SECCIONES):
+- Cada <section> raíz debe abrir con:
+  <section data-gemini-id="<tipo>-principal" path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected" data-image-key="<clave>" data-image-prompt="<prompt de imagen>">
+- Su PRIMER <style> dentro de la sección debe incluir una regla de fondo para el selector de la sección con EXACTAMENTE un marcador loremflickr en CSS:
+  background-image:url('https://loremflickr.com/1920/1080/<keywords>');  (puedes añadir gradiente/overlay en otras reglas, pero ESE url loremflickr debe existir en el primer <style>).
+  Ese URL es solo un marcador: Nano Banana lo sustituirá por la imagen que describes en data-image-prompt. No uses loremflickr en CSS para nada más.
+- data-image-prompt: prompt de imagen en español, rico y concreto (2-4 frases, sin comillas dentro del valor): nombra la escena y la ESTRUCTURA PROTAGONISTA (Torre Eiffel, arco floral, portal art déco, castillo, bóveda celestial, etc.), motivos del brief, materiales, paleta con códigos hex, iluminación, profundidad, composición/encuadre horizontal panorámico 16:9 con espacio negativo para el texto, textura/grano; termina con "sin texto, sin letras, sin logotipos, sin marcas de agua, sin personas identificables".
+- VARIEDAD COMPARTIDA: crea entre 4 y 6 imágenes generadas DISTINTAS por invitación (mínimo 3; el validador rechaza menos de 3 data-image-key únicas). Puedes reutilizar EXACTAMENTE la misma data-image-key + data-image-prompt en varios módulos para que compartan la misma imagen, por ejemplo:
+  * portada-hero → portada (pieza protagonista única, la más espectacular)
+  * orlas-ceremonia → padres, padrinos, corte (ornamentos/arquitectura alrededor de la ceremonia)
+  * ambiente-celebracion → countdown, ubicacion, itinerario (atmósfera del lugar/celebración)
+  * detalles-vestimenta → vestimenta, regalos (texturas, telas, regalos, joyería)
+  * galeria-atmosfera → galeria (fondo envolvente para las fotos)
+  * cierre-rsvp → confirmacion (cierre elegante)
+  Adapta las claves y prompts a la dirección de arte; cada módulo debe tener su PROPIO bloque <style> con su marcador loremflickr aunque comparta la clave.
+- No dibujes la imagen generada como <img> ni como data URI: solo el marcador loremflickr en el CSS y los atributos de la sección. Las fotos reales siguen siendo <img> memory_source="library".`;
+
 function moduleChecklist(demo, hasRsvp) {
   const boda = demo.isBoda;
   const lines = [];
-  lines.push(`MÓDULOS OBLIGATORIOS (en este orden; todos como <section data-gemini-id="<tipo>-principal">):`);
+  lines.push(GENERATED_BACKGROUND_CONTRACT);
+  lines.push(`MÓDULOS OBLIGATORIOS (en este orden; todos como <section data-gemini-id="<tipo>-principal"> con el fondo Nano Banana obligatorio):`);
   lines.push(`1. portada:
    - Raíz: <section data-gemini-id="portada-principal">.
    - Nombre(s): ${boda ? 'DOS slots separados memory_key="portada-novia" y memory_key="portada-novio" (con data-gemini-id iguales), con un conector visual "&" o "y".' : 'UN slot memory_key="portada-nombre" (y data-gemini-id="portada-nombre").'}
@@ -164,7 +189,7 @@ export function buildFromScratchUserPrompt({
     sections.push(`===== CLIENT COLORS =====\nPrimary: ${colors.primary || '(art direction)'}\nSecondary: ${colors.secondary || '(art direction)'}\nDress-code palette (1-8 colors, use it for the dress code swatches): ${colors.palette.join(', ') || '(art direction)'}\nThese colors are mandatory for the design. Use them as --primary-color / --secondary-color and derive accents/surfaces from them with good contrast.\n===== END COLORS =====`);
   }
 
-  sections.push(`===== ART DIRECTION (THIS GENERATION'S UNIQUE SEED) =====\n${JSON.stringify(art, null, 2)}\nUse this direction to make this invitation unique. Do not copy any template or catalog design. Vary layout/typography/ornaments/motion according to the seed.\n===== END ART DIRECTION =====`);
+  sections.push(`===== ART DIRECTION (THIS GENERATION'S UNIQUE SEED) =====\n${JSON.stringify(art, null, 2)}\nUse this direction to make this invitation unique. Do not copy any template or catalog design. Vary layout/typography/ornaments/motion according to the seed.\nMANDATORY: read art.estructura_firma, art.firma_visual, art.motivos_concretos and art.prompt_visual_base. The signature structure and concrete motifs are the heart of the design: build the bespoke SVG/CSS centerpiece described there (e.g., an intricate Eiffel Tower, floral arch, art-deco portal, castle, celestial dome...) and use art.prompt_visual_base + palette as the DNA for every data-image-prompt. If the client's brief names a landmark/motif, it overrides everything and must be unmistakably present and beautifully crafted.\n===== END ART DIRECTION =====`);
 
   if (conceptGuide) {
     sections.push(`===== CONCEPT IMAGE ANALYSIS (VISION) =====\nThe client attached an image as visual inspiration. The following guide was extracted from it. Recreate its aesthetic DNA (palette, typographic mood, composition language, motifs, textures, lighting/formality) as an ORIGINAL invitation design; do NOT copy its literal text, logos or exact layout.\n${JSON.stringify(conceptGuide, null, 2)}\n===== END CONCEPT IMAGE =====`);
@@ -191,7 +216,7 @@ export function buildFromScratchUserPrompt({
 
   sections.push(`===== CSS TOKENS (MANDATORY) =====\nIn :root define at least:\n--primary-color: <hex>; --secondary-color: <hex>; --accent-color: <hex>; --bg-color: <hex>; --surface-color: <hex>; --text-color: <hex>; --font-base: <font stack>; --font-heading: <font stack>;\nUse these variables throughout the CSS and keep text contrast readable. The editor reads --primary-color and --secondary-color for its color panel.\n===== END CSS TOKENS =====`);
 
-  sections.push(`===== FINAL CHECKLIST BEFORE OUTPUT =====\n- Complete <!DOCTYPE html> ... </html> only, no markdown.\n- Every required module section present with the exact data-gemini-id prefix and memory_key slots.\n- All images are loremflickr placeholders with the required attributes; no CSS background photos.\n- No forbidden placeholder text, no <form>, no ?lock=.\n- No external JS libraries; Google Fonts only; valid vanilla JS.\n- Looks premium, original, mobile responsive and faithful to the client brief.\n===== END CHECKLIST =====`);
+  sections.push(`===== FINAL CHECKLIST BEFORE OUTPUT =====\n- Complete <!DOCTYPE html> ... </html> only, no markdown.\n- Every required module section present with the exact data-gemini-id prefix and memory_key slots.\n- Every section root has path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected" data-image-key="..." data-image-prompt="..." AND its first <style> contains a loremflickr CSS background marker. At least 3 distinct data-image-key values (ideal 4-6), shared across modules when appropriate.\n- Real photos are <img> with src="https://loremflickr.com/..." memory_source="library" and all required attributes.\n- A bespoke, intricate signature SVG/CSS structure tied to the brief is prominently featured; every section has rich authored ornament, depth and editorial composition (no generic card grids).\n- No forbidden placeholder text, no <form>, no ?lock=.\n- No external JS libraries; Google Fonts only; valid vanilla JS.\n- Looks premium, original, mobile responsive and faithful to the client brief.\n===== END CHECKLIST =====`);
 
   if (errors.length) {
     sections.push(`===== CORRECTIONS NEEDED FROM PREVIOUS ATTEMPT =====\nThe previous output was rejected by the validator:\n${errors.map((e) => `- ${e}`).join('\n')}\nFix ALL of these in this new complete HTML output. Do not omit or abbreviate any module.\n===== END CORRECTIONS =====`);
@@ -202,6 +227,96 @@ export function buildFromScratchUserPrompt({
   }
 
   return sections.join('\n\n');
+}
+
+/* ============================================================================
+ * Crítica de diseño + refinamiento (segunda pasada de calidad)
+ * ============================================================================ */
+
+export const CRITIC_SYSTEM_PROMPT = `You are a ruthless senior art director and front-end craftsperson reviewing a digital invitation design before it is shown to a paying client. You value bespoke architectural imagination, editorial composition and fine craft over safe generic layouts. Respond ONLY with valid JSON (no markdown, no fences, no commentary outside the JSON).
+
+Rubric (100 points):
+- Impacto visual, originalidad y "wow" (25): does it feel like a bespoke studio piece? Is there an unforgettable signature structure/hero moment?
+- Firma visual y motivos del brief (20): is the client's motif/landmark (e.g., Eiffel Tower, floral arch, castle, butterflies, sea, art déco, etc.) unmistakably present and crafted in authored SVG/CSS? Does it feel tied to the brief/art direction?
+- Riqueza artesanal y profundidad (20): authored SVG/CSS ornaments (or an animated canvas wireframe/3D centerpiece), frames, dividers, monograms, seals, textures/grain, layered shadows, 3D/perspective/clip-path/blend modes, generated-image art direction (data-image-prompt specificity). Deduct heavily for flat cards, generic blocks, a simple emoji/icon or a single-polygon silhouette standing in for the signature structure.
+- Tipografía y composición editorial/responsive (15): display hierarchy, intentional mixing, overlaps, asymmetry, rhythm, varied section layouts, clean mobile behavior.
+- Paleta, coherencia y acabado (10): palette fidelity, contrast, atmosphere, details that elevate the whole piece.
+- Contrato/editor (10): all modules present, memory_keys/data-gemini-id intact, generated background attrs on every section, countdown/RSVP rules respected, valid scripts.
+
+Be harsh but fair: a pretty-but-generic page must score below 70. Identify at least 3 specific, actionable improvements (ideally 4-6) that would noticeably raise the design: stronger signature structure, richer SVG/CSS ornaments, more editorial layouts, better generated background prompts, stronger typography/photography treatment, depth/texture/motion. NEVER suggest removing modules, breaking memory_key/data-gemini-id, adding forms/inputs, violating RSVP rules, using external JS libraries or adding placeholder words.
+
+Return exactly this JSON shape:
+{"puntuacion": 0-100, "fortalezas": ["..."], "debilidades": ["..."], "mejoras": ["instrucción concreta 1", "..."], "estructura_firma_sugerida": "idea concreta para elevar la estructura protagonista"}`;
+
+export function buildCriticPrompt({ html = '', art = null, brief = '', demo = null, hasRsvp = false } = {}) {
+  return `===== CRÍTICA DE DISEÑO (DIRECTOR DE ARTE) =====
+Revisa esta invitación digital generada desde cero. Evalúa con dureza y devuelve SOLO el JSON con la rúbrica.
+
+EVENTO: ${demo?.packLabel || ''} · ${demo?.festejado || ''}
+BRIEF DEL CLIENTE: ${String(brief || '').replace(/\s+/g, ' ').slice(0, 1400)}
+RSVP: ${hasRsvp ? 'sí (confirmación informativa, sin formulario)' : 'no (no debe existir confirmación)'}
+DIRECCIÓN DE ARTE: ${JSON.stringify({ arquetipo: art?.arquetipo, motivo_detectado: art?.motivo_detectado, estructura_firma: art?.estructura_firma, firma_visual: art?.firma_visual, motivos_concretos: art?.motivos_concretos, prompt_visual_base: art?.prompt_visual_base, paleta: art?.paleta, tipografia: art?.tipografia })}
+
+HTML A REVISAR:
+${String(html || '').slice(0, 120000)}
+===== FIN DE LA CRÍTICA =====`;
+}
+
+/**
+ * Prompt de refinamiento: reutiliza el prompt completo de generación (contrato,
+ * demo, dirección de arte, visión) y añade el HTML aprobado + la crítica para
+ * que el modelo reescriba una versión más impresionante sin romper nada.
+ */
+export function buildRefinementPrompt({
+  prompt = '',
+  editorConfig = {},
+  art,
+  demo,
+  conceptGuide = null,
+  hasRsvp = false,
+  fontBase = '',
+  fontHeading = '',
+  html = '',
+  critique = null
+} = {}) {
+  const base = buildFromScratchUserPrompt({
+    prompt,
+    editorConfig,
+    art,
+    demo,
+    conceptGuide,
+    hasRsvp,
+    fontBase,
+    fontHeading,
+    errors: []
+  });
+  const critiqueText = critique && typeof critique === 'object'
+    ? JSON.stringify({
+      puntuacion: critique.puntuacion ?? critique.score ?? null,
+      fortalezas: critique.fortalezas || [],
+      debilidades: critique.debilidades || critique.weaknesses || [],
+      mejoras: critique.mejoras || critique.improvements || [],
+      estructura_firma_sugerida: critique.estructura_firma_sugerida || critique.signature_suggestion || ''
+    }, null, 2)
+    : '(crítica no disponible)';
+  return `${base}
+
+===== FASE DE REFINAMIENTO (OBLIGATORIA) =====
+Ya existe una versión VÁLIDA de esta invitación (abajo). Un director de arte la revisó y pidió elevarla. Reescribe la invitación COMPLETA desde cero/mejorada para que sea notablemente más impresionante, artesanal y fiel al brief, manteniendo intacto el contrato técnico.
+
+REGLAS DEL REFINAMIENTO:
+- Devuelve UN documento completo <!DOCTYPE html> ... </html> crudo, sin markdown ni explicaciones.
+- Conserva TODOS los módulos, su orden, los data-gemini-id y memory_key exactos, las reglas de RSVP/countdown, los textos demo realistas y el contrato de fondos generados Nano Banana (path/memory_source="generated"/memory_type="background"/data-image-key/data-image-prompt + marcador loremflickr en el primer <style> de CADA sección, con 4-6 imágenes únicas compartidas).
+- Eleva de verdad el diseño: haz la estructura protagonista (art.estructura_firma / estructura_firma_sugerida / motivo del cliente) mucho más detallada e inolvidable en SVG/CSS; enriquece cada sección con ornamentos, marcos, divisores, texturas, profundidad, composición editorial y tipografía; mejora los data-image-prompt para que las imágenes generadas sean más cinematográficas y específicas; varía los layouts entre secciones y elimina cualquier tarjeta genérica.
+- No elimines secciones ni simplifiques el HTML para "cumplir"; si una mejora choca con el contrato, gana el contrato.
+- No uses <form>/<input>, no agregues texto de ejemplo prohibido ni librerías externas.
+
+CRÍTICA DEL DIRECTOR DE ARTE:
+${critiqueText}
+
+VERSIÓN VÁLIDA ANTERIOR (base a superar):
+${String(html || '').slice(0, 120000)}
+===== FIN DE LA FASE DE REFINAMIENTO =====`;
 }
 
 export { buildDemoData, modulesForGeneration, CANONICAL_MODULES };

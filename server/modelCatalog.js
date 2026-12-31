@@ -35,7 +35,9 @@ export const IMAGE_MODELS = [
 
 export const DEFAULT_TEXT_MODEL = 'gemini-helium';
 export const DEFAULT_VISION_MODEL = 'gemini-helium';
-export const DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-image-preview';
+// Nano Banana 3 es la generación de imagen más nueva de Google; se usa para
+// los fondos artísticos de cada módulo (los módulos pueden compartir imagen).
+export const DEFAULT_IMAGE_MODEL = 'gemini-nano-banana-3';
 
 /** Modelos que existían como default antes de Helium; se migran una sola vez. */
 export const LEGACY_DEFAULT_TEXT_MODELS = [
@@ -43,6 +45,21 @@ export const LEGACY_DEFAULT_TEXT_MODELS = [
   'gemini-3.1-flash-preview',
   'gemini-flash-latest',
   'gemini-2.0-flash'
+];
+
+/** Defaults anteriores de imagen (Nano Banana previo); se migran a Nano Banana 3. */
+export const LEGACY_DEFAULT_IMAGE_MODELS = [
+  'gemini-3.1-flash-image-preview'
+];
+
+/** Cadena de fallback para generación de imágenes si el modelo no está habilitado. */
+export const IMAGE_MODEL_FALLBACKS = [
+  'gemini-nano-banana-3',
+  'gemini-nano-banana-2.1',
+  'gemini-3.1-flash-image',
+  'gemini-3.1-flash-image-preview',
+  'gemini-3-pro-image',
+  'gemini-3.1-flash-lite-image'
 ];
 
 export const TEXT_MODEL_FALLBACKS = [

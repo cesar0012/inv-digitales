@@ -162,7 +162,7 @@ const processAIImages = async (html, imageApiKey, imageModel, imageProvider = 'g
     
     const prompt = `IMPORTANT: Create a beautiful photograph with a COMPLETE BACKGROUND (no transparent backgrounds, no floating elements, no stickers, no isolated objects). The image must have a full scene that can be used as-is. Description: ${promptText}`;
     
-    const effectiveModel = (imageModel && String(imageModel).trim()) || 'gemini-3.1-flash-image-preview';
+    const effectiveModel = (imageModel && String(imageModel).trim()) || 'gemini-nano-banana-3';
     const result = await generateImageWithNanoBanana(
       prompt,
       imageApiKey,

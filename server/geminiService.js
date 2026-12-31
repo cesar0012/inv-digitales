@@ -701,7 +701,7 @@ Now adapt and amplify the template above. Output the COMPLETE HTML file from <!D
 };
 
 export const generateWithGemini = async (prompt, apiKey, model = 'gemini-3.1-pro', options = {}, attachments = []) => {
-  const { eventType, theme, primaryColor, secondaryColor, imageFiles, promptInstruction, visualStyle, mood, userId, useRagTemplates = true, imageApiKey = '', imageModel = 'gemini-3.1-flash-image-preview', imageProvider = 'gemini' } = options;
+  const { eventType, theme, primaryColor, secondaryColor, imageFiles, promptInstruction, visualStyle, mood, userId, useRagTemplates = true, imageApiKey = '', imageModel = 'gemini-nano-banana-3', imageProvider = 'gemini' } = options;
 
   // Tipografía global (Google Fonts) configurada por el admin: una fuente para
   // textos y otra para títulos. Se aplica en TODAS las rutas de este servicio.

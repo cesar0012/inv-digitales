@@ -285,6 +285,40 @@ const visibleText = (html) => stripHiddenCode(html).replace(/<[^>]*>/g, ' ').rep
 
 const keysIn = (section) => Array.from(section.querySelectorAll('[memory_key]')).map((el) => el.getAttribute('memory_key') || '').filter(Boolean);
 
+/**
+ * Valida el fondo generado con Nano Banana de una sección:
+ *  - atributos en la raíz <section> (path/memory_source/memory_type/memory_usage,
+ *    data-image-key, data-image-prompt),
+ *  - marcador loremflickr en una declaración background del PRIMER <style>
+ *    dentro de la sección (es el que resolvePlaceholders sustituye por la
+ *    imagen de Nano Banana; el primer <style> es el que lee el resolvedor).
+ */
+function checkGeneratedBackground(section) {
+  const errors = [];
+  const path = section.getAttribute('path');
+  const source = section.getAttribute('memory_source');
+  const memoryType = section.getAttribute('memory_type');
+  const usage = section.getAttribute('memory_usage');
+  const key = (section.getAttribute('data-image-key') || '').trim();
+  const prompt = (section.getAttribute('data-image-prompt') || '').trim();
+  if (path !== 'placeholder' || source !== 'generated' || memoryType !== 'background' || usage !== 'protected') {
+    errors.push('falta fondo generado Nano Banana en la raíz (path="placeholder" memory_source="generated" memory_type="background" memory_usage="protected")');
+  }
+  if (!key || !/^[a-z0-9][a-z0-9_-]{1,63}$/i.test(key)) {
+    errors.push('falta data-image-key válido para el fondo generado (letras/números/guion, p. ej. "portada-hero")');
+  }
+  if (prompt.length < 24) {
+    errors.push('falta data-image-prompt detallado para el fondo generado (escena, estructura, paleta, luz, sin texto)');
+  }
+  const firstStyle = section.querySelector('style');
+  const css = firstStyle ? firstStyle.textContent || '' : '';
+  const bgMarker = /background(?:-image)?\s*:[^;{}]*url\(['"]?https?:\/\/loremflickr\.com\/[^'")\s]+['"]?\)/i;
+  if (!firstStyle || !bgMarker.test(css)) {
+    errors.push('el primer <style> de la sección debe incluir el marcador de fondo generado: background-image:url(\'https://loremflickr.com/1920/1080/...\')');
+  }
+  return { errors, key: key && /^[a-z0-9][a-z0-9_-]{1,63}$/i.test(key) ? key.toLowerCase() : '' };
+}
+
 /** ¿La sección presenta el patrón de slots que espera el writer de su tipo? */
 function checkModuleContract(type, section, allHtml) {
   const keys = keysIn(section);
@@ -439,12 +473,19 @@ export function validateInvitationHtml(html, { eventType = '', hasRsvp = false }
 
   // Contrato por módulo (solo la primera sección de cada tipo; las copias de
   // ubicación no necesitan revisarse otra vez).
+  const generatedImageKeys = new Set();
   for (const type of expected) {
     const sec = byType.get(type)?.[0];
     if (!sec) continue;
     const result = checkModuleContract(type, sec, text);
     errors.push(...result.errors.map((e) => `${type}: ${e}`));
     warnings.push(...result.warnings.map((w) => `${type}: ${w}`));
+    const bg = checkGeneratedBackground(sec);
+    errors.push(...bg.errors.map((e) => `${type}: ${e}`));
+    if (bg.key) generatedImageKeys.add(bg.key);
+  }
+  if (generatedImageKeys.size > 0 && generatedImageKeys.size < 3) {
+    errors.push(`se requieren al menos 3 imágenes generadas distintas con data-image-key (hay ${generatedImageKeys.size}); comparte la misma clave solo entre algunos módulos y crea otras para portada/ceremonia/celebración/detalles/galería`);
   }
 
   // La invitación es estática/informativa: no debe haber formularios ni campos
