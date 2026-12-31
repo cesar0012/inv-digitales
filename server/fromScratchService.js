@@ -48,43 +48,43 @@ import { resolvePlaceholders } from './agentOrchestrator.js';
 import { unificarDataGeminiId } from './composer/ids.js';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
-const CALL_TIMEOUT_MS = 240000;
+// Tiempo máximo SIN RECIBIR TOKENS (inactividad). Las respuestas largas se
+// reciben en streaming y cada chunk reinicia este reloj, así una generación
+// compleja puede tardar varios minutos sin abortarse a los 4 minutos.
+const CALL_TIMEOUT_MS = 360000;
+// Tope absoluto de seguridad por llamada (15 min) para no dejar peticiones colgadas.
+const CALL_MAX_TOTAL_MS = 15 * 60 * 1000;
 
 /* ============================================================================
  * Llamada a Gemini con fallback de modelos
  * ============================================================================ */
 
-async function callGeminiOnce({ apiKey, model, promptText, imageParts = [], temperature = 0.95, maxOutputTokens = 65536, timeoutMs = CALL_TIMEOUT_MS }) {
+function makeGeminiError(status, msg) {
+  const err = new Error(`Gemini ${status}: ${msg}`);
+  err.status = status;
+  err.messageApi = msg;
+  return err;
+}
+
+function extractResponseError(status, rawText) {
+  let msg = `HTTP ${status}`;
+  try { msg = JSON.parse(rawText)?.error?.message || msg; } catch { msg = rawText.slice(0, 300) || msg; }
+  return makeGeminiError(status, msg);
+}
+
+/** Llamada clásica sin streaming (fallback si streamGenerateContent no está soportado). */
+async function callGeminiJsonOnce({ apiKey, model, body, timeoutMs }) {
   const url = `${GEMINI_ENDPOINT}/${encodeURIComponent(model)}:generateContent`;
-  const parts = [{ text: promptText }, ...imageParts];
-  const body = {
-    contents: [{ role: 'user', parts }],
-    generationConfig: {
-      temperature,
-      topP: 0.95,
-      topK: 40,
-      maxOutputTokens
-    }
-  };
   const resp = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs)
+    signal: AbortSignal.timeout(Math.max(timeoutMs, 360000))
   });
-  let data = null;
   const rawText = await resp.text().catch(() => '');
-  if (resp.ok) {
-    try { data = JSON.parse(rawText); } catch { data = null; }
-  }
-  if (!resp.ok) {
-    let msg = `HTTP ${resp.status}`;
-    try { msg = JSON.parse(rawText)?.error?.message || msg; } catch { msg = rawText.slice(0, 300) || msg; }
-    const err = new Error(`Gemini ${resp.status}: ${msg}`);
-    err.status = resp.status;
-    err.messageApi = msg;
-    throw err;
-  }
+  if (!resp.ok) throw extractResponseError(resp.status, rawText);
+  let data = null;
+  try { data = JSON.parse(rawText); } catch { data = null; }
   if (!data) throw new Error('Respuesta de Gemini no es JSON válido');
   const cand = data.candidates?.[0] || {};
   const partsOut = Array.isArray(cand.content?.parts) ? cand.content.parts : [];
@@ -97,6 +97,143 @@ async function callGeminiOnce({ apiKey, model, promptText, imageParts = [], temp
     throw err;
   }
   return { text, model, finishReason, usage: data.usageMetadata || null };
+}
+
+/**
+ * Llama a Gemini con streaming SSE. El temporizador es de inactividad: se
+ * reinicia con cada chunk recibido, de modo que una respuesta larga pero viva
+ * no se aborta. Si el modelo no soporta streaming, se reintenta la misma
+ * llamada en JSON clásico.
+ */
+async function callGeminiOnce({ apiKey, model, promptText, imageParts = [], temperature = 0.95, maxOutputTokens = 65536, timeoutMs = CALL_TIMEOUT_MS }) {
+  const parts = [{ text: promptText }, ...imageParts];
+  const body = {
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      temperature,
+      topP: 0.95,
+      topK: 40,
+      maxOutputTokens
+    }
+  };
+  const url = `${GEMINI_ENDPOINT}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+  const controller = new AbortController();
+  let inactivityTimedOut = false;
+  let totalTimedOut = false;
+  const startedAt = Date.now();
+  let inactivityTimer = null;
+  const armInactivity = () => {
+    if (inactivityTimer) clearTimeout(inactivityTimer);
+    const remaining = Math.max(1000, CALL_MAX_TOTAL_MS - (Date.now() - startedAt));
+    inactivityTimer = setTimeout(() => {
+      inactivityTimedOut = true;
+      controller.abort();
+    }, Math.min(timeoutMs, remaining));
+  };
+  armInactivity();
+  const totalTimer = setTimeout(() => {
+    totalTimedOut = true;
+    controller.abort();
+  }, CALL_MAX_TOTAL_MS);
+
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey, 'Accept': 'text/event-stream' },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    if (!resp.ok) {
+      const rawText = await resp.text().catch(() => '');
+      let msg = `HTTP ${resp.status}`;
+      try { msg = JSON.parse(rawText)?.error?.message || msg; } catch { msg = rawText.slice(0, 300) || msg; }
+      // Algunos modelos/proxies no soportan streamGenerateContent: reintentar
+      // la MISMA llamada en JSON clásico antes de pasar al siguiente modelo.
+      if (resp.status === 400 && /stream|sse|unsupported|invalid argument/i.test(msg) && !/api key|api_key/i.test(msg)) {
+        armInactivity();
+        return await callGeminiJsonOnce({ apiKey, model, body, timeoutMs });
+      }
+      throw makeGeminiError(resp.status, msg);
+    }
+
+    let text = '';
+    let finishReason = '';
+    let usage = null;
+    const absorb = (data) => {
+      if (!data || typeof data !== 'object') return;
+      if (data.error) {
+        const msg = data.error.message || 'error de Gemini';
+        throw makeGeminiError(undefined, msg);
+      }
+      const cand = data.candidates?.[0] || {};
+      const partsOut = Array.isArray(cand.content?.parts) ? cand.content.parts : [];
+      for (const p of partsOut) {
+        if (typeof p?.text === 'string' && p.thought !== true) text += p.text;
+      }
+      if (cand.finishReason) finishReason = cand.finishReason;
+      if (data.usageMetadata) usage = data.usageMetadata;
+    };
+
+    const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('text/event-stream') && resp.body && typeof resp.body.getReader === 'function') {
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const processEvent = (eventText) => {
+        for (const line of eventText.split(/\r?\n/)) {
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try { absorb(JSON.parse(payload)); } catch (e) {
+            if (e && (e.status !== undefined || /Gemini/.test(e.message || ''))) throw e;
+          }
+        }
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        armInactivity();
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, '\n');
+        let sep = buffer.indexOf('\n\n');
+        while (sep !== -1) {
+          const evt = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          processEvent(evt);
+          sep = buffer.indexOf('\n\n');
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) processEvent(buffer);
+    } else {
+      // Respuesta JSON normal (mocks/pruebas o proxies que no hacen SSE).
+      const rawText = await resp.text();
+      let data = null;
+      try { data = JSON.parse(rawText); } catch { data = null; }
+      if (!data) throw new Error('Respuesta de Gemini no es JSON válido');
+      absorb(data);
+    }
+
+    if (!text || !text.trim()) {
+      const err = new Error(`Gemini devolvió respuesta vacía${finishReason ? ` (finishReason=${finishReason})` : ''}`);
+      err.finishReason = finishReason;
+      throw err;
+    }
+    return { text, model, finishReason, usage };
+  } catch (e) {
+    if (inactivityTimedOut || totalTimedOut || /aborted due to timeout/i.test(String(e?.message || ''))) {
+      const err = new Error(totalTimedOut
+        ? 'La generación excedió el tiempo máximo permitido. Intenta con un brief más breve.'
+        : 'La generación tardó demasiado sin respuesta de Gemini. Intenta de nuevo.');
+      err.status = 504;
+      err.timeout = true;
+      throw err;
+    }
+    throw e;
+  } finally {
+    if (inactivityTimer) clearTimeout(inactivityTimer);
+    clearTimeout(totalTimer);
+  }
 }
 
 /**
@@ -172,6 +309,7 @@ export async function analyzeConceptImage({ apiKey, configuredModel, eventType =
       imageParts,
       temperature: 0.25,
       maxOutputTokens: 2048,
+      timeoutMs: 90000,
       label: 'visión'
     });
     const guide = parseJsonLoose(result.text);
@@ -1023,7 +1161,7 @@ export async function generateInvitationFromScratch({
     const rawHtml = cleanGeneratedHtml(result.text);
     html = normalizeGeneratedHtml(rawHtml, { editorConfig, demo, art, hasRsvp, conceptGuide });
     validation = validateInvitationHtml(html, { eventType: demo.packLabel, hasRsvp });
-    log.log(`[FROM-SCRATCH] Intento ${attempts} (${modelUsed}): ${html.length} chars · ${validation.ok ? 'VÁLIDO' : `${validation.errors.length} error(es)`}${validation.errors.length ? ` — ${validation.errors.slice(0, 4).join(' | ')}` : ''}`);
+    log.log(`[FROM-SCRATCH] Intento ${attempts} (${modelUsed}) en ${((Date.now() - t0) / 1000).toFixed(1)}s: ${html.length} chars · ${validation.ok ? 'VÁLIDO' : `${validation.errors.length} error(es)`}${validation.errors.length ? ` — ${validation.errors.slice(0, 4).join(' | ')}` : ''}`);
     if (validation.ok) break;
   }
 
@@ -1053,7 +1191,7 @@ export async function generateInvitationFromScratch({
           promptText: `${FROM_SCRATCH_SYSTEM_PROMPT}\n\n${repairPrompt}\n\n${repairText}`,
           temperature: 0.7,
           maxOutputTokens: 24000,
-          timeoutMs: 90000,
+          timeoutMs: 180000,
           label: `reparación ${type}`
         });
         const sectionHtml = extractSectionHtml(result.text);
@@ -1082,16 +1220,24 @@ export async function generateInvitationFromScratch({
   // la versión validada anterior (nunca se pierde una invitación válida).
   let refined = false;
   let criticScore = null;
-  try {
+  // Si la generación inicial ya tardó bastante (modelos con thinking o briefs
+  // muy complejos), se omite la segunda pasada para no duplicar la espera ni
+  // acercarnos a ningún timeout de proxy/cliente. El prompt ya exige alta
+  // calidad y el refinamiento se reserva para generaciones rápidas.
+  const generationElapsedMs = Date.now() - t0;
+  const refineMaxInitialMs = Math.max(30000, parseInt(process.env.FROM_SCRATCH_REFINE_MAX_MS || '120000', 10) || 120000);
+  if (generationElapsedMs > refineMaxInitialMs) {
+    log.log(`[FROM-SCRATCH] Refinamiento omitido: la generación inicial tardó ${(generationElapsedMs / 1000).toFixed(1)}s (límite ${(refineMaxInitialMs / 1000).toFixed(0)}s); se entrega la versión ya validada.`);
+  } else try {
     const criticPrompt = buildCriticPrompt({ html, art, brief, demo, hasRsvp });
     const criticRes = await callGeminiWithFallback({
       apiKey,
-      configuredModel: configuredTextModel,
+      configuredModel: modelUsed || configuredTextModel,
       fallbacks: TEXT_MODEL_FALLBACKS,
       promptText: `${CRITIC_SYSTEM_PROMPT}\n\n${criticPrompt}`,
       temperature: 0.3,
       maxOutputTokens: 4096,
-      timeoutMs: 90000,
+      timeoutMs: 60000,
       label: 'crítica de diseño'
     });
     const critique = parseCritique(criticRes.text);
@@ -1114,11 +1260,12 @@ export async function generateInvitationFromScratch({
         });
         const refineRes = await callGeminiWithFallback({
           apiKey,
-          configuredModel: configuredTextModel,
+          configuredModel: modelUsed || configuredTextModel,
           fallbacks: TEXT_MODEL_FALLBACKS,
           promptText: `${FROM_SCRATCH_SYSTEM_PROMPT}\n\n${refinePrompt}`,
           temperature: 0.85,
           maxOutputTokens: 65536,
+          timeoutMs: 180000,
           label: 'refinamiento de diseño'
         });
         const refinedRaw = cleanGeneratedHtml(refineRes.text);
@@ -1129,7 +1276,7 @@ export async function generateInvitationFromScratch({
           validation = refinedValidation;
           modelUsed = refineRes.model || modelUsed;
           refined = true;
-          log.log(`[FROM-SCRATCH] Refinamiento aplicado (${refineRes.model}): ${html.length} chars · VÁLIDO`);
+          log.log(`[FROM-SCRATCH] Refinamiento aplicado (${refineRes.model}) en ${((Date.now() - t0) / 1000).toFixed(1)}s: ${html.length} chars · VÁLIDO`);
         } else {
           log.warn(`[FROM-SCRATCH] Refinamiento descartado (${refinedValidation.errors.length} error(es)): ${refinedValidation.errors.slice(0, 3).join(' | ')}`);
         }
@@ -1152,6 +1299,7 @@ export async function generateInvitationFromScratch({
   const imageProvider = wantsGemini && imageApiKey
     ? 'gemini'
     : (freeImageProvider ? 'loremflickr' : (config.image_provider || 'gemini'));
+  const imagesStartedAt = Date.now();
   try {
     const resolved = await resolvePlaceholders(
       html,
@@ -1172,6 +1320,7 @@ export async function generateInvitationFromScratch({
     log.warn('[FROM-SCRATCH] resolución de imágenes omitida:', e.message);
   }
 
+  log.log(`[FROM-SCRATCH] Imágenes resueltas en ${((Date.now() - imagesStartedAt) / 1000).toFixed(1)}s`);
   log.log(`[FROM-SCRATCH] ✅ Listo en ${((Date.now() - t0) / 1000).toFixed(1)}s · ${html.length} chars · módulos: ${validation.types.join(', ')}`);
   return {
     html,

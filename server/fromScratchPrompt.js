@@ -15,6 +15,7 @@ Your work must feel like a bespoke editorial/experiential design studio piece â€
 OUTPUT RULES (non-negotiable):
 - Output raw HTML only: one complete <!DOCTYPE html> document from <html> to </html>. No markdown fences, no explanations before or after.
 - All CSS lives in <style> inside the document. Use modern CSS (custom properties, grid, flex, clamp, container/media queries, gradients, shapes via clip-path/SVG). Keep it performant and mobile-first responsive.
+- Keep the handcrafted HTML lean and fast to generate: reuse CSS variables/classes and shared SVG symbols instead of repeating long inline style blocks, duplicate markup or redundant keyframes. Spend your detail budget on the signature structure, typography, photographic treatment and key moments â€” maximum visual impact without bloated code.
 - All JavaScript is vanilla JS inside IIFE(s), with no external JS libraries. Google Fonts <link> is the only external dependency allowed. Never rely on Tailwind CDN or external animation libraries.
 - Wrap every executable <script> in its own IIFE (function(){ ... })(); and keep ALL const/let/function declarations inside it (except any window hooks the countdown may expose). Never declare global variables, global helper functions or global moduleMetadata: separate modules must not collide with each other.
 - Respect prefers-reduced-motion, keep animations subtle/pleasing, avoid blocking alerts, avoid console errors if a selector finds nothing.

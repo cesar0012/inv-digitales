@@ -270,7 +270,7 @@ const fetchReal = globalThis.fetch;
 let capturados = [];
 function mockGemini(handler) {
   globalThis.fetch = async (url, opts = {}) => {
-    const m = /models\/([^:]+):generateContent/.exec(String(url));
+    const m = /models\/([^:]+):(?:streamGenerateContent|generateContent)/.exec(String(url));
     if (!m) return fetchReal(url, opts);
     const body = JSON.parse(opts.body);
     capturados.push({ model: m[1], body, prompt: body.contents?.[0]?.parts?.[0]?.text || '' });
@@ -321,7 +321,7 @@ check(validateInvitationHtml(genLocal.html, { eventType: 'XV Años', hasRsvp: tr
 capturados = [];
 let llamada = 0;
 globalThis.fetch = async (url, opts = {}) => {
-  const m = /models\/([^:]+):generateContent/.exec(String(url));
+  const m = /models\/([^:]+):(?:streamGenerateContent|generateContent)/.exec(String(url));
   if (!m) return fetchReal(url, opts);
   llamada++;
   capturados.push(m[1]);
@@ -357,7 +357,7 @@ check(genRep.html.includes('.regalos-reparado'), 'conserva el <style> que devuel
 let nCrit = 0;
 let refinadoLlamado = false;
 globalThis.fetch = async (url, opts = {}) => {
-  const m = /models\/([^:]+):generateContent/.exec(String(url));
+  const m = /models\/([^:]+):(?:streamGenerateContent|generateContent)/.exec(String(url));
   if (!m) return fetchReal(url, opts);
   nCrit++;
   const body = JSON.parse(opts.body);
@@ -389,7 +389,7 @@ check(genRef.meta.artDirection.motivo_detectado === 'Torre Eiffel / París' && g
 
 // 6e-bis. Si el refinamiento rompe el contrato, se descarta y se conserva el HTML válido.
 globalThis.fetch = async (url, opts = {}) => {
-  const m = /models\/([^:]+):generateContent/.exec(String(url));
+  const m = /models\/([^:]+):(?:streamGenerateContent|generateContent)/.exec(String(url));
   if (!m) return fetchReal(url, opts);
   const body = JSON.parse(opts.body);
   const prompt = body.contents?.[0]?.parts?.[0]?.text || '';
@@ -413,7 +413,7 @@ check(genRefBad.meta.refined === false && sectionTypes(genRefBad.html).includes(
   const promptsImg = [];
   const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   globalThis.fetch = async (url, opts = {}) => {
-    const m = /models\/([^:]+):generateContent/.exec(String(url));
+    const m = /models\/([^:]+):(?:streamGenerateContent|generateContent)/.exec(String(url));
     if (!m) return fetchReal(url, opts);
     const body = JSON.parse(opts.body);
     const prompt = body.contents?.[0]?.parts?.[0]?.text || '';
@@ -449,7 +449,7 @@ check(genRefBad.meta.refined === false && sectionTypes(genRefBad.html).includes(
 {
   const seen = [];
   globalThis.fetch = async (url) => {
-    const m = /models\/([^:]+):generateContent/.exec(String(url));
+    const m = /models\/([^:]+):(?:streamGenerateContent|generateContent)/.exec(String(url));
     seen.push(m?.[1] || '');
     if (m?.[1] === 'gemini-nano-banana-3') {
       return new Response(JSON.stringify({ error: { message: 'models/gemini-nano-banana-3 is not found' } }), { status: 404, headers: { 'Content-Type': 'application/json' } });
@@ -460,6 +460,38 @@ check(genRefBad.meta.refined === false && sectionTypes(genRefBad.html).includes(
   };
   const imgFallback = await generateImageWithNanoBanana('fondo editorial sin texto', 'img-key', 'gemini-nano-banana-3');
   check(imgFallback.success && imgFallback.model === 'gemini-nano-banana-2.1' && seen[0] === 'gemini-nano-banana-3', 'Nano Banana hace fallback al siguiente modelo de imagen si el configurado no está disponible', JSON.stringify(seen));
+}
+
+// 6f-ter. Respuesta real en streaming SSE (varios chunks `data: {...}`): el HTML
+// debe ensamblarse completo sin abortar por tiempo.
+{
+  const base = fixture();
+  const cut1 = Math.floor(base.length / 3);
+  const cut2 = Math.floor((base.length * 2) / 3);
+  const chunks = [base.slice(0, cut1), base.slice(cut1, cut2), base.slice(cut2)];
+  let sawStream = false;
+  globalThis.fetch = async (url, opts = {}) => {
+    const m = /models\/([^:]+):(?:streamGenerateContent|generateContent)/.exec(String(url));
+    if (!m) return fetchReal(url, opts);
+    const body = JSON.parse(opts.body);
+    const prompt = body.contents?.[0]?.parts?.[0]?.text || '';
+    if (prompt.includes('CRÍTICA DE DISEÑO (DIRECTOR DE ARTE)')) return respuestaGemini(base);
+    if (String(url).includes(':streamGenerateContent')) {
+      sawStream = true;
+      const sse = chunks
+        .map((text) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`)
+        .join('') + 'data: [DONE]\n\n';
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    return respuestaGemini(base);
+  };
+  const genStream = await generateInvitationFromScratch({
+    prompt: 'XV con streaming SSE',
+    editorConfig: { eventType: 'XV Años', theme: '' },
+    config: { html_google_api_key: 'llave-prueba', html_google_model: 'gemini-helium', image_provider: 'loremflickr' },
+    hasRsvp: true
+  });
+  check(sawStream && genStream.html.includes('Sofía Ramírez') && validateInvitationHtml(genStream.html, { eventType: 'XV Años', hasRsvp: true }).ok, 'ensambla correctamente una respuesta Gemini en streaming SSE');
 }
 
 // 6d. Modelo fuera de la cadena: error claro y sin HTML inválido

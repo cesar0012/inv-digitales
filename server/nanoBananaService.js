@@ -13,7 +13,7 @@ import {
 } from './modelCatalog.js';
 
 const IMAGE_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
-const IMAGE_TIMEOUT_MS = 120000;
+const IMAGE_TIMEOUT_MS = 180000;
 
 export const generateImageWithNanoBanana = async (prompt, apiKey, model = DEFAULT_IMAGE_MODEL) => {
   if (!apiKey || !String(apiKey).trim()) {
